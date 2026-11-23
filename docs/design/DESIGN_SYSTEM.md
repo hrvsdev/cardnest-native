@@ -1,0 +1,55 @@
+# Design System & Card Aesthetics (Early Exploratory Draft)
+
+> **Important**: Everything in this document is a **rough initial starting point**, NOT a fixed specification. Expect heavy iteration and even complete redesigns once we see and refine things on real Android hardware.
+
+---
+
+## Core Taste Principles & References
+
+- **Taste references** (shared by owner):
+  - `ui-feed.dev`: Material honesty, coherent single light source, physical depth, zero generic web layouts forced onto objects.
+  - `mkdir.directory`: Extreme typographic discipline, clean hairlines, subtraction over clutter.
+  - `kshv.me`: Quiet dark restraint paired with deliberate, bespoke tactile craft.
+  - `gradii.kshv.me`: Organic shader gradients (Mesh, Silk, Orbs, Fluid) and intuitive palette mixing.
+- **Hard design guardrails**:
+  - **No generic internet/Dribbble card templates** (owner explicitly noted online card templates are weak; design from first principles).
+  - **Think like Apple**: Strictly curated choices (e.g. curated swatch palette, zero raw custom hex/color-wheel pickers that produce ugly results).
+  - **Modern and soft, not vintage accurate**: Cards should feel like sleek, weighted modern physical slabs (not flat paper, and not skeuomorphic 1990s embossed plastic or white paper signature stickers).
+  - **Mobile-first UX**: Never translate a web prototype into a responsive mobile layout. All mobile screens (including the Card Designer / Studio) must be designed natively for Android thumb ergonomics.
+  - **No AI slop**: Ban rounded SaaS status pills, frosted form boxes, meaningless `<hr>` dividers, and tutorial copy ("Tap to reveal") on physical card faces.
+
+---
+
+## Confirmed Decisions So Far
+
+- **App Chrome**: **Material 3 Expressive (`1.5.0+`)** supporting `System` / `Dark` / `Light` themes with **Material You Dynamic Color** enabled by default (plus a curated fallback brand seed palette if Dynamic Color is turned off).
+- **Custom Payment Cards**: Cards themselves are 100% custom Compose + AGSL `RuntimeShader` (never stock M3 card boxes).
+- **Card Data Model Fields**:
+  - **Required**: Card Number (network-aware length), Expiry (`MM/YY`), Cardholder Name, Payment Network (auto-detected via BIN, overridable: Visa, Mastercard, Amex, RuPay, Discover, Diners, Other).
+  - **Optional**: CVV/CID, Issuer/Bank, Nickname/Variant, Card Type (`Credit` / `Debit` / `Prepaid`), Notes, Card PIN.
+  - **Intentionally excluded**: `Pinned / Favorite` (dropped; rely on recency sorting instead).
+- **Explicit Card Front Rules**:
+  - **No EMV chip** on the front face.
+  - **No Cardholder Name** on the front face (redundant for a personal vault; kept in data model for checkout copy and quietly on the back / Detail screen for shared/family cards).
+  - **Editorial brand lockup liked by owner**: `HDFC | Millennia` single-baseline lockup with crisp vertical hairline.
+  - **Card Type (`Credit` / `Debit`)**: Must appear on the front cleanly (no pill box, no `TYPE` label, and never stacked directly below stylized brand network logos). Current draft pairs quiet `Credit` with a subtle contactless mark in top-right (`Credit )))`).
+  - **Card Number**: Left-aligned on the same vertical axis with natural fixed spacing (never stretched full-width with `justify-between`). Standard masking: last 4 for 16-digit (`•••• •••• •••• 4821`), last 5 for 15-digit Amex (`•••• •••••• 18431`), never a lone dot glued to digits.
+  - **Expiry label**: Do NOT use `"Valid Thru"`; use `"EXPIRES"` (or cleaner alternative as we iterate).
+  - **Network logos**: Standalone monochrome vector marks inside a fixed-height container so switching networks never shifts layout.
+- **Explicit Card Back Rules**:
+  - **Magnetic stripe**: Must be present, ISO-proportioned (~19-20% height), soft and modern (frosted vibrancy/satin feel rather than a harsh dark bar or neon highlight).
+  - **No white paper signature strip**, **no Notes box**, **no glassmorphism form boxes**, **no filler `<hr>` dividers**.
+  - Notes belong in the Detail screen below the card, never on the physical card face.
+
+---
+
+## Rough / Open Areas (Expect Heavy Rework)
+
+The following items are **strictly exploratory first drafts** and need substantial design and iteration directly on Android:
+
+- **Card Surface, Shaders & Finishes**: OKLab AGSL shaders (`Mesh`, `Silk`, `Orbs`, `Fluid`, `Metallic`) and finishes (`Anodized Grain`, `Fluted Glass`, `Satin Matte`) need deep tuning on real OLED screens for physical slab weight, lighting, and contrast.
+- **Presets & 24-Color Curated Palette**: Initial 24 swatches (4 groups: Neutrals & Metals, Deep Bases, Rich Mid-Tones, Luminous Highlights) and 10 presets are unvalidated on mobile; owner must inspect and tune them in practice.
+- **Card Back Layout**: Current draft (`CVV | PIN` vertical-hairline lockup + micro-engraved holder/issuer + muted network mark) is a rough starting point and open to full rethinking.
+- **Mobile Card Designer / Studio UX**: **TBD**. Must be designed natively for mobile Android from scratch (do NOT reuse the desktop prototype's split layout). Will be a signature highlight feature of the app.
+- **Card Typography**: Bundled `.ttf` pairing to be finalized in Android (must use tabular figures with **clean open zeros**, no slashed/dotted terminal zeros).
+- **Phase 2 Card Artworks**: Brand-inspired artworks for popular Indian card variants (stored cleanly via a sealed `CardAppearance` type so Phase 2 plugs in without refactoring).

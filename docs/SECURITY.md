@@ -11,7 +11,7 @@
 
 ## Local Encryption & Device Unlock
 
-CardNest v2 uses **envelope encryption** backed by `AndroidKeyStore` and native `BiometricPrompt`, with no daily master password initially.
+CardNest v2 uses **envelope encryption** (aligned with modern E2EE client benchmarks like `ente.com/architecture`) backed by `AndroidKeyStore` and native `BiometricPrompt`, with no daily master password initially.
 
 ### Key Hierarchy
 

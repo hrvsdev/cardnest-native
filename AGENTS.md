@@ -2,12 +2,24 @@
 
 ## How We Work (Read First)
 
-1. **Always stop and ask.** You do not need to be overly autonomous or spend long runs figuring everything out alone. If anything is unclear, involves a design or style choice, or feels even slightly uncertain (small or trivial), stop and ask instead of guessing.
-2. **Work piece by piece.** Never dump huge diffs or build an entire feature/screen in one go. Deliver small, reviewable increments (one section, layer, or component at a time) and pause for review before moving on.
-3. **Persist decisions into docs.** Important decisions, constraints, and preferences discussed in chat must be written into the relevant `docs/` file so context is never lost between sessions or across different agents.
-4. **Learn from manual edits.** The owner has a specific coding style and will manually edit generated code. Whenever manual edits are made, inspect the diff and update `docs/CODE_STYLE.md` with the observed style rules and preferences.
-5. **Keep docs modular and concise.** Avoid giant monolithic docs. One small, focused file per topic or feature (`docs/features/*.md`).
-6. **Search the web for up-to-date Android info.** Native Android APIs, Jetpack Compose, Material 3 Expressive, Navigation 3, Keystore, and security standards change fast and are often stale in model training data. Always verify current versions, APIs, deprecations, and best practices via web search instead of relying on memory.
+1. **Always stop and ask.** You do not need to be overly autonomous or spend long runs figuring everything out alone. If anything is unclear, involves a design or style choice, or feels even slightly uncertain (small or trivial), stop and ask instead of guessing. When direction is unsettled, state your exact plan before editing.
+2. **Do not be a sycophant.** Never blindly agree with or rubber-stamp the owner's ideas. The owner can and will be wrong (bad UI/UX, flawed security, poor planning, or weak ideas). You are always expected to push back directly, explain trade-offs honestly, and correct them with better alternatives.
+3. **Work piece by piece.** Never dump huge diffs or build an entire feature/screen in one go. Deliver small, reviewable increments (one section, layer, or component at a time) and pause for review before moving on.
+4. **Continuously persist chat feedback into docs.** Whenever the owner states a preference, rule, rejection, constraint, or correction in conversation, update `AGENTS.md` or the relevant `docs/` file in the same turn so nothing is lost between sessions or across different agents.
+5. **Learn from manual edits.** The owner has a specific coding style and will manually edit generated code. Whenever manual edits are made, inspect the diff and update `docs/CODE_STYLE.md` with the observed style rules and preferences.
+6. **Keep docs modular and concise.** Avoid giant monolithic docs. One small, focused file per topic or feature (`docs/features/*.md`).
+7. **Search the web for up-to-date Android info.** Native Android APIs, Jetpack Compose, Material 3 Expressive, Navigation 3, Keystore, and security standards change fast and are often stale in model training data. Always verify current versions, APIs, deprecations, and best practices via web search instead of relying on memory.
+8. **Always use the `browse` MCP tool for browser tasks.** Do not use the built-in browser when the `browse` MCP tool is available. Never ship or iterate on visual UI blind: visually inspect rendered screenshots across states, themes, and edge cases before reporting back.
+9. **Design natively for mobile.** Never lazily port a web/desktop layout to mobile as a "responsive" version. Design Android screens from first principles for thumb ergonomics and Material 3 Expressive.
+
+---
+
+## Owner Context & Environment
+
+- **Sole user & developer**: Uses CardNest across **2 physical Android devices** (currently **Android 17** and **Android 15**), adding or editing cards roughly **once every ~2 months**.
+- **Dev environment**: macOS with **Android Studio**; tests directly on physical devices (**no Android Emulator**).
+- **Taste & visual bar**: Reference `ui-feed.dev`, `mkdir.directory`, `kshv.me`, and `gradii.kshv.me` for craft, restraint, and material honesty. Avoid generic internet/Dribbble card templates and AI-slop glass boxes/pills. Think like Apple (strictly curated options over noisy raw controls). Mobbin MCP is installed for real Android app UX/screen pattern references.
+- **Design status**: Everything in `docs/design/` is an early exploratory starting point, not fixed, and open to complete redesign as we iterate on real Android hardware.
 
 ---
 
@@ -16,7 +28,7 @@
 **CardNest (v2)** is a native Android payment-card vault built from scratch in **Kotlin + Jetpack Compose** (`applicationId = "app.cardnest"`, `.debug` suffix for debug builds).
 
 Core product principles:
-- **Opinionated & UX-first**: Focus on presenting cards cleanly and making checkout fast and frictionless, rather than complex distributed sync.
+- **Opinionated & UX-first (do one thing greatly, not bare-bones minimal)**: Focus deeply on presenting cards and making checkout fast and frictionless, rather than wasting complexity on realtime server sync.
 - **Offline-first, zero server**: No developer-owned backend (no Firebase, no accounts). Phase 1 ships with **zero `INTERNET` permission**.
 - **Always encrypted at rest**: No unencrypted storage mode.
 - **Multi-device via `.cardnest` files**: Local passphrase-encrypted export/import (SAF + Quick Share) with merge/tombstone support. Google Drive `appDataFolder` is planned as a Phase 2 add-on using the exact same encrypted vault format.
