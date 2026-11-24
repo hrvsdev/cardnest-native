@@ -23,6 +23,7 @@
 ## Confirmed Decisions So Far
 
 - **App Chrome**: **Material 3 Expressive (`1.5.0+`)** supporting `System` / `Dark` / `Light` themes with **Material You Dynamic Color** enabled by default (plus a curated fallback brand seed palette if Dynamic Color is turned off).
+- **Motion & Feel (App-Wide)**: Snappy, responsive, subtly bouncy physics-driven spring animations (iOS-caliber fluidity, never janky, sluggish, or robotic fixed-duration tweens). Use M3 Expressive spatial springs (`MotionScheme.expressive()`) for movement (card flips, wallet stack expansion, sheet transitions, button feedback) and crisp non-bouncy transitions for color/opacity effects, with interruptible gestures throughout.
 - **Custom Payment Cards**: Cards themselves are 100% custom Compose + AGSL `RuntimeShader` (never stock M3 card boxes).
 - **Card Data Model Fields**:
   - **Required**: Card Number (network-aware length), Expiry (`MM/YY`), Cardholder Name, Payment Network (auto-detected via BIN, overridable: Visa, Mastercard, Amex, RuPay, Discover, Diners, Other).

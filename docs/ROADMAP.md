@@ -25,11 +25,11 @@ Status legend: `Not Started` | `Early Draft` | `Spec Ready` | `In Progress` | `D
 | # | Feature | Status | Spec |
 | :--- | :--- | :--- | :--- |
 | 1 | Vault Lock & Session | Spec Ready | `docs/features/vault-lock.md` |
-| 2 | Card Wallet (Home) | Not Started | `docs/features/card-wallet.md` |
-| 3 | Card Detail & Checkout UX | Not Started | `docs/features/card-detail.md` |
-| 4 | Card Editor (Add & Edit) | Not Started | `docs/features/card-editor.md` |
-| 5 | Backup & Multi-Device Transfer (`.cardnest`) | Not Started | `docs/features/backup-transfer.md` |
-| 6 | Settings & App Controls | Not Started | `docs/features/settings.md` |
+| 2 | Card Wallet (Home) | Spec Ready | `docs/features/card-wallet.md` |
+| 3 | Card Detail & Checkout UX | Spec Ready | `docs/features/card-detail.md` |
+| 4 | Card Editor (Add & Edit) | Spec Ready | `docs/features/card-editor.md` |
+| 5 | Backup & Multi-Device Transfer (`.cardnest`) | Spec Ready | `docs/features/backup-transfer.md` |
+| 6 | Settings & App Controls | Spec Ready | `docs/features/settings.md` |
 
 ---
 
