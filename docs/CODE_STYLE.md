@@ -14,6 +14,7 @@ This is a living document. Whenever the owner manually edits generated code or s
 - **Multi-line arguments for leaf calls (no body / children)**:
   - Multi-line arguments (one per line, with trailing comma and named arguments where helpful) are preferred for leaf composables and non-block calls (e.g. `Text(...)`, `window.setFlags(...)`, `MaterialExpressiveTheme(...)`).
   - All-or-nothing wrapping: either put all arguments on one line or put each argument on its own line. Never half-wrap multiple arguments onto a single inner line.
+- **Single-line calls in fluent builder chains**: Keep arguments on a single line for each step of a multi-line builder chain (e.g. `KeyGenParameterSpec.Builder(a, b)\n  .setUserAuthenticationParameters(x, y)\n  .build()`), with no trailing comma.
 - **Blank lines for visual breathing room**:
   - Add blank lines around multi-line blocks (`if`, `when`, multi-line calls, including nested `if` blocks before `continue`/`return`) and between sibling multi-line composables.
 
