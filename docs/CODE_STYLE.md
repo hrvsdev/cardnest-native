@@ -2,10 +2,20 @@
 
 This is a living document. Whenever the owner manually edits generated code or states a style preference in conversation, inspect the diff and update this file so all agents stay consistent.
 
-## Formatting & Indentation
+## Formatting & Layout
 
-- **Indentation**: 2 spaces for Kotlin, Gradle (`.kts`), and XML files *(seeded from v1; update if changed)*.
+- **Indentation**: 2 spaces for Kotlin, Gradle (`.kts`), and XML files.
+- **No hard line-length limit**: Do not artificially wrap lines to hit 100/120 chars when single-line layout is cleaner.
 - **No em dashes**: Never use em dashes in comments, UI copy, or documentation.
+- **Single-line headers for functions & container composables (with body / children)**:
+  - Keep parameter lists on a single line for functions with a `{ ... }` body (e.g. `fun CardNestTheme(darkTheme: Boolean = ..., dynamicColor: Boolean = true, content: @Composable () -> Unit) {`).
+  - Keep arguments on a single line for composables with a trailing `{ ... }` children block (`Scaffold`, `Column`, `Row`, `Box`, etc.), with inline `Modifier` chains and no trailing comma. Multi-line arguments above an indented body look cluttered.
+  - Omit redundant named argument labels on single-line container composables when the argument types are self-evident (e.g. `Column(Modifier.fillMaxSize().padding(24.dp), Arrangement.Center, Alignment.CenterHorizontally) {`).
+- **Multi-line arguments for leaf calls (no body / children)**:
+  - Multi-line arguments (one per line, with trailing comma and named arguments where helpful) are preferred for leaf composables and non-block calls (e.g. `Text(...)`, `window.setFlags(...)`, `MaterialExpressiveTheme(...)`).
+  - All-or-nothing wrapping: either put all arguments on one line or put each argument on its own line. Never half-wrap multiple arguments onto a single inner line.
+- **Blank lines for visual breathing room**:
+  - Add blank lines around multi-line blocks (`if`, `when`, multi-line calls) and between sibling multi-line composables.
 
 ## Kotlin & Compose Habits
 

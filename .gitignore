@@ -1,16 +1,21 @@
+# Build outputs
+**/build/
+.gradle/
+.externalNativeBuild/
+.cxx/
+captures/
+*.apk
+*.aab
+*.hprof
+
+# IDE & OS
 *.iml
-.gradle
-/local.properties
-/.idea/caches
-/.idea/libraries
-/.idea/modules.xml
-/.idea/workspace.xml
-/.idea/navEditor.xml
-/.idea/assetWizardSettings.xml
+/.idea/
 .DS_Store
-/build
-/captures
-.externalNativeBuild
-.cxx
+
+# Local config, secrets & backups
 local.properties
 keystore.properties
+*.jks
+*.keystore
+*.cardnest

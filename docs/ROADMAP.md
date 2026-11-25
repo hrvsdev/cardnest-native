@@ -16,7 +16,8 @@ Status legend: `Not Started` | `Early Draft` | `Spec Ready` | `In Progress` | `D
 | Security & `.cardnest` crypto spec | Done | `docs/SECURITY.md` |
 | Living code style guide | Done | `docs/CODE_STYLE.md` |
 | Visual design system & card aesthetics | Early Draft | `docs/design/DESIGN_SYSTEM.md` (rough initiator; mobile designer UX TBD, heavy iteration expected) |
-| Fresh Gradle & Android project scaffold | Not Started | `app/build.gradle.kts` |
+| Fresh Gradle & Android project scaffold | Done | `app/build.gradle.kts` |
+| Modern minimal app icon redesign | Not Started | Temporary placeholder icon used in initial scaffold |
 
 ---
 
