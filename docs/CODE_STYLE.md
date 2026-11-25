@@ -15,9 +15,11 @@ This is a living document. Whenever the owner manually edits generated code or s
   - Multi-line arguments (one per line, with trailing comma and named arguments where helpful) are preferred for leaf composables and non-block calls (e.g. `Text(...)`, `window.setFlags(...)`, `MaterialExpressiveTheme(...)`).
   - All-or-nothing wrapping: either put all arguments on one line or put each argument on its own line. Never half-wrap multiple arguments onto a single inner line.
 - **Blank lines for visual breathing room**:
-  - Add blank lines around multi-line blocks (`if`, `when`, multi-line calls) and between sibling multi-line composables.
+  - Add blank lines around multi-line blocks (`if`, `when`, multi-line calls, including nested `if` blocks before `continue`/`return`) and between sibling multi-line composables.
 
 ## Kotlin & Compose Habits
+
+- **Prefer `when` over chained `if` returns**: Use a `when` expression instead of sequences of `if (...) return ...` statements for ordered condition matching.
 
 - **Keep comments minimal**: Avoid big inline comment blocks. Explain non-obvious constraints or architectural choices in `docs/`.
 - **State & UDF**: Keep state owned by repositories/ViewModels as read-only `StateFlow`s. Avoid top-level global mutable state or global callback registries.

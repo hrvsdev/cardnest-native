@@ -68,7 +68,7 @@ Merges `local: VaultSnapshot` and `incoming: VaultSnapshot` purely by `cardId`:
 
 - [ ] Offline EFF wordlist & `PassphraseGenerator` + strength estimator
 - [ ] `BackupCodec` (Argon2id via `argon2kt`, NFC normalization, buffer zeroing, AES-256-GCM with canonical AAD header, schema version check)
-- [ ] Pure Kotlin `VaultMerger` + `MergePreview` diff calculator
+- [x] Pure Kotlin `VaultMerger` + `MergePreview` diff calculator
 - [ ] `BackupTransport` abstraction + `LocalFileBackup` (SAF create/open + `FileProvider` Share Sheet + cache cleanup)
 - [ ] `AndroidManifest.xml` `FileProvider` + `.cardnest` incoming file `intent-filter` + locked-launch pending URI handoff
 - [ ] Export & Import Compose screens with live strength meter and diff preview

@@ -66,8 +66,8 @@ Make adding or updating a payment card effortless, accurate across all card netw
 
 ## Implementation Checklist
 
-- [ ] Pure Kotlin `CardNetworkDetector` (BIN detection with RuPay/Discover disambiguation)
-- [ ] Pure Kotlin `CardFormatter` & `CardValidator` (network-aware grouping, Luhn non-blocking check, `MM/YY` validation)
+- [x] Pure Kotlin `CardNetworkDetector` (BIN detection with RuPay/Discover disambiguation)
+- [x] Pure Kotlin `CardFormatter` & `CardValidator` (network-aware grouping, Luhn non-blocking check, `MM/YY` validation)
 - [ ] `CardEditorViewModel` (most-common cardholder auto-fill, dirty-state tracking, auto-flip focus state, save logic)
 - [ ] Card Editor screen with live auto-flipping preview + **Customize Appearance** handoff
 - [ ] Discard unsaved changes confirmation dialog
