@@ -70,7 +70,7 @@ Keep the vault always encrypted at rest while making daily unlock instant via na
 - [x] `KeystoreManager` (`cardnest_vault_kek_v2`, 10s validity window, `setInvalidatedByBiometricEnrollment(false)`)
 - [x] `VaultCrypto` (AES-256-GCM DEK wrapping & vault payload encryption)
 - [x] `SessionManager` (in-memory DEK, `elapsedRealtime` grace timer, `ACTION_SCREEN_OFF` instant lock)
-- [ ] Legacy v1 file & Keystore alias cleanup
+- [x] Legacy v1 file & Keystore alias cleanup
 - [ ] Device Security Gate screen (`isDeviceSecure` check)
 - [ ] First-Launch Welcome screen (Create New / Import Backup)
 - [ ] Lock screen with auto-triggered `BiometricPrompt`

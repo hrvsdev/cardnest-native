@@ -60,8 +60,8 @@ All preferences are non-sensitive and stored in a dedicated `preferences_v2.json
 
 ## Implementation Checklist
 
-- [ ] `AppPreferences` model + `PreferencesDataStore` + `PreferencesRepository`
+- [x] `AppPreferences` model + `PreferencesDataStore` + `PreferencesRepository`
 - [ ] `SettingsViewModel` (reactive preference updates, biometric-gated Delete All Cards)
 - [ ] Settings screen using M3 Expressive Segmented List Items across the 4 groups
 - [ ] Live `FLAG_SECURE` observer in `MainActivity`
-- [ ] Unit tests for `PreferencesRepository` serialization & defaults
+- [x] Unit tests for `PreferencesRepository` serialization & defaults

@@ -1,6 +1,7 @@
 package app.cardnest
 
 import android.app.Application
+import app.cardnest.di.AppContainer
 
 class CardNestApp : Application() {
   lateinit var container: AppContainer
@@ -11,8 +12,3 @@ class CardNestApp : Application() {
     container = AppContainer(this)
   }
 }
-
-class AppContainer(
-  @Suppress("unused")
-  private val application: Application,
-)
