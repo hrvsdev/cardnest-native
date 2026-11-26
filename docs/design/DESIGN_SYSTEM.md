@@ -12,6 +12,7 @@
   - `kshv.me`: Quiet dark restraint paired with deliberate, bespoke tactile craft.
   - `gradii.kshv.me`: Organic shader gradients (Mesh, Silk, Orbs, Fluid) and intuitive palette mixing.
 - **Hard design guardrails**:
+  - **Craft showpiece, not a dry utility**: CardNest should feel fun, alive, tactile, and worth showing off to people. Never ship generic boilerplate layouts (like a centered icon box + two text lines + flat stock buttons + linear crossfades) on any screen, including Welcome, Lock, and Settings.
   - **No generic internet/Dribbble card templates** (owner explicitly noted online card templates are weak; design from first principles).
   - **Think like Apple**: Strictly curated choices (e.g. curated swatch palette, zero raw custom hex/color-wheel pickers that produce ugly results).
   - **Modern and soft, not vintage accurate**: Cards should feel like sleek, weighted modern physical slabs (not flat paper, and not skeuomorphic 1990s embossed plastic or white paper signature stickers).

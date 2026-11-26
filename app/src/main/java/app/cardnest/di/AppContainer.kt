@@ -7,6 +7,7 @@ import app.cardnest.data.repository.VaultRepository
 import app.cardnest.data.storage.DataStorePreferencesStorage
 import app.cardnest.data.storage.DataStoreVaultStorage
 import app.cardnest.data.storage.LegacyV1Cleaner
+import app.cardnest.security.AppSessionLifecycleCoordinator
 import app.cardnest.security.BackupCodec
 import app.cardnest.security.KeystoreManager
 import app.cardnest.security.SessionManager
@@ -35,6 +36,14 @@ class AppContainer(application: Application) {
     storage = vaultStorage,
     dekProtector = KeystoreDekProtector(keystoreManager),
     sessionManager = sessionManager,
+    scope = appScope,
+  )
+
+  val sessionLifecycleCoordinator: AppSessionLifecycleCoordinator = AppSessionLifecycleCoordinator(
+    context = application,
+    sessionManager = sessionManager,
+    vaultRepository = vaultRepository,
+    preferencesRepository = preferencesRepository,
     scope = appScope,
   )
 

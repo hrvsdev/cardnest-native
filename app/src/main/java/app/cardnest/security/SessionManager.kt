@@ -44,7 +44,7 @@ class SessionManager(private val clock: () -> Long = SystemClock::elapsedRealtim
     }
   }
 
-  fun onAppForegrounded(grace: AutoLockGrace) {
+  fun onAppForegrounded(grace: AutoLockGrace): Boolean {
     val shouldLock = synchronized(lock) {
       val bgTime = backgroundedAtMs
       backgroundedAtMs = null
@@ -59,6 +59,8 @@ class SessionManager(private val clock: () -> Long = SystemClock::elapsedRealtim
     if (shouldLock) {
       lock()
     }
+
+    return shouldLock
   }
 
   fun onScreenOff() {

@@ -1,5 +1,37 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
   <string name="app_name">CardNest</string>
-  <string name="app_placeholder_subtitle">Offline card vault scaffold</string>
+
+  <string name="biometric_unlock_title">Unlock CardNest</string>
+  <string name="biometric_unlock_subtitle">Verify your identity to open your vault</string>
+  <string name="biometric_setup_title">Set up CardNest</string>
+  <string name="biometric_setup_subtitle">Verify your device lock to protect your vault</string>
+
+  <string name="device_security_title">Screen lock required</string>
+  <string name="device_security_subtitle">CardNest encrypts your cards using your device lock. Enable a PIN, pattern, password, or biometric lock in Settings to continue.</string>
+  <string name="device_security_cta">Open Security Settings</string>
+
+  <string name="welcome_subtitle">Offline payment card vault, encrypted at rest with your device lock and zero servers.</string>
+  <string name="welcome_create_vault">Create New Vault</string>
+  <string name="welcome_import_backup">Import .cardnest Backup</string>
+
+  <string name="lock_title">CardNest is locked</string>
+  <string name="lock_subtitle">Unlock with biometrics or your device PIN to view your cards.</string>
+  <string name="lock_unlock_cta">Unlock</string>
+
+  <string name="key_invalidated_title">Vault key invalidated</string>
+  <string name="key_invalidated_subtitle">Your device security key is no longer valid, so this local encrypted vault cannot be opened. Restore from a backup or start a fresh vault.</string>
+  <string name="key_invalidated_start_fresh">Start Fresh Vault</string>
+
+  <string name="reset_vault_dialog_title">Start a fresh vault?</string>
+  <string name="reset_vault_dialog_body">This permanently removes the unreadable local vault on this device. Existing .cardnest backup files are not affected.</string>
+  <string name="reset_vault_confirm">Reset Vault</string>
+  <string name="action_cancel">Cancel</string>
+
+  <string name="wallet_unlocked_title">Vault unlocked</string>
+  <plurals name="wallet_unlocked_subtitle">
+    <item quantity="one">%1$d card stored locally</item>
+    <item quantity="other">%1$d cards stored locally</item>
+  </plurals>
+  <string name="lock_now_cta">Lock Now</string>
 </resources>

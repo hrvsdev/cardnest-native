@@ -71,8 +71,8 @@ Keep the vault always encrypted at rest while making daily unlock instant via na
 - [x] `VaultCrypto` (AES-256-GCM DEK wrapping & vault payload encryption)
 - [x] `SessionManager` (in-memory DEK, `elapsedRealtime` grace timer, `ACTION_SCREEN_OFF` instant lock)
 - [x] Legacy v1 file & Keystore alias cleanup
-- [ ] Device Security Gate screen (`isDeviceSecure` check)
-- [ ] First-Launch Welcome screen (Create New / Import Backup)
-- [ ] Lock screen with auto-triggered `BiometricPrompt`
-- [ ] Key Invalidated recovery screen
+- [x] Device Security Gate screen (`isDeviceSecure` check)
+- [x] First-Launch Welcome screen (Create New / Import Backup)
+- [x] Lock screen with auto-triggered `BiometricPrompt`
+- [x] Key Invalidated recovery screen
 - [x] Unit tests for `SessionManager` auto-lock & screen-off logic

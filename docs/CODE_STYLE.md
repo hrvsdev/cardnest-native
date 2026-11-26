@@ -15,12 +15,15 @@ This is a living document. Whenever the owner manually edits generated code or s
   - Multi-line arguments (one per line, with trailing comma and named arguments where helpful) are preferred for leaf composables and non-block calls (e.g. `Text(...)`, `window.setFlags(...)`, `MaterialExpressiveTheme(...)`).
   - All-or-nothing wrapping: either put all arguments on one line or put each argument on its own line. Never half-wrap multiple arguments onto a single inner line.
 - **Single-line calls in fluent builder chains**: Keep arguments on a single line for each step of a multi-line builder chain (e.g. `KeyGenParameterSpec.Builder(a, b)\n  .setUserAuthenticationParameters(x, y)\n  .build()`), with no trailing comma.
+- **Single-line multi-condition `when` branches**: Keep multiple conditions for a `when` branch on one line (`is A, is B -> ...`) with no trailing comma.
 - **Blank lines for visual breathing room**:
   - Add blank lines around multi-line blocks (`if`, `when`, multi-line calls, including nested `if` blocks before `continue`/`return`) and between sibling multi-line composables.
 
 ## Kotlin & Compose Habits
 
 - **Prefer `when` over chained `if` returns**: Use a `when` expression instead of sequences of `if (...) return ...` statements for ordered condition matching.
+- **Extract large lambdas in operator chains**: Avoid burying `.stateIn(...)` or other chained operators below a large inline `combine { ... }` lambda; extract a private helper function (`combine(a, b, ::buildUiState).stateIn(...)`).
+- **Keep screen files focused**: Split host/orchestration logic from individual screens, and keep each real screen in its own file once built out.
 
 - **Keep comments minimal**: Avoid big inline comment blocks. Explain non-obvious constraints or architectural choices in `docs/`.
 - **State & UDF**: Keep state owned by repositories/ViewModels as read-only `StateFlow`s. Avoid top-level global mutable state or global callback registries.

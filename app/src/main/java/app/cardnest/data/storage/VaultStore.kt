@@ -6,6 +6,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.core.DataStoreFactory
 import androidx.datastore.core.Serializer
 import androidx.datastore.dataStoreFile
+import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
 import java.nio.charset.StandardCharsets
@@ -47,29 +48,48 @@ internal object EncryptedVaultRecordSerializer : Serializer<EncryptedVaultRecord
   }
 }
 
-class DataStoreVaultStorage(private val dataStore: DataStore<EncryptedVaultRecord>) : VaultStorage {
+class DataStoreVaultStorage(private val dataStore: DataStore<EncryptedVaultRecord>, private val backingFile: File? = null) : VaultStorage {
   override val data: Flow<EncryptedVaultRecord> = dataStore.data
 
   override suspend fun read(): EncryptedVaultRecord = dataStore.data.first()
 
   override suspend fun write(record: EncryptedVaultRecord) {
-    dataStore.updateData { record }
+    try {
+      dataStore.updateData { record }
+    } catch (_: CorruptionException) {
+      deleteCorruptBackingFile()
+      dataStore.updateData { record }
+    }
   }
 
   override suspend fun clear() {
-    dataStore.updateData { EncryptedVaultRecord() }
+    try {
+      dataStore.updateData { EncryptedVaultRecord() }
+    } catch (_: CorruptionException) {
+      deleteCorruptBackingFile()
+      dataStore.updateData { EncryptedVaultRecord() }
+    }
+  }
+
+  private fun deleteCorruptBackingFile() {
+    runCatching {
+      if (backingFile != null && backingFile.exists()) {
+        backingFile.delete()
+      }
+    }
   }
 
   companion object {
     const val FILE_NAME = "vault_v2.json"
 
     fun create(context: Context): DataStoreVaultStorage {
+      val file = context.dataStoreFile(FILE_NAME)
       val store = DataStoreFactory.create(
         serializer = EncryptedVaultRecordSerializer,
-        produceFile = { context.dataStoreFile(FILE_NAME) },
+        produceFile = { file }
       )
 
-      return DataStoreVaultStorage(store)
+      return DataStoreVaultStorage(store, file)
     }
   }
 }

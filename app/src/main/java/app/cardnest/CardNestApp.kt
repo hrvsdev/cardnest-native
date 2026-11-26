@@ -10,5 +10,6 @@ class CardNestApp : Application() {
   override fun onCreate() {
     super.onCreate()
     container = AppContainer(this)
+    container.sessionLifecycleCoordinator.attach()
   }
 }

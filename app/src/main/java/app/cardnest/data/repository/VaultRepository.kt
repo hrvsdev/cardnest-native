@@ -14,13 +14,16 @@ import app.cardnest.security.SessionManager
 import app.cardnest.security.VaultCrypto
 import java.nio.charset.StandardCharsets
 import java.util.Base64
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
@@ -56,7 +59,7 @@ sealed interface VaultActionResult {
   data class Error(val cause: Throwable) : VaultActionResult
 }
 
-class VaultRepository(private val storage: VaultStorage, private val dekProtector: DekProtector, private val sessionManager: SessionManager, scope: CoroutineScope, private val nowMs: () -> Long = System::currentTimeMillis) {
+class VaultRepository(private val storage: VaultStorage, private val dekProtector: DekProtector, private val sessionManager: SessionManager, scope: CoroutineScope, private val nowMs: () -> Long = System::currentTimeMillis, private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO) {
   private val json = Json {
     ignoreUnknownKeys = true
     encodeDefaults = true
@@ -83,10 +86,10 @@ class VaultRepository(private val storage: VaultStorage, private val dekProtecto
     }
   }
 
-  suspend fun initialize() {
+  suspend fun initialize() = withContext(ioDispatcher) {
     vaultMutex.withLock {
       if (_vaultState.value != VaultState.Loading) {
-        return
+        return@withLock
       }
 
       _vaultState.value = try {
@@ -98,102 +101,106 @@ class VaultRepository(private val storage: VaultStorage, private val dekProtecto
     }
   }
 
-  suspend fun createNewVault(initialSnapshot: VaultSnapshot = VaultSnapshot()): VaultActionResult = vaultMutex.withLock {
-    when (val keyResult = dekProtector.ensureKey()) {
-      is KeystoreResult.Success -> Unit
-      is KeystoreResult.AuthRequired -> return VaultActionResult.AuthRequired
-      is KeystoreResult.KeyInvalidated -> {
-        _vaultState.value = VaultState.KeyInvalidated
-        return VaultActionResult.KeyInvalidated
-      }
-      is KeystoreResult.KeyMissing -> return VaultActionResult.Error(IllegalStateException("Keystore key missing"))
-      is KeystoreResult.Error -> return VaultActionResult.Error(keyResult.cause)
-    }
-
-    val dek = VaultCrypto.generateDek()
-
-    try {
-      val wrappedDek = when (val wrapResult = dekProtector.wrapDek(dek)) {
-        is KeystoreResult.Success -> wrapResult.value
-        is KeystoreResult.AuthRequired -> return VaultActionResult.AuthRequired
+  suspend fun createNewVault(initialSnapshot: VaultSnapshot = VaultSnapshot()): VaultActionResult = withContext(ioDispatcher) {
+    vaultMutex.withLock {
+      when (val keyResult = dekProtector.ensureKey()) {
+        is KeystoreResult.Success -> Unit
+        is KeystoreResult.AuthRequired -> return@withLock VaultActionResult.AuthRequired
         is KeystoreResult.KeyInvalidated -> {
           _vaultState.value = VaultState.KeyInvalidated
-          return VaultActionResult.KeyInvalidated
+          return@withLock VaultActionResult.KeyInvalidated
         }
-        is KeystoreResult.KeyMissing -> return VaultActionResult.Error(IllegalStateException("Keystore key missing"))
-        is KeystoreResult.Error -> return VaultActionResult.Error(wrapResult.cause)
+        is KeystoreResult.KeyMissing -> return@withLock VaultActionResult.Error(IllegalStateException("Keystore key missing"))
+        is KeystoreResult.Error -> return@withLock VaultActionResult.Error(keyResult.cause)
       }
 
-      val normalizedSnapshot = initialSnapshot.copy(
-        schemaVersion = VaultSnapshot.CURRENT_SCHEMA_VERSION,
-        exportedAt = nowMs(),
-      )
+      val dek = VaultCrypto.generateDek()
 
-      val encryptedRecord = encryptRecord(normalizedSnapshot, dek, wrappedDek)
-      storage.write(encryptedRecord)
+      try {
+        val wrappedDek = when (val wrapResult = dekProtector.wrapDek(dek)) {
+          is KeystoreResult.Success -> wrapResult.value
+          is KeystoreResult.AuthRequired -> return@withLock VaultActionResult.AuthRequired
+          is KeystoreResult.KeyInvalidated -> {
+            _vaultState.value = VaultState.KeyInvalidated
+            return@withLock VaultActionResult.KeyInvalidated
+          }
+          is KeystoreResult.KeyMissing -> return@withLock VaultActionResult.Error(IllegalStateException("Keystore key missing"))
+          is KeystoreResult.Error -> return@withLock VaultActionResult.Error(wrapResult.cause)
+        }
 
-      sessionManager.unlock(dek)
-      publishUnlockedState(normalizedSnapshot, wrappedDek)
+        val normalizedSnapshot = initialSnapshot.copy(
+          schemaVersion = VaultSnapshot.CURRENT_SCHEMA_VERSION,
+          exportedAt = nowMs(),
+        )
 
-      VaultActionResult.Success
-    } catch (e: Throwable) {
-      VaultActionResult.Error(e)
-    } finally {
-      VaultCrypto.wipe(dek)
+        val encryptedRecord = encryptRecord(normalizedSnapshot, dek, wrappedDek)
+        storage.write(encryptedRecord)
+
+        sessionManager.unlock(dek)
+        publishUnlockedState(normalizedSnapshot, wrappedDek)
+
+        VaultActionResult.Success
+      } catch (e: Throwable) {
+        VaultActionResult.Error(e)
+      } finally {
+        VaultCrypto.wipe(dek)
+      }
     }
   }
 
-  suspend fun unlockVault(): VaultActionResult = vaultMutex.withLock {
-    val record = try {
-      storage.read()
-    } catch (e: Throwable) {
-      _vaultState.value = VaultState.KeyInvalidated
-      return VaultActionResult.Error(e)
-    }
-
-    if (!record.isInitialized) {
-      _vaultState.value = VaultState.Uninitialized
-      return VaultActionResult.Error(IllegalStateException("Vault is not initialized"))
-    }
-
-    val wrappedDek = decodeWrappedDek(record) ?: return VaultActionResult.Error(IllegalStateException("Corrupted wrapped DEK"))
-    val vaultIv = decodeBase64OrNull(record.vaultIv) ?: return VaultActionResult.Error(IllegalStateException("Corrupted vault IV"))
-    val vaultCiphertext = decodeBase64OrNull(record.vaultCiphertext) ?: return VaultActionResult.Error(IllegalStateException("Corrupted vault payload"))
-
-    val dek = when (val unwrapResult = dekProtector.unwrapDek(wrappedDek)) {
-      is KeystoreResult.Success -> unwrapResult.value
-      is KeystoreResult.AuthRequired -> return VaultActionResult.AuthRequired
-      is KeystoreResult.KeyInvalidated -> {
+  suspend fun unlockVault(): VaultActionResult = withContext(ioDispatcher) {
+    vaultMutex.withLock {
+      val record = try {
+        storage.read()
+      } catch (e: Throwable) {
         _vaultState.value = VaultState.KeyInvalidated
-        return VaultActionResult.KeyInvalidated
+        return@withLock VaultActionResult.Error(e)
       }
-      is KeystoreResult.KeyMissing -> {
-        _vaultState.value = VaultState.KeyInvalidated
-        return VaultActionResult.KeyInvalidated
+
+      if (!record.isInitialized) {
+        _vaultState.value = VaultState.Uninitialized
+        return@withLock VaultActionResult.Error(IllegalStateException("Vault is not initialized"))
       }
-      is KeystoreResult.Error -> return VaultActionResult.Error(unwrapResult.cause)
-    }
 
-    var plaintext: ByteArray? = null
+      val wrappedDek = decodeWrappedDek(record) ?: return@withLock VaultActionResult.Error(IllegalStateException("Corrupted wrapped DEK"))
+      val vaultIv = decodeBase64OrNull(record.vaultIv) ?: return@withLock VaultActionResult.Error(IllegalStateException("Corrupted vault IV"))
+      val vaultCiphertext = decodeBase64OrNull(record.vaultCiphertext) ?: return@withLock VaultActionResult.Error(IllegalStateException("Corrupted vault payload"))
 
-    try {
-      plaintext = VaultCrypto.decrypt(
-        iv = vaultIv,
-        ciphertext = vaultCiphertext,
-        key = dek,
-      )
+      val dek = when (val unwrapResult = dekProtector.unwrapDek(wrappedDek)) {
+        is KeystoreResult.Success -> unwrapResult.value
+        is KeystoreResult.AuthRequired -> return@withLock VaultActionResult.AuthRequired
+        is KeystoreResult.KeyInvalidated -> {
+          _vaultState.value = VaultState.KeyInvalidated
+          return@withLock VaultActionResult.KeyInvalidated
+        }
+        is KeystoreResult.KeyMissing -> {
+          _vaultState.value = VaultState.KeyInvalidated
+          return@withLock VaultActionResult.KeyInvalidated
+        }
+        is KeystoreResult.Error -> return@withLock VaultActionResult.Error(unwrapResult.cause)
+      }
 
-      val snapshot = json.decodeFromString<VaultSnapshot>(plaintext.toString(StandardCharsets.UTF_8))
+      var plaintext: ByteArray? = null
 
-      sessionManager.unlock(dek)
-      publishUnlockedState(snapshot, wrappedDek)
+      try {
+        plaintext = VaultCrypto.decrypt(
+          iv = vaultIv,
+          ciphertext = vaultCiphertext,
+          key = dek,
+        )
 
-      VaultActionResult.Success
-    } catch (e: Throwable) {
-      VaultActionResult.Error(e)
-    } finally {
-      VaultCrypto.wipe(dek)
-      VaultCrypto.wipe(plaintext)
+        val snapshot = json.decodeFromString<VaultSnapshot>(plaintext.toString(StandardCharsets.UTF_8))
+
+        sessionManager.unlock(dek)
+        publishUnlockedState(snapshot, wrappedDek)
+
+        VaultActionResult.Success
+      } catch (e: Throwable) {
+        VaultActionResult.Error(e)
+      } finally {
+        VaultCrypto.wipe(dek)
+        VaultCrypto.wipe(plaintext)
+      }
     }
   }
 
@@ -282,16 +289,27 @@ class VaultRepository(private val storage: VaultStorage, private val dekProtecto
   suspend fun resetVault(initialSnapshot: VaultSnapshot? = null): VaultActionResult {
     sessionManager.lock()
 
-    vaultMutex.withLock {
-      synchronized(stateLock) {
-        activeSnapshot = null
-        activeWrappedDek = null
-        _cards.value = emptyList()
-      }
+    val resetResult = withContext(ioDispatcher) {
+      vaultMutex.withLock {
+        synchronized(stateLock) {
+          activeSnapshot = null
+          activeWrappedDek = null
+          _cards.value = emptyList()
+        }
 
-      storage.clear()
-      dekProtector.deleteKey()
-      _vaultState.value = VaultState.Uninitialized
+        try {
+          storage.clear()
+          dekProtector.deleteKey()
+          _vaultState.value = VaultState.Uninitialized
+          VaultActionResult.Success
+        } catch (e: Throwable) {
+          VaultActionResult.Error(e)
+        }
+      }
+    }
+
+    if (resetResult !is VaultActionResult.Success) {
+      return resetResult
     }
 
     return if (initialSnapshot != null) {
@@ -301,33 +319,35 @@ class VaultRepository(private val storage: VaultStorage, private val dekProtecto
     }
   }
 
-  private suspend fun mutateSnapshot(transform: (VaultSnapshot) -> VaultSnapshot): VaultActionResult = vaultMutex.withLock {
-    val (current, wrappedDek) = synchronized(stateLock) {
-      activeSnapshot to activeWrappedDek
-    }
-
-    if (current == null || wrappedDek == null) {
-      return VaultActionResult.VaultLocked
-    }
-
-    val dekCopy = sessionManager.withDekOrNull { it.copyOf() } ?: return VaultActionResult.VaultLocked
-
-    try {
-      val updated = transform(current)
-      val encryptedRecord = encryptRecord(updated, dekCopy, wrappedDek)
-      storage.write(encryptedRecord)
-
-      val published = publishUnlockedStateIfStillUnlocked(updated, wrappedDek)
-
-      if (!published) {
-        return VaultActionResult.VaultLocked
+  private suspend fun mutateSnapshot(transform: (VaultSnapshot) -> VaultSnapshot): VaultActionResult = withContext(ioDispatcher) {
+    vaultMutex.withLock {
+      val (current, wrappedDek) = synchronized(stateLock) {
+        activeSnapshot to activeWrappedDek
       }
 
-      VaultActionResult.Success
-    } catch (e: Throwable) {
-      VaultActionResult.Error(e)
-    } finally {
-      VaultCrypto.wipe(dekCopy)
+      if (current == null || wrappedDek == null) {
+        return@withLock VaultActionResult.VaultLocked
+      }
+
+      val dekCopy = sessionManager.withDekOrNull { it.copyOf() } ?: return@withLock VaultActionResult.VaultLocked
+
+      try {
+        val updated = transform(current)
+        val encryptedRecord = encryptRecord(updated, dekCopy, wrappedDek)
+        storage.write(encryptedRecord)
+
+        val published = publishUnlockedStateIfStillUnlocked(updated, wrappedDek)
+
+        if (!published) {
+          return@withLock VaultActionResult.VaultLocked
+        }
+
+        VaultActionResult.Success
+      } catch (e: Throwable) {
+        VaultActionResult.Error(e)
+      } finally {
+        VaultCrypto.wipe(dekCopy)
+      }
     }
   }
 

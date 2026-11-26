@@ -2,53 +2,83 @@ package app.cardnest
 
 import android.os.Bundle
 import android.view.WindowManager
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
+import androidx.activity.viewModels
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.cardnest.data.repository.VaultState
+import app.cardnest.data.storage.ThemeMode
+import app.cardnest.ui.screens.lock.UnlockedWalletPlaceholder
+import app.cardnest.ui.screens.lock.VaultGateHost
+import app.cardnest.ui.screens.lock.VaultGateViewModel
 import app.cardnest.ui.theme.CardNestTheme
 
 class MainActivity : FragmentActivity() {
+  private val container by lazy { (application as CardNestApp).container }
+
+  private val vaultGateViewModel: VaultGateViewModel by viewModels {
+    VaultGateViewModel.factory(
+      vaultRepository = container.vaultRepository,
+      isDeviceSecureCheck = container.keystoreManager::isDeviceSecure,
+      ensureKeystoreKey = container.keystoreManager::ensureKey,
+      appBackgroundedEvents = container.sessionLifecycleCoordinator.appBackgroundedEvents,
+    )
+  }
+
   override fun onCreate(savedInstanceState: Bundle?) {
-    installSplashScreen()
+    val splashScreen = installSplashScreen()
     super.onCreate(savedInstanceState)
 
-    window.setFlags(
-      WindowManager.LayoutParams.FLAG_SECURE,
-      WindowManager.LayoutParams.FLAG_SECURE,
-    )
+    splashScreen.setKeepOnScreenCondition {
+      container.vaultRepository.vaultState.value is VaultState.Loading
+    }
 
+    applyFlagSecure(container.preferencesRepository.preferences.value.flagSecureEnabled)
     enableEdgeToEdge()
 
     setContent {
-      CardNestTheme {
-        Scaffold(Modifier.fillMaxSize()) { innerPadding ->
-          Column(Modifier.fillMaxSize().padding(innerPadding).padding(24.dp), Arrangement.Center, Alignment.CenterHorizontally) {
-            Text(
-              text = stringResource(R.string.app_name),
-              style = MaterialTheme.typography.headlineMedium,
-            )
+      val preferences by container.preferencesRepository.preferences.collectAsStateWithLifecycle()
+      val isSystemDark = isSystemInDarkTheme()
 
-            Text(
-              text = "${stringResource(R.string.app_placeholder_subtitle)} (${BuildConfig.VERSION_NAME})",
-              style = MaterialTheme.typography.bodyMedium,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-              modifier = Modifier.padding(top = 8.dp),
-            )
-          }
+      val darkTheme = when (preferences.themeMode) {
+        ThemeMode.SYSTEM -> isSystemDark
+        ThemeMode.DARK -> true
+        ThemeMode.LIGHT -> false
+      }
+
+      LaunchedEffect(preferences.flagSecureEnabled) {
+        applyFlagSecure(preferences.flagSecureEnabled)
+      }
+
+      LaunchedEffect(darkTheme) {
+        val style = if (darkTheme) {
+          SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        } else {
+          SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+        }
+
+        enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+      }
+
+      CardNestTheme(darkTheme = darkTheme, dynamicColor = preferences.useDynamicColor) {
+        VaultGateHost(activity = this, viewModel = vaultGateViewModel) { cardCount, onLockNow ->
+          UnlockedWalletPlaceholder(cardCount = cardCount, onLockNow = onLockNow)
         }
       }
+    }
+  }
+
+  private fun applyFlagSecure(enabled: Boolean) {
+    if (enabled) {
+      window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+    } else {
+      window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
     }
   }
 }

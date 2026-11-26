@@ -25,7 +25,7 @@ Status legend: `Not Started` | `Early Draft` | `Spec Ready` | `In Progress` | `D
 
 | # | Feature | Status | Spec |
 | :--- | :--- | :--- | :--- |
-| 1 | Vault Lock & Session | Spec Ready | `docs/features/vault-lock.md` |
+| 1 | Vault Lock & Session | In Progress | `docs/features/vault-lock.md` (security & lifecycle done; UI & motion polish scheduled with Wallet Stack) |
 | 2 | Card Wallet (Home) | Spec Ready | `docs/features/card-wallet.md` |
 | 3 | Card Detail & Checkout UX | Spec Ready | `docs/features/card-detail.md` |
 | 4 | Card Editor (Add & Edit) | Spec Ready | `docs/features/card-editor.md` |

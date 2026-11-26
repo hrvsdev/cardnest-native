@@ -11,6 +11,7 @@
 7. **Search the web for up-to-date Android info.** Native Android APIs, Jetpack Compose, Material 3 Expressive, Navigation 3, Keystore, and security standards change fast and are often stale in model training data. Always verify current versions, APIs, deprecations, and best practices via web search instead of relying on memory.
 8. **Always use the `browse` MCP tool for browser tasks.** Do not use the built-in browser when the `browse` MCP tool is available. Never ship or iterate on visual UI blind: visually inspect rendered screenshots across states, themes, and edge cases before reporting back.
 9. **Design natively for mobile.** Never lazily port a web/desktop layout to mobile as a "responsive" version. Design Android screens from first principles for thumb ergonomics and Material 3 Expressive.
+10. **Verify significant work with a separate subagent.** For any significant implementation increment, run an independent verification subagent to review correctness, security, edge cases, and code style before reporting back. For UI design work, prefer Sonnet whenever model selection supports it.
 
 ---
 
