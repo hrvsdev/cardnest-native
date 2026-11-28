@@ -66,5 +66,6 @@ Read only the doc(s) relevant to the current task:
 - `docs/ARCHITECTURE.md`: Tech stack, package layout, data flow, and key decisions.
 - `docs/SECURITY.md`: Cryptography, Keystore parameters, `.cardnest` file format, threat model.
 - `docs/ROADMAP.md`: High-level progress tracker & index of features.
+- `docs/design/UI_CRAFT_PRINCIPLES.md`: Core craft philosophy for non-boring, showcase-worthy UI and motion (read before any UI work).
 - `docs/design/DESIGN_SYSTEM.md`: Visual language, colors, typography, card aesthetics, motion.
 - `docs/features/`: One short spec + progress checklist per feature.

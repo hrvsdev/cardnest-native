@@ -1,6 +1,6 @@
 # Design System & Card Aesthetics (Early Exploratory Draft)
 
-> **Important**: Everything in this document is a **rough initial starting point**, NOT a fixed specification. Expect heavy iteration and even complete redesigns once we see and refine things on real Android hardware.
+> **Important**: Read `docs/design/UI_CRAFT_PRINCIPLES.md` first for our core bar on non-boring, showcase-worthy UI craft and physics. Everything below is a **rough initial starting point**, NOT a fixed specification. Expect heavy iteration and even complete redesigns once we see and refine things on real Android hardware.
 
 ---
 
