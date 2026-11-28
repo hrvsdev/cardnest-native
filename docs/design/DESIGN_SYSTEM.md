@@ -30,6 +30,9 @@
   - **Required**: Card Number (network-aware length), Expiry (`MM/YY`), Cardholder Name, Payment Network (auto-detected via BIN, overridable: Visa, Mastercard, Amex, RuPay, Discover, Diners, Other).
   - **Optional**: CVV/CID, Issuer/Bank, Nickname/Variant, Card Type (`Credit` / `Debit` / `Prepaid`), Notes, Card PIN.
   - **Intentionally excluded**: `Pinned / Favorite` (dropped; rely on recency sorting instead).
+- **Card Typography**: Bundled variable fonts: **Plus Jakarta Sans** (brand lockup & labels) paired with **Inter** (`fontFeatureSettings = "tnum"`, tabular numerals with clean open zeros, zero slashes/dots) for card numbers, expiry, CVV, and PIN.
+- **Tilt-Responsive Specular Lighting**: Subtle, smoothly damped gravity/tilt sensor specular sheen sweep across metallic/glass card surfaces (active only while screen is resumed, zero jitter).
+- **Card Back CVV & PIN Reveal**: Hidden CVV and PIN render as bare crisp fixed-width dots (`•••` / `••••`) directly on the card surface (zero glass boxes or pills) and reveal character-by-character in-place with haptic feedback, auto-re-hiding after 15 seconds or on flip.
 - **Explicit Card Front Rules**:
   - **No EMV chip** on the front face.
   - **No Cardholder Name** on the front face (redundant for a personal vault; kept in data model for checkout copy and quietly on the back / Detail screen for shared/family cards).
@@ -38,10 +41,23 @@
   - **Card Number**: Left-aligned on the same vertical axis with natural fixed spacing (never stretched full-width with `justify-between`). Standard masking: last 4 for 16-digit (`•••• •••• •••• 4821`), last 5 for 15-digit Amex (`•••• •••••• 18431`), never a lone dot glued to digits.
   - **Expiry label**: Do NOT use `"Valid Thru"`; use `"EXPIRES"` (or cleaner alternative as we iterate).
   - **Network logos**: Standalone monochrome vector marks inside a fixed-height container so switching networks never shifts layout.
+- **Card Number Reveal & Motion Discipline**:
+  - **Fixed character slots**: Every digit and mask dot must occupy the exact same tabular width so masking/unmasking never shifts width or nudges the visible trailing digits (`4821` / `18431`).
+  - **Animate only what changes**: Only the masked characters transition on reveal/mask; already-visible trailing digits remain completely motionless.
+  - **No bouncy or unnatural text transitions**: Headlines and preset titles must never bounce vertically or clip during transitions. Use calm, critically-damped transitions.
+  - **Locked 120fps fluid surface transitions**: Shader, finish, and color morphs must run strictly in the GPU draw phase without recomposing the screen tree, keeping transitions genuinely liquid and stutter-free.
+  - **Live Material accents with restraint**: Dynamic accents derived from the active card make the screen feel alive and should be kept, but chroma/contrast must be clamped so accents stay harmonious and calm (never noisy or clashing).
+- **Card Color Selection UX**:
+  - Do NOT use a generic list/grid of color swatch circles or a raw hex wheel. Design a distinctive, rarely-seen tactile multi-shade color instrument (where the user can pick any shade or multiple harmonious shades smoothly while keeping it impossible to produce an ugly card).
 - **Explicit Card Back Rules**:
   - **Magnetic stripe**: Must be present, ISO-proportioned (~19-20% height), soft and modern (frosted vibrancy/satin feel rather than a harsh dark bar or neon highlight).
+  - **Zero glassmorphism or web-style boxes on Android**: Never put translucent frosted plates, bordered tables, or grey pill boxes on the back face. Material 3 Expressive is physical and solid, not fake CSS glass. All back text (`CVV | PIN`, holder/issuer footer) sits bare and laser-etched directly on the card surface.
   - **No white paper signature strip**, **no Notes box**, **no glassmorphism form boxes**, **no filler `<hr>` dividers**.
   - Notes belong in the Detail screen below the card, never on the physical card face.
+- **Shader & Surface Guardrails (Learned on OLED Hardware)**:
+  - **Impossible to make ugly**: Every preset, shader, finish, and palette choice must stay smooth, continuous, and refined. Never allow arbitrary raw color-slot clashes or aggressive filters that destroy legibility.
+  - **Zero smoky/cloudy FBM artifacts**: Never use high-amplitude FBM domain warping or sharp Gaussian cutoffs that make shaders like `Silk` (`Crimson`, `Midnight`) look low-resolution, muddy, or abruptly cut off. Keep color fields silky and continuous in OKLab space.
+  - **Subtle physical finishes**: `Fluted Glass` must remain a whisper-soft optical refraction, never loud corrugated vertical stripes. `Brushed Champagne` and `Sandstone Matte` set the baseline for surface restraint and smoothness.
 
 ---
 

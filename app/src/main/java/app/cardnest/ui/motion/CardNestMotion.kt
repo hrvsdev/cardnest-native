@@ -1,0 +1,126 @@
+package app.cardnest.ui.motion
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.SpringSpec
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.Icon
+import androidx.compose.material3.toPath
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Matrix
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.graphics.shapes.Morph
+
+object CardNestMotion {
+  fun <T> cardFlipSpring(): SpringSpec<T> = spring(
+    dampingRatio = 0.72f,
+    stiffness = 260f,
+  )
+
+  fun <T> tactilePressSpring(): SpringSpec<T> = spring(
+    dampingRatio = 0.56f,
+    stiffness = 580f,
+  )
+
+  fun <T> spatialBouncySpring(): SpringSpec<T> = spring(
+    dampingRatio = 0.64f,
+    stiffness = 340f,
+  )
+
+  fun <T> visualEffectSpring(): SpringSpec<T> = spring(
+    dampingRatio = Spring.DampingRatioNoBouncy,
+    stiffness = 380f,
+  )
+
+  fun <T> surfaceMorphSpring(): SpringSpec<T> = spring(
+    dampingRatio = Spring.DampingRatioNoBouncy,
+    stiffness = 220f,
+  )
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+class MorphPolygonShape(private val morph: Morph, private val progress: Float) : Shape {
+  private val matrix = Matrix()
+
+  override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
+    val path = morph.toPath(progress.coerceIn(0f, 1f), Path())
+    matrix.reset()
+    matrix.scale(size.width, size.height)
+    path.transform(matrix)
+    return Outline.Generic(path)
+  }
+}
+
+@Composable
+fun Modifier.tactilePress(enabled: Boolean = true, pressedScale: Float = 0.96f, hapticType: HapticFeedbackType? = HapticFeedbackType.TextHandleMove, interactionSource: MutableInteractionSource? = null, onClick: () -> Unit): Modifier {
+  val source = interactionSource ?: remember { MutableInteractionSource() }
+  val isPressed by source.collectIsPressedAsState()
+  val haptics = LocalHapticFeedback.current
+
+  val scaleState = animateFloatAsState(
+    targetValue = if (isPressed && enabled) pressedScale else 1f,
+    animationSpec = CardNestMotion.tactilePressSpring(),
+    label = "tactilePressScale",
+  )
+
+  return this
+    .graphicsLayer {
+      val currentScale = scaleState.value
+      scaleX = currentScale
+      scaleY = currentScale
+    }
+    .clickable(
+      interactionSource = source,
+      indication = null,
+      enabled = enabled,
+      onClick = {
+        if (hapticType != null) {
+          haptics.performHapticFeedback(hapticType)
+        }
+
+        onClick()
+      },
+    )
+}
+
+@Composable
+fun AnimatedMorphIcon(active: Boolean, idleIconRes: Int, activeIconRes: Int, contentDescription: String?, tint: Color, modifier: Modifier = Modifier) {
+  val transitionSpec: AnimatedContentTransitionScope<Boolean>.() -> ContentTransform = {
+    (scaleIn(initialScale = 0.62f, animationSpec = CardNestMotion.spatialBouncySpring()) + fadeIn()) togetherWith
+      (scaleOut(targetScale = 0.62f, animationSpec = CardNestMotion.visualEffectSpring()) + fadeOut())
+  }
+
+  AnimatedContent(active, transitionSpec = transitionSpec, label = "morphIcon") { isActive ->
+    Icon(
+      painter = painterResource(if (isActive) activeIconRes else idleIconRes),
+      contentDescription = contentDescription,
+      tint = tint,
+      modifier = modifier,
+    )
+  }
+}

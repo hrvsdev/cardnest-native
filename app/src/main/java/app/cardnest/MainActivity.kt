@@ -14,9 +14,9 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.cardnest.data.repository.VaultState
 import app.cardnest.data.storage.ThemeMode
-import app.cardnest.ui.screens.lock.UnlockedWalletPlaceholder
 import app.cardnest.ui.screens.lock.VaultGateHost
 import app.cardnest.ui.screens.lock.VaultGateViewModel
+import app.cardnest.ui.screens.showcase.CardShowcaseScreen
 import app.cardnest.ui.theme.CardNestTheme
 
 class MainActivity : FragmentActivity() {
@@ -67,15 +67,20 @@ class MainActivity : FragmentActivity() {
       }
 
       CardNestTheme(darkTheme = darkTheme, dynamicColor = preferences.useDynamicColor) {
-        VaultGateHost(activity = this, viewModel = vaultGateViewModel) { cardCount, onLockNow ->
-          UnlockedWalletPlaceholder(cardCount = cardCount, onLockNow = onLockNow)
+        if (BuildConfig.DEBUG) {
+          // Temporary design-lab bypass for visual ADB iteration on Increment 6
+          CardShowcaseScreen(onLockNow = {})
+        } else {
+          VaultGateHost(activity = this, viewModel = vaultGateViewModel) { _, onLockNow ->
+            CardShowcaseScreen(onLockNow = onLockNow)
+          }
         }
       }
     }
   }
 
   private fun applyFlagSecure(enabled: Boolean) {
-    if (enabled) {
+    if (enabled && !BuildConfig.DEBUG) {
       window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
     } else {
       window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
