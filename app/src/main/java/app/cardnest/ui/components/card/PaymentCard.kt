@@ -89,7 +89,7 @@ private const val SECRET_AUTO_HIDE_MS = 15_000L
 private val CARD_CORNER_RADIUS = 22.dp
 
 @Composable
-fun PaymentCard(card: CardRecord, isMasked: Boolean, isFlipped: Boolean, modifier: Modifier = Modifier, surfaceSpec: CardSurfaceSpec = remember(card.appearance) { CardPresets.resolve(card.appearance) }, tiltProvider: () -> Offset = { Offset.Zero }, animateSurface: Boolean = true, onFlipToggle: (() -> Unit)? = null) {
+fun PaymentCard(card: CardRecord, isMasked: Boolean, isFlipped: Boolean, modifier: Modifier = Modifier, surfaceSpec: CardSurfaceSpec = remember(card.appearance) { CardPresets.resolve(card.appearance) }, tiltProvider: () -> Offset = { Offset.Zero }, liveColorsProvider: (() -> List<Color>?)? = null, snapToken: Int = 0, animateSurface: Boolean = true, onFlipToggle: (() -> Unit)? = null) {
   val density = LocalDensity.current.density
   val haptics = LocalHapticFeedback.current
   val scope = rememberCoroutineScope()
@@ -289,7 +289,7 @@ fun PaymentCard(card: CardRecord, isMasked: Boolean, isFlipped: Boolean, modifie
   val surfaceModifier = Modifier
     .fillMaxSize()
     .graphicsLayer { rotationY = if (isShowingBack) 180f else 0f }
-    .cardShaderSurface(surfaceSpec, combinedTiltProvider, cornerRadius = CARD_CORNER_RADIUS, animateTime = animateSurface, morphTransitions = true)
+    .cardShaderSurface(surfaceSpec, combinedTiltProvider, cornerRadius = CARD_CORNER_RADIUS, animateTime = animateSurface, morphTransitions = true, liveColorsProvider = liveColorsProvider, snapToken = snapToken)
     .border(1.dp, rimHighlight, cardShape)
 
   val parallaxModifier = Modifier

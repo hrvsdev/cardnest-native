@@ -48,7 +48,17 @@
   - **Locked 120fps fluid surface transitions**: Shader, finish, and color morphs must run strictly in the GPU draw phase without recomposing the screen tree, keeping transitions genuinely liquid and stutter-free.
   - **Live Material accents with restraint**: Dynamic accents derived from the active card make the screen feel alive and should be kept, but chroma/contrast must be clamped so accents stay harmonious and calm (never noisy or clashing).
 - **Card Color Selection UX**:
-  - Do NOT use a generic list/grid of color swatch circles or a raw hex wheel. Design a distinctive, rarely-seen tactile multi-shade color instrument (where the user can pick any shade or multiple harmonious shades smoothly while keeping it impossible to produce an ugly card).
+  - **Hard rejection**: Never replace the custom color instrument with a list/grid of color swatch circles or a generic palette picker.
+  - **Hard failure of v2-card-engine-draft orbital wheel**: The 168dp 3-dot orbital wheel is too cramped/confusing for mobile thumbs, fails to sync with selected presets, and frequently produces ugly/muddy cards.
+  - **Required bar**: Must be a genuinely out-of-the-box, effortless mobile-first tactile color instrument where producing an ugly card is nearly impossible unless the user deliberately chooses a bad combo, while allowing smooth exploration across dark/jewel/light moods and preset-based tweaking.
+- **Presets & Customization**:
+  - Presets must cover a wide range of colors and color combinations (30+ curated presets, not just 10), organized cleanly (e.g., grouped/filtered by color family, shader, or finish) so exploring never feels daunting.
+  - Presets should support light customization (such as recoloring/shifting a preset's colors while keeping its lighting curve, finish, and shader intact) without forcing the user into full manual mode.
+- **Shaders & Finishes**:
+  - Keep Material 3 Expressive (`1.5.0`) visual language and atmospheric dock from `v2-card-engine-draft`.
+  - Rethink `Fluid` shader: avoid blotchy FBM domain-warp camo; aim for clean, sculptural laminar liquid flow.
+  - Rebuild `Fluted Glass` (previous 28-rib scanline look was too weak) and expand physical finishes well beyond 3 (test Anodized, Satin Matte, Brushed, Fluted Glass, Liquid Glass/Crystal, Frosted Pearl, and Micro-Weave on real OLED hardware and trim later if needed).
+  - Card-face refinements from Astra's blind critique are deferred for selective review later rather than bundled automatically.
 - **Explicit Card Back Rules**:
   - **Magnetic stripe**: Must be present, ISO-proportioned (~19-20% height), soft and modern (frosted vibrancy/satin feel rather than a harsh dark bar or neon highlight).
   - **Zero glassmorphism or web-style boxes on Android**: Never put translucent frosted plates, bordered tables, or grey pill boxes on the back face. Material 3 Expressive is physical and solid, not fake CSS glass. All back text (`CVV | PIN`, holder/issuer footer) sits bare and laser-etched directly on the card surface.

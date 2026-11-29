@@ -15,8 +15,12 @@ enum class CardShader {
 @Serializable
 enum class CardFinish {
   ANODIZED_GRAIN,
-  FLUTED_GLASS,
   SATIN_MATTE,
+  BRUSHED_METAL,
+  FLUTED_GLASS,
+  LIQUID_GLASS,
+  FROSTED_PEARL,
+  MICRO_WEAVE,
 }
 
 @Serializable
