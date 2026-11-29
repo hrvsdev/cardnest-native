@@ -5,15 +5,21 @@ import androidx.compose.ui.graphics.lerp
 import app.cardnest.domain.model.CardAppearance
 import app.cardnest.domain.model.CardFinish
 import app.cardnest.domain.model.CardShader
-import kotlin.math.atan2
-import kotlin.math.cos
-import kotlin.math.hypot
 import kotlin.math.pow
-import kotlin.math.sin
+
+enum class PresetCollection(val label: String, val orbPrimary: Color, val orbSecondary: Color) {
+  METALS("Metals", Color(0xFF8C97AB), Color(0xFFD6BE96)),
+  BLUES("Blues", Color(0xFF2B62E0), Color(0xFF66CCF2)),
+  GREENS("Greens", Color(0xFF0E8F6E), Color(0xFF72DFB8)),
+  PURPLES("Purples", Color(0xFF6348DC), Color(0xFFD972A8)),
+  WARM("Warm", Color(0xFFD4433B), Color(0xFFF3B167)),
+  LIGHT("Light", Color(0xFFF3EAE0), Color(0xFFCDBEA8)),
+}
 
 data class CardPreset(
   val id: String,
   val name: String,
+  val collection: PresetCollection,
   val shader: CardShader,
   val finish: CardFinish,
   val colors: List<Long>,
@@ -49,35 +55,13 @@ data class CardSurfaceSpec(
   val atmosphere: CardAtmosphere,
 )
 
-data class PaletteGroup(
-  val name: String,
-  val swatches: List<Long>,
-)
-
 object CardPresets {
-  val paletteGroups: List<PaletteGroup> = listOf(
-    PaletteGroup(
-      name = "Neutrals & Metals",
-      swatches = listOf(0xFF0B0D12, 0xFF1D222C, 0xFF505866, 0xFFCBD2DC, 0xFFD6C3A0, 0xFF8A623C),
-    ),
-    PaletteGroup(
-      name = "Deep Bases",
-      swatches = listOf(0xFF0F172A, 0xFF172554, 0xFF064E3B, 0xFF380B5E, 0xFF4A0A1E, 0xFF2B1A13),
-    ),
-    PaletteGroup(
-      name = "Rich Mid-Tones",
-      swatches = listOf(0xFF2454D6, 0xFF0D8A80, 0xFF109E75, 0xFF4A43D8, 0xFFC82838, 0xFFCC6E0C),
-    ),
-    PaletteGroup(
-      name = "Luminous Highlights",
-      swatches = listOf(0xFF3CB4EC, 0xFF68D9AF, 0xFF9F84F2, 0xFFF26E84, 0xFFF5B26E, 0xFFE5B84B),
-    ),
-  )
-
   val all: List<CardPreset> = listOf(
+    // METALS (6)
     CardPreset(
       id = "obsidian",
       name = "Obsidian Titanium",
+      collection = PresetCollection.METALS,
       shader = CardShader.METALLIC,
       finish = CardFinish.ANODIZED_GRAIN,
       colors = listOf(0xFF0B0D14, 0xFF242B3A, 0xFF7B8AA6),
@@ -87,33 +71,59 @@ object CardPresets {
     CardPreset(
       id = "champagne",
       name = "Brushed Champagne",
+      collection = PresetCollection.METALS,
       shader = CardShader.METALLIC,
-      finish = CardFinish.ANODIZED_GRAIN,
+      finish = CardFinish.BRUSHED_METAL,
       colors = listOf(0xFFCBB492, 0xFF947750, 0xFFFFF4E0),
       seed = 0.37f,
       grain = 0.24f,
     ),
     CardPreset(
-      id = "sandstone",
-      name = "Sandstone Matte",
-      shader = CardShader.MESH,
-      finish = CardFinish.SATIN_MATTE,
-      colors = listOf(0xFFE7DDD0, 0xFFC0AC91, 0xFFFAF5EC),
-      seed = 0.41f,
+      id = "silver_slate",
+      name = "Machined Silver",
+      collection = PresetCollection.METALS,
+      shader = CardShader.METALLIC,
+      finish = CardFinish.BRUSHED_METAL,
+      colors = listOf(0xFFC9D0DA, 0xFF8C97A8, 0xFFF4F7FB),
+      seed = 0.21f,
+      grain = 0.18f,
+    ),
+    CardPreset(
+      id = "rose_titanium",
+      name = "Rose Titanium",
+      collection = PresetCollection.METALS,
+      shader = CardShader.METALLIC,
+      finish = CardFinish.BRUSHED_METAL,
+      colors = listOf(0xFF422329, 0xFF8C565E, 0xFFE6B5AE),
+      seed = 0.62f,
       grain = 0.22f,
     ),
     CardPreset(
-      id = "aurora_silk",
-      name = "Aurora Silk",
-      shader = CardShader.SILK,
-      finish = CardFinish.ANODIZED_GRAIN,
-      colors = listOf(0xFF0F172A, 0xFF064E3B, 0xFF109E75, 0xFF68D9AF),
-      seed = 1.4f,
-      grain = 0.20f,
+      id = "carbon_noir",
+      name = "Carbon Noir",
+      collection = PresetCollection.METALS,
+      shader = CardShader.METALLIC,
+      finish = CardFinish.MICRO_WEAVE,
+      colors = listOf(0xFF0C0E12, 0xFF1E222B, 0xFF566073),
+      seed = 0.88f,
+      grain = 0.16f,
     ),
+    CardPreset(
+      id = "bronze_patina",
+      name = "Aged Bronze",
+      collection = PresetCollection.METALS,
+      shader = CardShader.METALLIC,
+      finish = CardFinish.ANODIZED_GRAIN,
+      colors = listOf(0xFF1D130D, 0xFF5E3C25, 0xFFC89B6E),
+      seed = 0.49f,
+      grain = 0.26f,
+    ),
+
+    // BLUES (6)
     CardPreset(
       id = "sapphire_wave",
       name = "Sapphire Wave",
+      collection = PresetCollection.BLUES,
       shader = CardShader.SILK,
       finish = CardFinish.ANODIZED_GRAIN,
       colors = listOf(0xFF0F172A, 0xFF172554, 0xFF2454D6, 0xFF3CB4EC),
@@ -121,35 +131,9 @@ object CardPresets {
       grain = 0.20f,
     ),
     CardPreset(
-      id = "ember_mesh",
-      name = "Ember Mesh",
-      shader = CardShader.MESH,
-      finish = CardFinish.SATIN_MATTE,
-      colors = listOf(0xFF120B0E, 0xFF541024, 0xFFC83440, 0xFFF2AA70),
-      seed = 0.27f,
-      grain = 0.20f,
-    ),
-    CardPreset(
-      id = "ocean_depths",
-      name = "Ocean Depths",
-      shader = CardShader.FLUID,
-      finish = CardFinish.ANODIZED_GRAIN,
-      colors = listOf(0xFF0F172A, 0xFF064E3B, 0xFF0D8A80, 0xFF3CB4EC),
-      seed = 6.1f,
-      grain = 0.20f,
-    ),
-    CardPreset(
-      id = "velvet_dusk",
-      name = "Velvet Dusk",
-      shader = CardShader.ORBS,
-      finish = CardFinish.SATIN_MATTE,
-      colors = listOf(0xFF0B0D12, 0xFF380B5E, 0xFF4A43D8, 0xFFF26E84),
-      seed = 5.3f,
-      grain = 0.20f,
-    ),
-    CardPreset(
       id = "glacier_frost",
       name = "Glacier Fluted",
+      collection = PresetCollection.BLUES,
       shader = CardShader.MESH,
       finish = CardFinish.FLUTED_GLASS,
       colors = listOf(0xFFDCE8F4, 0xFFA2BCD9, 0xFFF4F8FC),
@@ -157,17 +141,262 @@ object CardPresets {
       grain = 0.14f,
     ),
     CardPreset(
+      id = "arctic_crystal",
+      name = "Arctic Crystal",
+      collection = PresetCollection.BLUES,
+      shader = CardShader.FLUID,
+      finish = CardFinish.LIQUID_GLASS,
+      colors = listOf(0xFF0D2138, 0xFF1A548A, 0xFF4CA4DE, 0xFFB8E2FA),
+      seed = 2.2f,
+      grain = 0.10f,
+    ),
+    CardPreset(
+      id = "abyssal_indigo",
+      name = "Abyssal Liquid",
+      collection = PresetCollection.BLUES,
+      shader = CardShader.FLUID,
+      finish = CardFinish.ANODIZED_GRAIN,
+      colors = listOf(0xFF0A1024, 0xFF1A2959, 0xFF3655B3, 0xFF7CA4F0),
+      seed = 3.4f,
+      grain = 0.18f,
+    ),
+    CardPreset(
+      id = "cobalt_orbs",
+      name = "Cobalt Horizon",
+      collection = PresetCollection.BLUES,
+      shader = CardShader.ORBS,
+      finish = CardFinish.LIQUID_GLASS,
+      colors = listOf(0xFF0B132B, 0xFF1D3E8A, 0xFF2F72E8, 0xFF66C9F2),
+      seed = 1.9f,
+      grain = 0.12f,
+    ),
+    CardPreset(
+      id = "nordic_steel",
+      name = "Nordic Steel",
+      collection = PresetCollection.BLUES,
+      shader = CardShader.METALLIC,
+      finish = CardFinish.BRUSHED_METAL,
+      colors = listOf(0xFF162230, 0xFF364D68, 0xFF93AEC8),
+      seed = 0.72f,
+      grain = 0.22f,
+    ),
+
+    // GREENS (5)
+    CardPreset(
+      id = "aurora_silk",
+      name = "Aurora Silk",
+      collection = PresetCollection.GREENS,
+      shader = CardShader.SILK,
+      finish = CardFinish.ANODIZED_GRAIN,
+      colors = listOf(0xFF0F172A, 0xFF064E3B, 0xFF109E75, 0xFF68D9AF),
+      seed = 1.4f,
+      grain = 0.20f,
+    ),
+    CardPreset(
+      id = "ocean_depths",
+      name = "Ocean Depths",
+      collection = PresetCollection.GREENS,
+      shader = CardShader.FLUID,
+      finish = CardFinish.LIQUID_GLASS,
+      colors = listOf(0xFF0A1A26, 0xFF0A4A4F, 0xFF118B87, 0xFF5DD1C8),
+      seed = 6.1f,
+      grain = 0.16f,
+    ),
+    CardPreset(
+      id = "jade_fluted",
+      name = "Jade Fluted",
+      collection = PresetCollection.GREENS,
+      shader = CardShader.MESH,
+      finish = CardFinish.FLUTED_GLASS,
+      colors = listOf(0xFF08241C, 0xFF145C46, 0xFF349E7A, 0xFF8BE0BE),
+      seed = 0.84f,
+      grain = 0.14f,
+    ),
+    CardPreset(
+      id = "pine_carbon",
+      name = "Pine Carbon",
+      collection = PresetCollection.GREENS,
+      shader = CardShader.MESH,
+      finish = CardFinish.MICRO_WEAVE,
+      colors = listOf(0xFF0B1712, 0xFF1A3A2D, 0xFF3A725A),
+      seed = 1.15f,
+      grain = 0.16f,
+    ),
+    CardPreset(
+      id = "matcha_ceramic",
+      name = "Matcha Ceramic",
+      collection = PresetCollection.GREENS,
+      shader = CardShader.MESH,
+      finish = CardFinish.SATIN_MATTE,
+      colors = listOf(0xFFDCE6D5, 0xFFA6BA9B, 0xFFF2F7EE),
+      seed = 0.52f,
+      grain = 0.20f,
+    ),
+
+    // PURPLES (5)
+    CardPreset(
+      id = "velvet_dusk",
+      name = "Velvet Dusk",
+      collection = PresetCollection.PURPLES,
+      shader = CardShader.ORBS,
+      finish = CardFinish.SATIN_MATTE,
+      colors = listOf(0xFF0B0D12, 0xFF380B5E, 0xFF4A43D8, 0xFFF26E84),
+      seed = 5.3f,
+      grain = 0.20f,
+    ),
+    CardPreset(
+      id = "amethyst_flow",
+      name = "Amethyst Flow",
+      collection = PresetCollection.PURPLES,
+      shader = CardShader.FLUID,
+      finish = CardFinish.FROSTED_PEARL,
+      colors = listOf(0xFF190E2E, 0xFF4C2485, 0xFF8B5CE0, 0xFFD9B2FA),
+      seed = 2.8f,
+      grain = 0.16f,
+    ),
+    CardPreset(
+      id = "lavender_pearl",
+      name = "Lavender Pearl",
+      collection = PresetCollection.PURPLES,
+      shader = CardShader.MESH,
+      finish = CardFinish.FROSTED_PEARL,
+      colors = listOf(0xFFE4DDF2, 0xFFB8A6DB, 0xFFF7F4FC),
+      seed = 0.67f,
+      grain = 0.15f,
+    ),
+    CardPreset(
+      id = "ultraviolet_silk",
+      name = "Ultraviolet Silk",
+      collection = PresetCollection.PURPLES,
+      shader = CardShader.SILK,
+      finish = CardFinish.LIQUID_GLASS,
+      colors = listOf(0xFF100A26, 0xFF331B7A, 0xFF6344DE, 0xFFA98AFA),
+      seed = 3.9f,
+      grain = 0.14f,
+    ),
+    CardPreset(
+      id = "mulberry_fluted",
+      name = "Mulberry Fluted",
+      collection = PresetCollection.PURPLES,
+      shader = CardShader.SILK,
+      finish = CardFinish.FLUTED_GLASS,
+      colors = listOf(0xFF210B1E, 0xFF611C52, 0xFFA84284, 0xFFE694C2),
+      seed = 2.1f,
+      grain = 0.16f,
+    ),
+
+    // WARM (6)
+    CardPreset(
+      id = "ember_mesh",
+      name = "Ember Mesh",
+      collection = PresetCollection.WARM,
+      shader = CardShader.MESH,
+      finish = CardFinish.SATIN_MATTE,
+      colors = listOf(0xFF120B0E, 0xFF541024, 0xFFC83440, 0xFFF2AA70),
+      seed = 0.27f,
+      grain = 0.20f,
+    ),
+    CardPreset(
       id = "sunset_fluted",
       name = "Amber Fluted",
+      collection = PresetCollection.WARM,
       shader = CardShader.MESH,
       finish = CardFinish.FLUTED_GLASS,
       colors = listOf(0xFF2B1A13, 0xFF8A4B24, 0xFFCC6E0C, 0xFFF5B26E),
       seed = 0.74f,
       grain = 0.16f,
     ),
+    CardPreset(
+      id = "crimson_liquid",
+      name = "Crimson Liquid",
+      collection = PresetCollection.WARM,
+      shader = CardShader.FLUID,
+      finish = CardFinish.LIQUID_GLASS,
+      colors = listOf(0xFF1E080C, 0xFF6E1224, 0xFFC42B3E, 0xFFF5827C),
+      seed = 4.2f,
+      grain = 0.14f,
+    ),
+    CardPreset(
+      id = "terracotta_clay",
+      name = "Terracotta Clay",
+      collection = PresetCollection.WARM,
+      shader = CardShader.MESH,
+      finish = CardFinish.SATIN_MATTE,
+      colors = listOf(0xFF3A1D16, 0xFF8F4533, 0xFFD47B5B, 0xFFF2B999),
+      seed = 1.6f,
+      grain = 0.24f,
+    ),
+    CardPreset(
+      id = "solar_gold",
+      name = "Solar Gold",
+      collection = PresetCollection.WARM,
+      shader = CardShader.SILK,
+      finish = CardFinish.BRUSHED_METAL,
+      colors = listOf(0xFF291A08, 0xFF7A5114, 0xFFC9922C, 0xFFF7D67E),
+      seed = 5.1f,
+      grain = 0.20f,
+    ),
+    CardPreset(
+      id = "coral_nacre",
+      name = "Coral Nacre",
+      collection = PresetCollection.WARM,
+      shader = CardShader.ORBS,
+      finish = CardFinish.FROSTED_PEARL,
+      colors = listOf(0xFF33151C, 0xFF9C3E4F, 0xFFE3786B, 0xFFFAD2B4),
+      seed = 3.2f,
+      grain = 0.18f,
+    ),
+
+    // LIGHT (4)
+    CardPreset(
+      id = "sandstone",
+      name = "Sandstone Matte",
+      collection = PresetCollection.LIGHT,
+      shader = CardShader.MESH,
+      finish = CardFinish.SATIN_MATTE,
+      colors = listOf(0xFFE7DDD0, 0xFFC0AC91, 0xFFFAF5EC),
+      seed = 0.41f,
+      grain = 0.22f,
+    ),
+    CardPreset(
+      id = "porcelain_pearl",
+      name = "Porcelain Pearl",
+      collection = PresetCollection.LIGHT,
+      shader = CardShader.MESH,
+      finish = CardFinish.FROSTED_PEARL,
+      colors = listOf(0xFFECEAE6, 0xFFCFCCC4, 0xFFFAF9F7),
+      seed = 0.19f,
+      grain = 0.16f,
+    ),
+    CardPreset(
+      id = "sakura_fluted",
+      name = "Sakura Fluted",
+      collection = PresetCollection.LIGHT,
+      shader = CardShader.MESH,
+      finish = CardFinish.FLUTED_GLASS,
+      colors = listOf(0xFFF3E2E6, 0xFFD9B2BE, 0xFFFCF4F6),
+      seed = 0.58f,
+      grain = 0.14f,
+    ),
+    CardPreset(
+      id = "alabaster_glass",
+      name = "Alabaster Glass",
+      collection = PresetCollection.LIGHT,
+      shader = CardShader.FLUID,
+      finish = CardFinish.LIQUID_GLASS,
+      colors = listOf(0xFFEAE7E0, 0xFFCFC8BA, 0xFFF9F7F2),
+      seed = 1.8f,
+      grain = 0.10f,
+    ),
   )
 
   fun byId(id: String): CardPreset = all.firstOrNull { it.id == id } ?: all.first()
+
+  fun byCollection(collection: PresetCollection?): List<CardPreset> = if (collection == null) {
+    all
+  } else {
+    all.filter { it.collection == collection }
+  }
 
   fun resolve(appearance: CardAppearance): CardSurfaceSpec = when (appearance) {
     is CardAppearance.Preset -> fromPreset(byId(appearance.presetId))
@@ -197,44 +426,6 @@ object CardPresets {
       .minByOrNull { counts[it.id] ?: 0 }
       ?.id
       ?: all.first().id
-  }
-
-  // Arc-style circular OKLab orbital wheel sampler:
-  // dx, dy in [-1..1] inside unit circle (center = neutral/metal, rim = curated jewel hue)
-  // tone in [0..1] (0 = Obsidian dark, 0.5 = Jewel mid, 1 = Champagne/Sandstone light)
-  fun sampleOrbitalWheel(dx: Float, dy: Float, tone: Float): Color {
-    val radius = hypot(dx, dy).coerceIn(0f, 1f)
-    val angle = atan2(dy.toDouble(), dx.toDouble())
-    val t = tone.coerceIn(0f, 1f)
-
-    val lightness = 0.22f + t * 0.68f - radius * 0.06f * (1f - t)
-    val toneBell = sin((0.15f + t * 0.75f) * Math.PI).toFloat().coerceIn(0.18f, 1f)
-    val chroma = (radius.pow(1.15f) * 0.135f * toneBell)
-
-    val a = (chroma * cos(angle)).toFloat()
-    val b = (chroma * sin(angle)).toFloat()
-    return oklabToSrgbColor(lightness.coerceIn(0.14f, 0.94f), a, b)
-  }
-
-  fun oklabToSrgbColor(l: Float, a: Float, b: Float): Color {
-    val l_ = l + 0.3963377774f * a + 0.2158037573f * b
-    val m_ = l - 0.1055613458f * a - 0.0638541728f * b
-    val s_ = l - 0.0894841775f * a - 1.2914855480f * b
-
-    val l3 = l_ * l_ * l_
-    val m3 = m_ * m_ * m_
-    val s3 = s_ * s_ * s_
-
-    val rLin = +4.0767416621f * l3 - 3.3077115913f * m3 + 0.2309699292f * s3
-    val gLin = -1.2684380046f * l3 + 2.6097574011f * m3 - 0.3413193965f * s3
-    val bLin = -0.0041960863f * l3 - 0.7034186147f * m3 + 1.7076147010f * s3
-
-    return Color(
-      red = linearToSrgb(rLin).coerceIn(0f, 1f),
-      green = linearToSrgb(gLin).coerceIn(0f, 1f),
-      blue = linearToSrgb(bLin).coerceIn(0f, 1f),
-      alpha = 1f,
-    )
   }
 
   private fun buildSpec(shader: CardShader, finish: CardFinish, colors: List<Long>, seed: Float, grain: Float): CardSurfaceSpec {
@@ -323,14 +514,5 @@ object CardPresets {
     channel / 12.92f
   } else {
     ((channel + 0.055f) / 1.055f).toDouble().pow(2.4).toFloat()
-  }
-
-  private fun linearToSrgb(channel: Float): Float {
-    val c = channel.coerceAtLeast(0f)
-    return if (c <= 0.0031308f) {
-      c * 12.92f
-    } else {
-      (1.055f * c.toDouble().pow(1.0 / 2.4) - 0.055).toFloat()
-    }
   }
 }

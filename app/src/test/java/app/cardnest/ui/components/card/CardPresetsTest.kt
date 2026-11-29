@@ -54,8 +54,20 @@ class CardPresetsTest {
   }
 
   @Test
-  fun curatedPaletteHasTwentyFourSwatchesAndTenPresets() {
-    assertEquals(24, CardPresets.paletteGroups.sumOf { it.swatches.size })
-    assertEquals(10, CardPresets.all.size)
+  fun presetLibraryCoversAllCollectionsShadersAndFinishes() {
+    assertTrue(CardPresets.all.size >= 30)
+    assertEquals(CardPresets.all.size, CardPresets.all.map { it.id }.distinct().size)
+
+    PresetCollection.entries.forEach { collection ->
+      assertTrue(CardPresets.byCollection(collection).isNotEmpty())
+    }
+
+    CardShader.entries.forEach { shader ->
+      assertTrue(CardPresets.all.any { it.shader == shader })
+    }
+
+    CardFinish.entries.forEach { finish ->
+      assertTrue(CardPresets.all.any { it.finish == finish })
+    }
   }
 }
