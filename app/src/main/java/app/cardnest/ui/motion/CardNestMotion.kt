@@ -29,8 +29,6 @@ import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
@@ -77,10 +75,10 @@ class MorphPolygonShape(private val morph: Morph, private val progress: Float) :
 }
 
 @Composable
-fun Modifier.tactilePress(enabled: Boolean = true, pressedScale: Float = 0.96f, hapticType: HapticFeedbackType? = HapticFeedbackType.TextHandleMove, interactionSource: MutableInteractionSource? = null, onClick: () -> Unit): Modifier {
+fun Modifier.tactilePress(enabled: Boolean = true, pressedScale: Float = 0.96f, hapticEnabled: Boolean = true, interactionSource: MutableInteractionSource? = null, onClick: () -> Unit): Modifier {
   val source = interactionSource ?: remember { MutableInteractionSource() }
   val isPressed by source.collectIsPressedAsState()
-  val haptics = LocalHapticFeedback.current
+  val haptics = rememberCardNestHaptics()
 
   val scaleState = animateFloatAsState(
     targetValue = if (isPressed && enabled) pressedScale else 1f,
@@ -99,8 +97,8 @@ fun Modifier.tactilePress(enabled: Boolean = true, pressedScale: Float = 0.96f, 
       indication = null,
       enabled = enabled,
       onClick = {
-        if (hapticType != null) {
-          haptics.performHapticFeedback(hapticType)
+        if (hapticEnabled) {
+          haptics.segmentTick()
         }
 
         onClick()

@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
@@ -15,8 +16,12 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -75,8 +80,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -97,9 +100,6 @@ import app.cardnest.ui.components.card.CardColorRecipe
 import app.cardnest.ui.components.card.CardPreset
 import app.cardnest.ui.components.card.CardPresets
 import app.cardnest.ui.components.card.CardSurfaceSpec
-import app.cardnest.ui.components.card.ColorInstrumentMode
-import app.cardnest.ui.components.card.ColorLatheInstrument
-import app.cardnest.ui.components.card.DualRibbonsInstrument
 import app.cardnest.ui.components.card.MoodPadInstrument
 import app.cardnest.ui.components.card.PaymentCard
 import app.cardnest.ui.components.card.PresetCollection
@@ -107,6 +107,7 @@ import app.cardnest.ui.components.card.cardShaderSurface
 import app.cardnest.ui.motion.AnimatedMorphIcon
 import app.cardnest.ui.motion.CardNestMotion
 import app.cardnest.ui.motion.MorphPolygonShape
+import app.cardnest.ui.motion.rememberCardNestHaptics
 import app.cardnest.ui.motion.rememberTiltOffset
 import app.cardnest.ui.motion.tactilePress
 import app.cardnest.ui.theme.CardFonts
@@ -143,8 +144,14 @@ private class AnimatedAtmosphere(
 )
 
 @Composable
-private fun rememberAnimatedAtmosphere(target: CardAtmosphere): AnimatedAtmosphere {
-  val spec = remember { spring<Color>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 140f) }
+private fun rememberAnimatedAtmosphere(target: CardAtmosphere, fastFollow: Boolean): AnimatedAtmosphere {
+  val spec = remember(fastFollow) {
+    spring<Color>(
+      dampingRatio = Spring.DampingRatioNoBouncy,
+      stiffness = if (fastFollow) 850f else 140f,
+    )
+  }
+
   val stageTop = animateColorAsState(target.stageTop, spec, label = "atStageTop")
   val stageBottom = animateColorAsState(target.stageBottom, spec, label = "atStageBottom")
   val stageGlow = animateColorAsState(target.stageGlow, spec, label = "atStageGlow")
@@ -175,7 +182,7 @@ private fun rememberAnimatedAtmosphere(target: CardAtmosphere): AnimatedAtmosphe
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun CardShowcaseScreen(onLockNow: () -> Unit) {
-  val haptics = LocalHapticFeedback.current
+  val haptics = rememberCardNestHaptics()
   val scope = rememberCoroutineScope()
   val initialPreset = remember { CardPresets.all.first() }
 
@@ -189,13 +196,12 @@ fun CardShowcaseScreen(onLockNow: () -> Unit) {
   var activeSeed by remember { mutableFloatStateOf(initialPreset.seed) }
   var activeGrain by remember { mutableFloatStateOf(initialPreset.grain) }
   var activeTab by remember { mutableStateOf(StudioTab.PRESETS) }
-  var colorInstrumentMode by remember { mutableStateOf(ColorInstrumentMode.LATHE) }
   var snapToken by remember { mutableIntStateOf(0) }
   var isFlipped by remember { mutableStateOf(false) }
   var isMasked by remember { mutableStateOf(false) }
   var networkIndex by remember { mutableIntStateOf(0) }
 
-  // Read strictly inside GPU drawBehind during 120Hz drags to keep CardRecord & atmosphere off the drag path.
+  // Read live during drags so both the card shader and room atmosphere track the finger in real time.
   val liveDragColorsState = remember { mutableStateOf<List<Color>?>(null) }
 
   val shuffleRotation = remember { Animatable(0f) }
@@ -223,9 +229,22 @@ fun CardShowcaseScreen(onLockNow: () -> Unit) {
   }
 
   val surfaceSpec = remember(activeAppearance) { CardPresets.resolve(activeAppearance) }
-  val atmosphere = rememberAnimatedAtmosphere(surfaceSpec.atmosphere)
+  val liveDragColors = liveDragColorsState.value
+  val targetAtmosphere = remember(liveDragColors, surfaceSpec.atmosphere) {
+    if (liveDragColors != null) CardPresets.atmosphereForColors(liveDragColors) else surfaceSpec.atmosphere
+  }
+
+  val atmosphere = rememberAnimatedAtmosphere(targetAtmosphere, fastFollow = liveDragColors != null)
   val (network, number) = DEMO_NETWORKS[networkIndex]
   val view = LocalView.current
+
+  val handleShuffle = {
+    haptics.confirm()
+    activeSeed = (activeSeed + 0.85f) % 9.5f
+    scope.launch {
+      shuffleRotation.animateTo(shuffleRotation.value + 180f, CardNestMotion.spatialBouncySpring())
+    }
+  }
 
   DisposableEffect(view, surfaceSpec.useDarkInk) {
     val window = view.context.findActivity()?.window
@@ -292,10 +311,13 @@ fun CardShowcaseScreen(onLockNow: () -> Unit) {
       title = activeTitle,
       subtitle = "${activeShader.label()}  ·  ${activeFinish.label()}",
       networkLabel = network.displayName,
+      showCompactRemix = activeTab == StudioTab.COLORS,
+      shuffleRotationProvider = { shuffleRotation.value },
       atmosphere = atmosphere,
       onLockNow = onLockNow,
+      onShuffle = { handleShuffle() },
       onCycleNetwork = {
-        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        haptics.segmentTick()
         networkIndex = (networkIndex + 1) % DEMO_NETWORKS.size
       },
     )
@@ -315,29 +337,27 @@ fun CardShowcaseScreen(onLockNow: () -> Unit) {
         )
       }
 
-      Spacer(Modifier.height(22.dp))
+      AnimatedVisibility(activeTab != StudioTab.COLORS, enter = expandVertically(CardNestMotion.spatialBouncySpring()) + fadeIn(tween(180)), exit = shrinkVertically(CardNestMotion.visualEffectSpring()) + fadeOut(tween(120))) {
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+          Spacer(Modifier.height(22.dp))
 
-      HeroActionCluster(
-        isMasked = isMasked,
-        isFlipped = isFlipped,
-        shuffleRotationProvider = { shuffleRotation.value },
-        atmosphere = atmosphere,
-        onToggleMask = {
-          haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-          isMasked = !isMasked
-        },
-        onToggleFlip = {
-          haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-          isFlipped = !isFlipped
-        },
-        onShuffle = {
-          haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-          activeSeed = (activeSeed + 0.85f) % 9.5f
-          scope.launch {
-            shuffleRotation.animateTo(shuffleRotation.value + 180f, CardNestMotion.spatialBouncySpring())
-          }
-        },
-      )
+          HeroActionCluster(
+            isMasked = isMasked,
+            isFlipped = isFlipped,
+            shuffleRotationProvider = { shuffleRotation.value },
+            atmosphere = atmosphere,
+            onToggleMask = {
+              if (isMasked) haptics.toggleOff() else haptics.toggleOn()
+              isMasked = !isMasked
+            },
+            onToggleFlip = {
+              haptics.threshold()
+              isFlipped = !isFlipped
+            },
+            onShuffle = { handleShuffle() },
+          )
+        }
+      }
     }
 
     StudioDock(
@@ -348,11 +368,10 @@ fun CardShowcaseScreen(onLockNow: () -> Unit) {
       activeShader = activeShader,
       activeFinish = activeFinish,
       activeRecipe = activeRecipe,
-      colorInstrumentMode = colorInstrumentMode,
       surfaceSpec = surfaceSpec,
       atmosphere = atmosphere,
       onSelectTab = {
-        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        haptics.toggleOn()
         liveDragColorsState.value = null
         activeTab = it
       },
@@ -366,7 +385,6 @@ fun CardShowcaseScreen(onLockNow: () -> Unit) {
         isGalleryOpen = true
       },
       onSelectPreset = { preset ->
-        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         liveDragColorsState.value = null
         activePresetId = preset.id
         activeShader = preset.shader
@@ -376,20 +394,13 @@ fun CardShowcaseScreen(onLockNow: () -> Unit) {
         activeGrain = preset.grain
       },
       onSelectShader = { shader ->
-        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         liveDragColorsState.value = null
         activeShader = shader
         activeRecipe = activeRecipe.withShader(shader)
       },
       onSelectFinish = { finish ->
-        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         liveDragColorsState.value = null
         activeFinish = finish
-      },
-      onSelectColorInstrument = { mode ->
-        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-        liveDragColorsState.value = null
-        colorInstrumentMode = mode
       },
       onLiveRecipeChange = { liveRecipe ->
         liveDragColorsState.value = liveRecipe.evaluateComposeColors()
@@ -434,7 +445,7 @@ fun CardShowcaseScreen(onLockNow: () -> Unit) {
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun StudioTopBar(title: String, subtitle: String, networkLabel: String, atmosphere: AnimatedAtmosphere, onLockNow: () -> Unit, onCycleNetwork: () -> Unit) {
+private fun StudioTopBar(title: String, subtitle: String, networkLabel: String, showCompactRemix: Boolean, shuffleRotationProvider: () -> Float, atmosphere: AnimatedAtmosphere, onLockNow: () -> Unit, onShuffle: () -> Unit, onCycleNetwork: () -> Unit) {
   val tonal = atmosphere.tonalContainer.value
   val onTonal = atmosphere.onTonalContainer.value
   val onStage = atmosphere.onStage.value
@@ -497,14 +508,26 @@ private fun StudioTopBar(title: String, subtitle: String, networkLabel: String, 
 
     Spacer(Modifier.width(10.dp))
 
-    FilledTonalButton(onCycleNetwork, buttonShapes, colors = networkButtonColors, contentPadding = networkPadding) {
-      Text(
-        text = networkLabel,
-        fontFamily = CardFonts.brandDisplay,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 13.sp,
-        maxLines = 1,
-      )
+    Row(Modifier, Arrangement.Start, Alignment.CenterVertically) {
+      AnimatedVisibility(showCompactRemix, enter = expandHorizontally(CardNestMotion.spatialBouncySpring()) + fadeIn(tween(160)), exit = shrinkHorizontally(CardNestMotion.visualEffectSpring()) + fadeOut(tween(110))) {
+        FilledTonalIconButton(onShuffle, iconShapes, Modifier.padding(end = 8.dp).size(44.dp), colors = iconButtonColors) {
+          Icon(
+            painter = painterResource(R.drawable.ic_shuffle),
+            contentDescription = "Remix shader",
+            modifier = Modifier.size(18.dp).graphicsLayer { rotationZ = shuffleRotationProvider() },
+          )
+        }
+      }
+
+      FilledTonalButton(onCycleNetwork, buttonShapes, colors = networkButtonColors, contentPadding = networkPadding) {
+        Text(
+          text = networkLabel,
+          fontFamily = CardFonts.brandDisplay,
+          fontWeight = FontWeight.SemiBold,
+          fontSize = 13.sp,
+          maxLines = 1,
+        )
+      }
     }
   }
 }
@@ -646,12 +669,12 @@ private fun HeroActionCluster(isMasked: Boolean, isFlipped: Boolean, shuffleRota
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun StudioDock(activeTab: StudioTab, selectedCollection: PresetCollection?, activePresetId: String?, isTintOpen: Boolean, activeShader: CardShader, activeFinish: CardFinish, activeRecipe: CardColorRecipe, colorInstrumentMode: ColorInstrumentMode, surfaceSpec: CardSurfaceSpec, atmosphere: AnimatedAtmosphere, onSelectTab: (StudioTab) -> Unit, onSelectCollection: (PresetCollection?) -> Unit, onToggleTint: () -> Unit, onOpenGallery: () -> Unit, onSelectPreset: (CardPreset) -> Unit, onSelectShader: (CardShader) -> Unit, onSelectFinish: (CardFinish) -> Unit, onSelectColorInstrument: (ColorInstrumentMode) -> Unit, onLiveRecipeChange: (CardColorRecipe) -> Unit, onCommitRecipe: (CardColorRecipe, Boolean) -> Unit, onCancelGesture: () -> Unit) {
+private fun StudioDock(activeTab: StudioTab, selectedCollection: PresetCollection?, activePresetId: String?, isTintOpen: Boolean, activeShader: CardShader, activeFinish: CardFinish, activeRecipe: CardColorRecipe, surfaceSpec: CardSurfaceSpec, atmosphere: AnimatedAtmosphere, onSelectTab: (StudioTab) -> Unit, onSelectCollection: (PresetCollection?) -> Unit, onToggleTint: () -> Unit, onOpenGallery: () -> Unit, onSelectPreset: (CardPreset) -> Unit, onSelectShader: (CardShader) -> Unit, onSelectFinish: (CardFinish) -> Unit, onLiveRecipeChange: (CardColorRecipe) -> Unit, onCommitRecipe: (CardColorRecipe, Boolean) -> Unit, onCancelGesture: () -> Unit) {
   val dockShape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)
   val stageHeight by animateDpAsState(
     targetValue = when (activeTab) {
       StudioTab.PRESETS -> 174.dp
-      StudioTab.COLORS -> 184.dp
+      StudioTab.COLORS -> 304.dp
       StudioTab.SHADER, StudioTab.FINISH -> 148.dp
     },
     animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 300f),
@@ -711,117 +734,18 @@ private fun StudioDock(activeTab: StudioTab, selectedCollection: PresetCollectio
             onSelect = onSelectFinish,
           )
 
-          StudioTab.COLORS -> ColorStudioPanel(
-            mode = colorInstrumentMode,
+          StudioTab.COLORS -> MoodPadInstrument(
             recipe = activeRecipe,
-            atmosphere = atmosphere,
-            onSelectMode = onSelectColorInstrument,
+            tonalContainer = atmosphere.tonalContainer.value,
+            onTonalContainer = atmosphere.onTonalContainer.value,
+            activeContainer = atmosphere.activeContainer.value,
+            onActiveContainer = atmosphere.onActiveContainer.value,
+            onStage = atmosphere.onStage.value,
             onLiveRecipeChange = onLiveRecipeChange,
             onCommitRecipe = onCommitRecipe,
             onCancelGesture = onCancelGesture,
           )
         }
-      }
-    }
-  }
-}
-
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-private fun ColorStudioPanel(mode: ColorInstrumentMode, recipe: CardColorRecipe, atmosphere: AnimatedAtmosphere, onSelectMode: (ColorInstrumentMode) -> Unit, onLiveRecipeChange: (CardColorRecipe) -> Unit, onCommitRecipe: (CardColorRecipe, Boolean) -> Unit, onCancelGesture: () -> Unit) {
-  val modes = ColorInstrumentMode.entries
-  val interactions = remember { List(modes.size) { MutableInteractionSource() } }
-  val leadingShapes = ButtonGroupDefaults.connectedLeadingButtonShapes()
-  val middleShapes = ButtonGroupDefaults.connectedMiddleButtonShapes()
-  val trailingShapes = ButtonGroupDefaults.connectedTrailingButtonShapes()
-  val toggleColors = ToggleButtonDefaults.colors(
-    containerColor = atmosphere.tonalContainer.value,
-    contentColor = atmosphere.onTonalContainer.value,
-    checkedContainerColor = atmosphere.activeContainer.value,
-    checkedContentColor = atmosphere.onActiveContainer.value,
-  )
-
-  Column(Modifier.fillMaxSize(), Arrangement.spacedBy(10.dp)) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-      Text(
-        text = "INSTRUMENT",
-        fontFamily = CardFonts.brandDisplay,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 10.sp,
-        letterSpacing = 1.4.sp,
-        color = atmosphere.onStageMuted.value,
-      )
-
-      ButtonGroup(overflowIndicator = { ButtonGroupDefaults.OverflowIndicator(menuState = it) }, horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
-        modes.forEachIndexed { index, item ->
-          val shapes = when (index) {
-            0 -> leadingShapes
-            modes.lastIndex -> trailingShapes
-            else -> middleShapes
-          }
-
-          val checked = mode == item
-
-          customItem(
-            buttonGroupContent = {
-              ToggleButton(checked, { if (it) onSelectMode(item) }, Modifier.height(32.dp).animateWidth(interactions[index]), shapes = shapes, colors = toggleColors, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp), interactionSource = interactions[index]) {
-                Text(
-                  text = item.label,
-                  fontFamily = CardFonts.brandDisplay,
-                  fontWeight = if (checked) FontWeight.Bold else FontWeight.Medium,
-                  fontSize = 11.5.sp,
-                  softWrap = false,
-                  maxLines = 1,
-                )
-              }
-            },
-            menuContent = { state ->
-              DropdownMenuItem(
-                text = { Text(item.label) },
-                onClick = {
-                  onSelectMode(item)
-                  state.dismiss()
-                },
-              )
-            },
-          )
-        }
-      }
-    }
-
-    AnimatedContent(mode, Modifier.fillMaxWidth().weight(1f), { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) }, label = "colorInstrumentMode") { activeMode ->
-      when (activeMode) {
-        ColorInstrumentMode.LATHE -> ColorLatheInstrument(
-          recipe = recipe,
-          tonalContainer = atmosphere.tonalContainer.value,
-          onTonalContainer = atmosphere.onTonalContainer.value,
-          activeContainer = atmosphere.activeContainer.value,
-          onActiveContainer = atmosphere.onActiveContainer.value,
-          onStage = atmosphere.onStage.value,
-          onLiveRecipeChange = onLiveRecipeChange,
-          onCommitRecipe = onCommitRecipe,
-          onCancelGesture = onCancelGesture,
-        )
-
-        ColorInstrumentMode.MOOD_PAD -> MoodPadInstrument(
-          recipe = recipe,
-          tonalContainer = atmosphere.tonalContainer.value,
-          onTonalContainer = atmosphere.onTonalContainer.value,
-          activeContainer = atmosphere.activeContainer.value,
-          onActiveContainer = atmosphere.onActiveContainer.value,
-          onStage = atmosphere.onStage.value,
-          onLiveRecipeChange = onLiveRecipeChange,
-          onCommitRecipe = onCommitRecipe,
-          onCancelGesture = onCancelGesture,
-        )
-
-        ColorInstrumentMode.RIBBONS -> DualRibbonsInstrument(
-          recipe = recipe,
-          onStage = atmosphere.onStage.value,
-          onLiveRecipeChange = onLiveRecipeChange,
-          onCommitRecipe = onCommitRecipe,
-          onCancelGesture = onCancelGesture,
-        )
       }
     }
   }

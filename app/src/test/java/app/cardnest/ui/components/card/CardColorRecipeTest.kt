@@ -119,6 +119,20 @@ class CardColorRecipeTest {
   }
 
   @Test
+  fun continuousOklchStopsGlideWithoutEightBitQuantizationJitter() {
+    val obsidian = CardPresets.byId("obsidian")
+    val recipe = CardColorRecipe.fromColors(obsidian.colors, obsidian.shader).withCoordinates(depth = 0.12f, pigment = 0.15f, separation = 0f, clearResiduals = true)
+
+    val h1 = recipe.withCoordinates(hue = 120f).evaluateOklchStops()
+    val h2 = recipe.withCoordinates(hue = 121.5f).evaluateOklchStops()
+
+    h1.indices.forEach { i ->
+      val delta = CardColorRecipe.wrap180(h2[i].h - h1[i].h)
+      assertEquals("Stop $i hue should advance smoothly by exact delta", 1.5f, delta, 0.01f)
+    }
+  }
+
+  @Test
   fun switchingShaderPreservesOriginalPresetForReset() {
     val ember = CardPresets.byId("ember_mesh")
     val recipe = CardColorRecipe.fromColors(ember.colors, ember.shader)

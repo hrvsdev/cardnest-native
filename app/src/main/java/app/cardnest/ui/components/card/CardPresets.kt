@@ -2,6 +2,7 @@ package app.cardnest.ui.components.card
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.toArgb
 import app.cardnest.domain.model.CardAppearance
 import app.cardnest.domain.model.CardFinish
 import app.cardnest.domain.model.CardShader
@@ -428,6 +429,21 @@ object CardPresets {
       ?: all.first().id
   }
 
+  private const val DARK_INK_LUMINANCE_THRESHOLD = 0.34f
+
+  fun atmosphereForColors(colors: List<Color>): CardAtmosphere {
+    val c0 = colors.getOrElse(0) { Color(0xFF0B0D14) }
+    val c1 = colors.getOrElse(1) { c0 }
+    val c2 = colors.getOrElse(2) { c1 }
+    val count = colors.size.coerceIn(1, 4)
+
+    val avgLuminance = (relativeLuminance(c0) * 0.45f) + (relativeLuminance(c1) * 0.35f) + (relativeLuminance(c2) * 0.20f)
+    val useDarkInk = avgLuminance > DARK_INK_LUMINANCE_THRESHOLD
+    val anchorAccent = if (count >= 3) c2 else c1
+
+    return deriveAtmosphere(c0, c1, anchorAccent, useDarkInk)
+  }
+
   private fun buildSpec(shader: CardShader, finish: CardFinish, colors: List<Long>, seed: Float, grain: Float): CardSurfaceSpec {
     val safeColors = if (colors.isEmpty()) listOf(0xFF0B0D14, 0xFF242B3A, 0xFF7B8AA6) else colors
     val c0 = Color(safeColors[0])
@@ -437,7 +453,7 @@ object CardPresets {
     val count = safeColors.size.coerceIn(1, 4)
 
     val avgLuminance = (relativeLuminance(c0) * 0.45f) + (relativeLuminance(c1) * 0.35f) + (relativeLuminance(c2) * 0.20f)
-    val useDarkInk = avgLuminance > 0.42f
+    val useDarkInk = avgLuminance > DARK_INK_LUMINANCE_THRESHOLD
     val anchorAccent = if (count >= 3) c2 else c1
 
     return CardSurfaceSpec(
@@ -466,7 +482,7 @@ object CardPresets {
       val stageTop = lerp(c0, crispWhite, 0.22f)
       val stageBottom = lerp(calmHue, Color(0xFF9EA5B2), 0.30f)
       val dockSurface = lerp(c0, crispWhite, 0.80f)
-      val tonalContainer = lerp(c1, crispWhite, 0.64f).copy(alpha = 0.78f)
+      val tonalContainer = deriveLightTonalContainer(c0, c1, accent, dockSurface, crispWhite)
       val activeContainer = lerp(calmHue, deepInk, 0.78f)
 
       CardAtmosphere(
@@ -485,7 +501,7 @@ object CardPresets {
       val stageTop = lerp(calmHue, deepInk, 0.74f)
       val stageBottom = lerp(c0, deepInk, 0.88f)
       val dockSurface = lerp(calmHue, warmSlate, 0.78f)
-      val tonalContainer = lerp(calmHue, crispWhite, 0.14f).copy(alpha = 0.24f)
+      val tonalContainer = deriveDarkTonalContainer(calmHue, dockSurface, crispWhite)
       val activeContainer = lerp(lerp(accent, crispWhite, 0.56f), Color(0xFFD8DEE9), 0.26f)
 
       CardAtmosphere(
@@ -502,6 +518,54 @@ object CardPresets {
       )
     }
   }
+
+  private fun deriveLightTonalContainer(c0: Color, c1: Color, accent: Color, dockSurface: Color, crispWhite: Color): Color {
+    val alpha = 0.78f
+    val baseRgb = lerp(c1, crispWhite, 0.64f)
+    val baseComposited = lerp(dockSurface, baseRgb, alpha)
+    val dockOk = toOklch(dockSurface)
+    val baseCompOk = toOklch(baseComposited)
+    val minDeltaL = 0.028f
+    val deltaL = dockOk.l - baseCompOk.l
+
+    if (deltaL >= minDeltaL) {
+      return baseRgb.copy(alpha = alpha)
+    }
+
+    val blend = ((minDeltaL - deltaL) / minDeltaL).coerceIn(0f, 1f)
+    val anchor = listOf(toOklch(c0), toOklch(c1), toOklch(accent)).maxBy { it.c }
+    val targetCompL = (dockOk.l - 0.050f).coerceAtLeast(0f)
+    val targetRgbL = ((targetCompL - (1f - alpha) * dockOk.l) / alpha).coerceIn(0.68f, 0.96f)
+    val baseOk = toOklch(baseRgb)
+    val fallbackHue = if (anchor.c > 0.012f) anchor.h else baseOk.h
+    val anchorMaxChroma = CardColorRecipe.maxChromaInSrgb(anchor.l, anchor.h)
+    val anchorFill = if (anchorMaxChroma > 1e-4f) (anchor.c / anchorMaxChroma).coerceIn(0f, 1f) else 0f
+    val gamutCap = CardColorRecipe.maxChromaInSrgb(targetRgbL, fallbackHue) * 0.85f
+    val desiredChroma = minOf(maxOf(anchor.c * 0.65f, 0.042f * anchorFill), 0.044f, gamutCap)
+    val fallbackChroma = maxOf(baseOk.c, desiredChroma).coerceAtMost(gamutCap)
+    val fallbackRgb = Color(CardColorRecipe.oklchToPackedArgb(targetRgbL, fallbackChroma, fallbackHue))
+
+    return lerp(baseRgb, fallbackRgb, blend).copy(alpha = alpha)
+  }
+
+  private fun deriveDarkTonalContainer(calmHue: Color, dockSurface: Color, crispWhite: Color): Color {
+    val alpha = 0.24f
+    val baseRgb = lerp(calmHue, crispWhite, 0.14f)
+    val baseComposited = lerp(dockSurface, baseRgb, alpha)
+    val dockOk = toOklch(dockSurface)
+    val baseCompOk = toOklch(baseComposited)
+    val minDeltaL = 0.036f
+    val deltaL = baseCompOk.l - dockOk.l
+
+    if (deltaL >= minDeltaL) {
+      return baseRgb.copy(alpha = alpha)
+    }
+
+    val blend = ((minDeltaL - deltaL) / minDeltaL).coerceIn(0f, 1f)
+    return lerp(calmHue, crispWhite, 0.14f + 0.24f * blend).copy(alpha = alpha)
+  }
+
+  private fun toOklch(color: Color): Oklch = CardColorRecipe.packedArgbToOklch(color.toArgb().toLong() and 0xFFFFFFFFL)
 
   fun relativeLuminance(color: Color): Float {
     val r = toLinear(color.red)

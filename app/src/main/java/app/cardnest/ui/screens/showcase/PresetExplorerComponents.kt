@@ -62,8 +62,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -79,6 +77,7 @@ import app.cardnest.ui.components.card.PresetCollection
 import app.cardnest.ui.components.card.QuickPresetTintRibbon
 import app.cardnest.ui.components.card.cardShaderSurface
 import app.cardnest.ui.motion.CardNestMotion
+import app.cardnest.ui.motion.rememberCardNestHaptics
 import app.cardnest.ui.motion.tactilePress
 import app.cardnest.ui.theme.CardFonts
 
@@ -91,7 +90,7 @@ enum class PresetGroupBy(val label: String) {
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun PresetStudioStage(selectedCollection: PresetCollection?, selectedPresetId: String?, isTintOpen: Boolean, recipe: CardColorRecipe, tonalContainer: Color, onTonalContainer: Color, activeContainer: Color, onActiveContainer: Color, onStage: Color, onStageMuted: Color, onSelectCollection: (PresetCollection?) -> Unit, onSelectPreset: (CardPreset) -> Unit, onToggleTint: () -> Unit, onOpenGallery: () -> Unit, onLiveRecipeChange: (CardColorRecipe) -> Unit, onCommitRecipe: (CardColorRecipe, Boolean) -> Unit, onCancelGesture: () -> Unit) {
-  val haptics = LocalHapticFeedback.current
+  val haptics = rememberCardNestHaptics()
   val filteredPresets = remember(selectedCollection) { CardPresets.byCollection(selectedCollection) }
   val railState = rememberLazyListState()
 
@@ -116,17 +115,22 @@ fun PresetStudioStage(selectedCollection: PresetCollection?, selectedPresetId: S
   )
 
   val handleResetTint = {
-    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+    haptics.confirm()
     onCommitRecipe(recipe.resetToOrigin(), false)
   }
 
+  val handleCloseTint = {
+    haptics.toggleOff()
+    onToggleTint()
+  }
+
   val handleToggleTint = {
-    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+    haptics.toggleOn()
     onToggleTint()
   }
 
   val handleOpenGallery = {
-    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+    haptics.segmentTick()
     onOpenGallery()
   }
 
@@ -153,7 +157,7 @@ fun PresetStudioStage(selectedCollection: PresetCollection?, selectedPresetId: S
             }
           }
 
-          FilledTonalIconButton(onToggleTint, iconShapes, Modifier.size(38.dp), colors = activeIconColors) {
+          FilledTonalIconButton(handleCloseTint, iconShapes, Modifier.size(38.dp), colors = activeIconColors) {
             Icon(
               painter = painterResource(R.drawable.ic_check),
               contentDescription = "Done recoloring",
@@ -171,7 +175,6 @@ fun PresetStudioStage(selectedCollection: PresetCollection?, selectedPresetId: S
             onStage = onStage,
             modifier = Modifier.weight(1f),
             onSelect = { collection ->
-              haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
               onSelectCollection(collection)
             },
           )
@@ -301,7 +304,7 @@ fun PresetGallerySheet(selectedPresetId: String?, dockSurface: Color, tonalConta
     initialValue = SheetValue.Hidden,
     enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
   )
-  val haptics = LocalHapticFeedback.current
+  val haptics = rememberCardNestHaptics()
   var groupBy by remember { mutableStateOf(PresetGroupBy.COLOR) }
 
   val groups: List<Pair<String, List<CardPreset>>> = remember(groupBy) {
@@ -369,7 +372,7 @@ fun PresetGallerySheet(selectedPresetId: String?, dockSurface: Color, tonalConta
           val checked = groupBy == option
           val onSelectGroup: (Boolean) -> Unit = { isChecked ->
             if (isChecked) {
-              haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+              haptics.toggleOn()
               groupBy = option
             }
           }
@@ -423,7 +426,6 @@ fun PresetGallerySheet(selectedPresetId: String?, dockSurface: Color, tonalConta
                 val outerShape = RoundedCornerShape(18.dp)
                 val innerShape = RoundedCornerShape(14.dp)
                 val onPickPreset = {
-                  haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                   onSelectPreset(preset)
                   onDismiss()
                 }

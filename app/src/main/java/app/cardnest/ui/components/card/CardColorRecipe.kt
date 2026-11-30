@@ -98,11 +98,11 @@ data class CardColorRecipe(
     )
   }
 
-  fun evaluateColors(): List<Long> {
-    if (isAtOrigin) return sourceColors
+  fun evaluateOklchStops(): List<Oklch> {
+    if (isAtOrigin) return sourceStops
 
     val n = sourceStops.size
-    if (n == 0) return sourceColors
+    if (n == 0) return sourceStops
 
     val d = coordinates.depth
     val d0 = origin.depth
@@ -169,8 +169,17 @@ data class CardColorRecipe(
       }.coerceIn(0f, 1f)
 
       val ci = qTarget * maxChromaInSrgb(li, hi)
-      oklchToPackedArgb(li, ci, hi)
+      Oklch(li, ci, hi)
     }
+  }
+
+  fun evaluateColors(): List<Long> {
+    if (isAtOrigin) return sourceColors
+
+    val stops = evaluateOklchStops()
+    if (stops.isEmpty()) return sourceColors
+
+    return stops.map { oklchToPackedArgb(it.l, it.c, it.h) }
   }
 
   fun evaluateComposeColors(): List<Color> = evaluateColors().map { Color(it) }

@@ -189,7 +189,7 @@ fun PaymentCard(card: CardRecord, isMasked: Boolean, isFlipped: Boolean, modifie
   }
 
   val flipClickModifier = if (onFlipToggle != null) {
-    Modifier.tactilePress(pressedScale = 0.978f, hapticType = HapticFeedbackType.TextHandleMove, onClick = { currentOnFlipToggle?.invoke() })
+    Modifier.tactilePress(pressedScale = 0.978f, onClick = { currentOnFlipToggle?.invoke() })
   } else {
     Modifier
   }
@@ -740,7 +740,7 @@ private fun BareSecretField(label: String, value: String, revealed: Boolean, rev
 
   val fieldSemantics = if (revealed) "$label $value" else "Hidden $label, double tap to reveal"
 
-  Column(Modifier.tactilePress(pressedScale = 0.94f, hapticType = HapticFeedbackType.TextHandleMove, onClick = onToggle).clearAndSetSemantics { contentDescription = fieldSemantics }) {
+  Column(Modifier.tactilePress(pressedScale = 0.94f, onClick = onToggle).clearAndSetSemantics { contentDescription = fieldSemantics }) {
     Text(
       text = label,
       style = TextStyle(
