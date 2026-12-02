@@ -66,6 +66,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import app.cardnest.R
 import app.cardnest.domain.model.CardFinish
@@ -232,9 +233,10 @@ fun PresetStudioStage(selectedCollection: PresetCollection?, selectedPresetId: S
 
           Text(
             text = preset.name,
-            fontFamily = CardFonts.brandDisplay,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            fontSize = 11.5.sp,
+            fontFamily = CardFonts.appUi,
+            fontWeight = if (selected) CardFonts.UI_ACTIVE_WEIGHT else FontWeight.Medium,
+            fontSize = 12.sp,
+            letterSpacing = 0.01.em,
             color = if (selected) onStage else onStageMuted,
             maxLines = 1,
           )
@@ -266,9 +268,10 @@ private fun ChromaticCollectionStrip(selected: PresetCollection?, tonalContainer
       AnimatedVisibility(allSelected, enter = expandEnter, exit = shrinkExit) {
         Text(
           text = "All",
-          fontFamily = CardFonts.brandDisplay,
-          fontWeight = FontWeight.Bold,
-          fontSize = 12.sp,
+          fontFamily = CardFonts.appUi,
+          fontWeight = CardFonts.UI_ACTIVE_WEIGHT,
+          fontSize = 12.5.sp,
+          letterSpacing = 0.015.em,
           color = onActiveContainer,
           maxLines = 1,
         )
@@ -285,9 +288,10 @@ private fun ChromaticCollectionStrip(selected: PresetCollection?, tonalContainer
         AnimatedVisibility(isSelected, enter = expandEnter, exit = shrinkExit) {
           Text(
             text = collection.label,
-            fontFamily = CardFonts.brandDisplay,
-            fontWeight = FontWeight.Bold,
-            fontSize = 12.sp,
+            fontFamily = CardFonts.appUi,
+            fontWeight = CardFonts.UI_ACTIVE_WEIGHT,
+            fontSize = 12.5.sp,
+            letterSpacing = 0.015.em,
             color = onActiveContainer,
             maxLines = 1,
           )
@@ -342,18 +346,20 @@ fun PresetGallerySheet(selectedPresetId: String?, dockSurface: Color, tonalConta
       Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
         Column {
           Text(
-            text = "Preset Library",
-            fontFamily = CardFonts.brandDisplay,
-            fontWeight = FontWeight.Bold,
+            text = "Preset library",
+            fontFamily = CardFonts.appUi,
+            fontWeight = FontWeight.SemiBold,
             fontSize = 18.sp,
+            letterSpacing = 0.sp,
             color = onStage,
           )
 
           Text(
             text = "${CardPresets.all.size} curated card surfaces",
-            fontFamily = CardFonts.brandDisplay,
-            fontWeight = FontWeight.Medium,
-            fontSize = 12.sp,
+            fontFamily = CardFonts.appUi,
+            fontWeight = FontWeight.Normal,
+            fontSize = 12.5.sp,
+            letterSpacing = 0.005.em,
             color = onStageMuted,
           )
         }
@@ -382,9 +388,10 @@ fun PresetGallerySheet(selectedPresetId: String?, dockSurface: Color, tonalConta
               ToggleButton(checked, onSelectGroup, Modifier.weight(1f).height(40.dp).animateWidth(interactions[index]), shapes = shapes, colors = toggleColors, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp), interactionSource = interactions[index]) {
                 Text(
                   text = option.label,
-                  fontFamily = CardFonts.brandDisplay,
-                  fontWeight = if (checked) FontWeight.Bold else FontWeight.Medium,
-                  fontSize = 12.5.sp,
+                  fontFamily = CardFonts.appUi,
+                  fontWeight = if (checked) CardFonts.UI_ACTIVE_WEIGHT else FontWeight.Medium,
+                  fontSize = 13.sp,
+                  letterSpacing = 0.015.em,
                   maxLines = 1,
                 )
               }
@@ -408,11 +415,11 @@ fun PresetGallerySheet(selectedPresetId: String?, dockSurface: Color, tonalConta
         groups.forEach { (sectionTitle, presets) ->
           item(key = "header_$sectionTitle") {
             Text(
-              text = "${sectionTitle.uppercase()}  ·  ${presets.size}",
-              fontFamily = CardFonts.brandDisplay,
+              text = "$sectionTitle · ${presets.size}",
+              fontFamily = CardFonts.appUi,
               fontWeight = FontWeight.SemiBold,
-              fontSize = 10.5.sp,
-              letterSpacing = 1.4.sp,
+              fontSize = 12.sp,
+              letterSpacing = 0.015.em,
               color = onStageMuted,
             )
           }
@@ -437,9 +444,10 @@ fun PresetGallerySheet(selectedPresetId: String?, dockSurface: Color, tonalConta
 
                   Text(
                     text = preset.name,
-                    fontFamily = CardFonts.brandDisplay,
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
-                    fontSize = 12.sp,
+                    fontFamily = CardFonts.appUi,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                    fontSize = 12.5.sp,
+                    letterSpacing = 0.005.em,
                     color = onStage,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -447,9 +455,10 @@ fun PresetGallerySheet(selectedPresetId: String?, dockSurface: Color, tonalConta
 
                   Text(
                     text = "${shaderLabel(preset.shader)}  ·  ${finishLabel(preset.finish)}",
-                    fontFamily = CardFonts.brandDisplay,
-                    fontWeight = FontWeight.Medium,
-                    fontSize = 10.5.sp,
+                    fontFamily = CardFonts.appUi,
+                    fontWeight = FontWeight.Normal,
+                    fontSize = 11.sp,
+                    letterSpacing = 0.01.em,
                     color = onStageMuted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

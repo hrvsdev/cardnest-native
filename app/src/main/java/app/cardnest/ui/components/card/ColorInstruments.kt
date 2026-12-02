@@ -102,6 +102,7 @@ import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
@@ -962,9 +963,10 @@ private fun HarmonyButtonRow(separation: Float, showReset: Boolean, tonalContain
 
                 Text(
                   text = preset.label,
-                  fontFamily = CardFonts.brandDisplay,
-                  fontWeight = if (checked) FontWeight.Bold else FontWeight.Medium,
+                  fontFamily = CardFonts.appUi,
+                  fontWeight = if (checked) CardFonts.UI_ACTIVE_WEIGHT else FontWeight.Medium,
                   fontSize = 13.sp,
+                  letterSpacing = 0.015.em,
                   softWrap = false,
                   maxLines = 1,
                 )
@@ -1105,42 +1107,46 @@ private fun ColorValueHudPopup(visible: Boolean, mode: ColorHudMode, hue: Float,
           if (displayMode == ColorHudMode.PAD || displayMode == ColorHudMode.BOTH) {
             Text(
               text = "Hue",
-              fontFamily = CardFonts.brandDisplay,
+              fontFamily = CardFonts.appUi,
               fontWeight = FontWeight.Medium,
-              fontSize = 11.5.sp,
+              fontSize = 12.sp,
+              letterSpacing = 0.01.em,
               color = contentColor.copy(alpha = 0.86f),
             )
 
             Text(
               text = "${displayHue.roundToInt()}°",
-              fontFamily = CardFonts.cardNumerals,
-              fontWeight = FontWeight.Bold,
+              fontFamily = CardFonts.appUi,
+              fontWeight = FontWeight.SemiBold,
               fontSize = 12.5.sp,
+              letterSpacing = 0.01.em,
               color = contentColor,
               style = tabularStyle,
             )
 
             Text(
               text = "·",
-              fontFamily = CardFonts.brandDisplay,
-              fontWeight = FontWeight.Bold,
+              fontFamily = CardFonts.appUi,
+              fontWeight = FontWeight.SemiBold,
               fontSize = 12.sp,
               color = contentColor.copy(alpha = 0.62f),
             )
 
             Text(
               text = "Depth",
-              fontFamily = CardFonts.brandDisplay,
+              fontFamily = CardFonts.appUi,
               fontWeight = FontWeight.Medium,
-              fontSize = 11.5.sp,
+              fontSize = 12.sp,
+              letterSpacing = 0.01.em,
               color = contentColor.copy(alpha = 0.86f),
             )
 
             Text(
               text = "${(displayDepth * 100f).roundToInt()}%",
-              fontFamily = CardFonts.cardNumerals,
-              fontWeight = FontWeight.Bold,
+              fontFamily = CardFonts.appUi,
+              fontWeight = FontWeight.SemiBold,
               fontSize = 12.5.sp,
+              letterSpacing = 0.01.em,
               color = contentColor,
               style = tabularStyle,
             )
@@ -1149,8 +1155,8 @@ private fun ColorValueHudPopup(visible: Boolean, mode: ColorHudMode, hue: Float,
           if (displayMode == ColorHudMode.BOTH) {
             Text(
               text = "·",
-              fontFamily = CardFonts.brandDisplay,
-              fontWeight = FontWeight.Bold,
+              fontFamily = CardFonts.appUi,
+              fontWeight = FontWeight.SemiBold,
               fontSize = 12.sp,
               color = contentColor.copy(alpha = 0.62f),
             )
@@ -1159,17 +1165,19 @@ private fun ColorValueHudPopup(visible: Boolean, mode: ColorHudMode, hue: Float,
           if (displayMode == ColorHudMode.PIGMENT || displayMode == ColorHudMode.BOTH) {
             Text(
               text = "Pigment",
-              fontFamily = CardFonts.brandDisplay,
+              fontFamily = CardFonts.appUi,
               fontWeight = FontWeight.Medium,
-              fontSize = 11.5.sp,
+              fontSize = 12.sp,
+              letterSpacing = 0.01.em,
               color = contentColor.copy(alpha = 0.86f),
             )
 
             Text(
               text = "${(displayPigment.coerceIn(0f, 1f) * 100f).roundToInt()}%",
-              fontFamily = CardFonts.cardNumerals,
-              fontWeight = FontWeight.Bold,
+              fontFamily = CardFonts.appUi,
+              fontWeight = FontWeight.SemiBold,
               fontSize = 12.5.sp,
+              letterSpacing = 0.01.em,
               color = contentColor,
               style = tabularStyle,
             )
@@ -1467,10 +1475,10 @@ private fun MachinedRollerSurface(committedRecipe: CardColorRecipe, liveRecipePr
 
     Text(
       text = axisLabel,
-      fontFamily = CardFonts.brandDisplay,
+      fontFamily = CardFonts.appUi,
       fontWeight = FontWeight.SemiBold,
-      fontSize = 9.5.sp,
-      letterSpacing = 0.9.sp,
+      fontSize = 10.sp,
+      letterSpacing = 0.04.em,
       color = overlayInk.copy(alpha = 0.78f),
       modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 5.dp),
     )

@@ -85,6 +85,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.graphics.shapes.Morph
@@ -484,10 +485,10 @@ private fun StudioTopBar(title: String, subtitle: String, networkLabel: String, 
         AnimatedContent(title, transitionSpec = titleTransition, label = "presetTitle") { label ->
           Text(
             text = label,
-            fontFamily = CardFonts.brandDisplay,
-            fontWeight = FontWeight.Bold,
+            fontFamily = CardFonts.appUi,
+            fontWeight = FontWeight.SemiBold,
             fontSize = 19.sp,
-            letterSpacing = (-0.3).sp,
+            letterSpacing = 0.sp,
             color = onStage,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -496,9 +497,10 @@ private fun StudioTopBar(title: String, subtitle: String, networkLabel: String, 
 
         Text(
           text = subtitle,
-          fontFamily = CardFonts.brandDisplay,
-          fontWeight = FontWeight.Medium,
-          fontSize = 12.sp,
+          fontFamily = CardFonts.appUi,
+          fontWeight = FontWeight.Normal,
+          fontSize = 12.5.sp,
+          letterSpacing = 0.005.em,
           color = onStageMuted,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
@@ -522,9 +524,10 @@ private fun StudioTopBar(title: String, subtitle: String, networkLabel: String, 
       FilledTonalButton(onCycleNetwork, buttonShapes, colors = networkButtonColors, contentPadding = networkPadding) {
         Text(
           text = networkLabel,
-          fontFamily = CardFonts.brandDisplay,
-          fontWeight = FontWeight.SemiBold,
+          fontFamily = CardFonts.appUi,
+          fontWeight = CardFonts.UI_ACTIVE_WEIGHT,
           fontSize = 13.sp,
+          letterSpacing = 0.015.em,
           maxLines = 1,
         )
       }
@@ -582,9 +585,10 @@ private fun HeroActionCluster(isMasked: Boolean, isFlipped: Boolean, shuffleRota
 
           Text(
             text = if (isMasked) "Reveal" else "Mask",
-            fontFamily = CardFonts.brandDisplay,
-            fontWeight = FontWeight.SemiBold,
+            fontFamily = CardFonts.appUi,
+            fontWeight = CardFonts.UI_ACTIVE_WEIGHT,
             fontSize = 13.5.sp,
+            letterSpacing = 0.015.em,
             softWrap = false,
             maxLines = 1,
           )
@@ -614,9 +618,10 @@ private fun HeroActionCluster(isMasked: Boolean, isFlipped: Boolean, shuffleRota
 
           Text(
             text = if (isFlipped) "Front" else "Flip",
-            fontFamily = CardFonts.brandDisplay,
-            fontWeight = FontWeight.Bold,
+            fontFamily = CardFonts.appUi,
+            fontWeight = FontWeight.SemiBold,
             fontSize = 15.sp,
+            letterSpacing = 0.01.em,
             softWrap = false,
             maxLines = 1,
           )
@@ -646,9 +651,10 @@ private fun HeroActionCluster(isMasked: Boolean, isFlipped: Boolean, shuffleRota
 
           Text(
             text = "Remix",
-            fontFamily = CardFonts.brandDisplay,
-            fontWeight = FontWeight.SemiBold,
+            fontFamily = CardFonts.appUi,
+            fontWeight = CardFonts.UI_ACTIVE_WEIGHT,
             fontSize = 13.5.sp,
+            letterSpacing = 0.015.em,
             softWrap = false,
             maxLines = 1,
           )
@@ -781,9 +787,10 @@ private fun StudioModeButtonGroup(activeTab: StudioTab, atmosphere: AnimatedAtmo
           ToggleButton(activeTab == tab, { if (it) onSelectTab(tab) }, Modifier.weight(1f).animateWidth(interactions[index]), shapes = shapes, colors = toggleColors, contentPadding = tabPadding, interactionSource = interactions[index]) {
             Text(
               text = tab.label,
-              fontFamily = CardFonts.brandDisplay,
-              fontWeight = if (activeTab == tab) FontWeight.Bold else FontWeight.Medium,
+              fontFamily = CardFonts.appUi,
+              fontWeight = if (activeTab == tab) CardFonts.UI_ACTIVE_WEIGHT else FontWeight.Medium,
               fontSize = 13.sp,
+              letterSpacing = 0.015.em,
               softWrap = false,
               maxLines = 1,
             )
@@ -847,9 +854,10 @@ private fun ShaderVisualRail(selectedShader: CardShader, baseSpec: CardSurfaceSp
 
         Text(
           text = shader.shortLabel(),
-          fontFamily = CardFonts.brandDisplay,
-          fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-          fontSize = 11.5.sp,
+          fontFamily = CardFonts.appUi,
+          fontWeight = if (selected) CardFonts.UI_ACTIVE_WEIGHT else FontWeight.Medium,
+          fontSize = 12.sp,
+          letterSpacing = 0.015.em,
           color = if (selected) onStage else onStageMuted,
           maxLines = 1,
         )
@@ -901,9 +909,10 @@ private fun FinishVisualRow(selectedFinish: CardFinish, baseSpec: CardSurfaceSpe
 
         Text(
           text = finish.label(),
-          fontFamily = CardFonts.brandDisplay,
-          fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-          fontSize = 11.5.sp,
+          fontFamily = CardFonts.appUi,
+          fontWeight = if (selected) CardFonts.UI_ACTIVE_WEIGHT else FontWeight.Medium,
+          fontSize = 12.sp,
+          letterSpacing = 0.015.em,
           color = if (selected) onStage else onStageMuted,
           maxLines = 1,
         )

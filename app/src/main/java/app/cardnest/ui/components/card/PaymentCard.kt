@@ -69,6 +69,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import app.cardnest.R
 import app.cardnest.domain.card.CardFormatter
@@ -359,10 +360,10 @@ private fun CardFrontFace(card: CardRecord, isMasked: Boolean, inkPrimary: Color
           Text(
             text = typeLabel,
             style = TextStyle(
-              fontFamily = CardFonts.brandDisplay,
-              fontWeight = FontWeight.Medium,
-              fontSize = 12.sp,
-              letterSpacing = 0.2.sp,
+              fontFamily = CardFonts.cardFace,
+              fontWeight = CardFonts.CARD_TYPE_WEIGHT,
+              fontSize = 11.5.sp,
+              letterSpacing = 0.02.em,
               shadow = etchedShadow,
             ),
             color = inkSecondary,
@@ -393,10 +394,10 @@ private fun CardFrontFace(card: CardRecord, isMasked: Boolean, inkPrimary: Color
         Text(
           text = "EXPIRES",
           style = TextStyle(
-            fontFamily = CardFonts.brandDisplay,
-            fontWeight = FontWeight.Medium,
+            fontFamily = CardFonts.cardFace,
+            fontWeight = CardFonts.CARD_LABEL_WEIGHT,
             fontSize = 8.5.sp,
-            letterSpacing = 1.8.sp,
+            letterSpacing = 0.14.em,
             shadow = etchedShadow,
           ),
           color = inkMuted,
@@ -407,10 +408,10 @@ private fun CardFrontFace(card: CardRecord, isMasked: Boolean, inkPrimary: Color
         Text(
           text = CardFormatter.formatExpiry(card.expiryMonth, card.expiryYear),
           style = TextStyle(
-            fontFamily = CardFonts.cardNumerals,
-            fontWeight = FontWeight.Medium,
-            fontSize = 14.sp,
-            letterSpacing = 0.9.sp,
+            fontFamily = CardFonts.cardFace,
+            fontWeight = CardFonts.CARD_NUMERAL_WEIGHT,
+            fontSize = 13.5.sp,
+            letterSpacing = 0.01.em,
             fontFeatureSettings = CardFonts.TABULAR_FEATURES,
             shadow = etchedShadow,
           ),
@@ -441,32 +442,32 @@ private fun FixedSlotCardNumber(rawNumber: String, network: CardNetwork, isMaske
 
   BoxWithConstraints(Modifier.fillMaxWidth()) {
     val maxWidthPx = constraints.maxWidth.toFloat()
-    val groupGapDp = 14.dp
+    val groupGapDp = 11.dp
     val groupGapPx = with(density) { groupGapDp.toPx() }
     val totalGapPx = groupGapPx * (groups.size - 1).coerceAtLeast(0)
 
     val fontSize = remember(totalDigits, maxWidthPx) {
-      val candidates = listOf(19.5.sp, 18.sp, 16.5.sp, 15.sp, 13.5.sp)
+      val candidates = listOf(21.sp, 19.5.sp, 18.sp, 16.5.sp, 15.sp)
       candidates.firstOrNull { size ->
         val sampleWidth = textMeasurer.measure(
           text = "8",
           style = TextStyle(
-            fontFamily = CardFonts.cardNumerals,
-            fontWeight = FontWeight.Medium,
+            fontFamily = CardFonts.cardFace,
+            fontWeight = CardFonts.CARD_NUMERAL_WEIGHT,
             fontSize = size,
             fontFeatureSettings = CardFonts.TABULAR_FEATURES,
           ),
         ).size.width.toFloat()
 
-        val slotPx = sampleWidth + with(density) { 1.4.dp.toPx() }
+        val slotPx = sampleWidth + with(density) { 0.2.dp.toPx() }
         (slotPx * totalDigits) + totalGapPx <= maxWidthPx
-      } ?: 13.sp
+      } ?: 13.5.sp
     }
 
     val digitStyle = remember(fontSize, etchedShadow) {
       TextStyle(
-        fontFamily = CardFonts.cardNumerals,
-        fontWeight = FontWeight.Medium,
+        fontFamily = CardFonts.cardFace,
+        fontWeight = CardFonts.CARD_NUMERAL_WEIGHT,
         fontSize = fontSize,
         fontFeatureSettings = CardFonts.TABULAR_FEATURES,
         shadow = etchedShadow,
@@ -475,7 +476,7 @@ private fun FixedSlotCardNumber(rawNumber: String, network: CardNetwork, isMaske
 
     val slotWidthDp = remember(fontSize, density) {
       val px = textMeasurer.measure(text = "8", style = digitStyle).size.width
-      with(density) { px.toDp() + 1.4.dp }
+      with(density) { px.toDp() + 0.2.dp }
     }
 
     val dotRadiusDp = with(density) { (fontSize.toPx() * 0.145f).toDp() }
@@ -668,10 +669,10 @@ private fun CardBackFace(card: CardRecord, useDarkInk: Boolean, inkPrimary: Colo
           Text(
             text = identityText.uppercase(),
             style = TextStyle(
-              fontFamily = CardFonts.brandDisplay,
-              fontWeight = FontWeight.Medium,
+              fontFamily = CardFonts.cardFace,
+              fontWeight = FontWeight.Normal,
               fontSize = 9.sp,
-              letterSpacing = 1.5.sp,
+              letterSpacing = 0.08.em,
             ),
             color = inkMuted,
             maxLines = 1,
@@ -718,8 +719,8 @@ private fun BareSecretField(label: String, value: String, revealed: Boolean, rev
   val secretFontSize: TextUnit = 16.sp
   val secretStyle = remember(etchedShadow) {
     TextStyle(
-      fontFamily = CardFonts.cardNumerals,
-      fontWeight = FontWeight.Medium,
+      fontFamily = CardFonts.cardFace,
+      fontWeight = CardFonts.CARD_NUMERAL_WEIGHT,
       fontSize = secretFontSize,
       fontFeatureSettings = CardFonts.TABULAR_FEATURES,
       shadow = etchedShadow,
@@ -728,7 +729,7 @@ private fun BareSecretField(label: String, value: String, revealed: Boolean, rev
 
   val slotWidthDp = remember(density) {
     val px = textMeasurer.measure(text = "8", style = secretStyle).size.width
-    with(density) { px.toDp() + 1.8.dp }
+    with(density) { px.toDp() + 0.4.dp }
   }
 
   val dotRadiusDp = with(density) { (secretFontSize.toPx() * 0.165f).toDp() }
@@ -744,10 +745,10 @@ private fun BareSecretField(label: String, value: String, revealed: Boolean, rev
     Text(
       text = label,
       style = TextStyle(
-        fontFamily = CardFonts.brandDisplay,
-        fontWeight = FontWeight.Medium,
+        fontFamily = CardFonts.cardFace,
+        fontWeight = CardFonts.CARD_LABEL_WEIGHT,
         fontSize = 8.5.sp,
-        letterSpacing = 1.8.sp,
+        letterSpacing = 0.10.em,
       ),
       color = inkMuted,
     )
@@ -805,10 +806,10 @@ private fun CardBrandLockup(issuer: String?, nickname: String?, inkPrimary: Colo
       Text(
         text = cleanIssuer,
         style = TextStyle(
-          fontFamily = CardFonts.brandDisplay,
-          fontWeight = FontWeight.SemiBold,
+          fontFamily = CardFonts.cardFace,
+          fontWeight = CardFonts.CARD_ISSUER_WEIGHT,
           fontSize = 15.sp,
-          letterSpacing = 0.4.sp,
+          letterSpacing = 0.sp,
           shadow = etchedShadow,
         ),
         color = inkPrimary,
@@ -819,17 +820,17 @@ private fun CardBrandLockup(issuer: String?, nickname: String?, inkPrimary: Colo
     }
 
     if (cleanIssuer.isNotEmpty() && cleanNickname.isNotEmpty()) {
-      Box(Modifier.padding(horizontal = 9.dp).width(1.dp).height(13.dp).background(hairlineColor))
+      Box(Modifier.padding(horizontal = 9.dp).width(0.75.dp).height(12.dp).background(hairlineColor))
     }
 
     if (cleanNickname.isNotEmpty()) {
       Text(
         text = cleanNickname,
         style = TextStyle(
-          fontFamily = CardFonts.brandDisplay,
-          fontWeight = FontWeight.Medium,
+          fontFamily = CardFonts.cardFace,
+          fontWeight = FontWeight.Normal,
           fontSize = 14.sp,
-          letterSpacing = (-0.1).sp,
+          letterSpacing = 0.sp,
           shadow = etchedShadow,
         ),
         color = if (cleanIssuer.isEmpty()) inkPrimary else inkSecondary,
@@ -843,8 +844,8 @@ private fun CardBrandLockup(issuer: String?, nickname: String?, inkPrimary: Colo
       Text(
         text = "CardNest",
         style = TextStyle(
-          fontFamily = CardFonts.brandDisplay,
-          fontWeight = FontWeight.SemiBold,
+          fontFamily = CardFonts.cardFace,
+          fontWeight = CardFonts.CARD_ISSUER_WEIGHT,
           fontSize = 15.sp,
           shadow = etchedShadow,
         ),
@@ -881,10 +882,10 @@ private fun NetworkMark(network: CardNetwork, tint: Color, maxHeight: Dp) {
       Text(
         text = "CARD",
         style = TextStyle(
-          fontFamily = CardFonts.brandDisplay,
+          fontFamily = CardFonts.cardFace,
           fontWeight = FontWeight.SemiBold,
           fontSize = 11.sp,
-          letterSpacing = 1.6.sp,
+          letterSpacing = 0.12.em,
         ),
         color = tint,
       )
