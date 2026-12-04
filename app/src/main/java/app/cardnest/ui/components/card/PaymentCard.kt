@@ -356,7 +356,6 @@ private fun CardFrontFace(card: CardRecord, isMasked: Boolean) {
   val markPrimary = Color.White
   val markContactless = Color.White.copy(alpha = 0.88f)
   val markSecondary = Color.White.copy(alpha = 0.80f)
-  val markHairline = Color.White.copy(alpha = 0.42f)
   val markDot = Color.White.copy(alpha = 0.58f)
   val noShadow = Shadow.None
 
@@ -367,7 +366,7 @@ private fun CardFrontFace(card: CardRecord, isMasked: Boolean) {
         nickname = card.nickname,
         inkPrimary = markPrimary,
         inkSecondary = markSecondary,
-        hairlineColor = markHairline,
+        dotColor = markDot,
         etchedShadow = noShadow,
         modifier = Modifier.weight(1f, fill = false),
       )
@@ -806,7 +805,7 @@ private fun BareSecretField(label: String, value: String, revealed: Boolean, rev
 }
 
 @Composable
-private fun CardBrandLockup(issuer: String?, nickname: String?, inkPrimary: Color, inkSecondary: Color, hairlineColor: Color, etchedShadow: Shadow, modifier: Modifier = Modifier) {
+private fun CardBrandLockup(issuer: String?, nickname: String?, inkPrimary: Color, inkSecondary: Color, dotColor: Color, etchedShadow: Shadow, modifier: Modifier = Modifier) {
   val cleanIssuer = issuer?.trim().orEmpty()
   val cleanNickname = nickname?.trim().orEmpty()
 
@@ -831,7 +830,9 @@ private fun CardBrandLockup(issuer: String?, nickname: String?, inkPrimary: Colo
     }
 
     if (cleanIssuer.isNotEmpty() && cleanNickname.isNotEmpty()) {
-      Box(Modifier.padding(horizontal = 9.dp).width(0.75.dp).height(12.dp).background(hairlineColor))
+      Canvas(Modifier.padding(horizontal = 7.5.dp).size(2.6.dp)) {
+        drawCircle(color = dotColor)
+      }
     }
 
     if (cleanNickname.isNotEmpty()) {
