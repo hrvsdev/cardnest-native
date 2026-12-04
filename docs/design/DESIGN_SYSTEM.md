@@ -30,17 +30,23 @@
   - **Required**: Card Number (network-aware length), Expiry (`MM/YY`), Cardholder Name, Payment Network (auto-detected via BIN, overridable: Visa, Mastercard, Amex, RuPay, Discover, Diners, Other).
   - **Optional**: CVV/CID, Issuer/Bank, Nickname/Variant, Card Type (`Credit` / `Debit` / `Prepaid`), Notes, Card PIN.
   - **Intentionally excluded**: `Pinned / Favorite` (dropped; rely on recency sorting instead).
-- **Card Typography**: Bundled variable fonts: **Plus Jakarta Sans** (brand lockup & labels) paired with **Inter** (`fontFeatureSettings = "tnum"`, tabular numerals with clean open zeros, zero slashes/dots) for card numbers, expiry, CVV, and PIN.
+- **Typography**: Bundled OFL 1.1 variable fonts with the typeface boundary at the card edge:
+  - **App UI Chrome (`CardFonts.appUi` + `CardNestTypography`)**: **Host Grotesk (Calibrated)** (`wght` 300..800, uniwidth across weights with natively tabular digits), locked by owner. Cap titles at `SemiBold` (`600`) with `0.sp` tracking (never negative tracking), body at `Normal` (`400`) with `+0.005.em`, and active tabs/buttons at `FontWeight(550)` with `+0.015.em` so uniwidth sidebearings never feel cramped.
+  - **Physical Card Face (`CardFonts.cardFace`)**: **Sora** (`wght` 100..800) provisionally across the entire physical card face (to be re-evaluated after Card Front and Back UI refactors), calibrated lighter to offset OLED halation (`FontWeight(420)` for card numbers/expiry/CVV/PIN, `FontWeight(550)` for issuer, `Normal` (`400`) for nickname/type, `Medium` (`500`) for micro-labels), with `fontFeatureSettings = "tnum"`, tight `FixedSlotCardNumber` slot buffer (`+0.2.dp`, `11.dp` group gap), and clean open zeros (zero slashes/dots).
+- **Card Face Marking Physics**:
+  - **Never low-toner/faded ink, no cheap drop shadows, and zero 2012 bevel-and-emboss**: Any depth/shadow must look realistic (never ugly fake white or black drop halos, never dated 2012 bevel stripes).
+  - **Light cards (`Engraved`)**: Restored the grounded interior-engraved mineral-charcoal look (zero whitish outer halo) with thin-stroke relief attenuation, authentic 4-arc `19.dp` EMVCo contactless mark, and refined cap-height-centered precision mask pips.
+  - **Dark cards (parked as acceptable for now)**: 3D height-field normal-map laser engraving over a smooth dark-slab luminance shoulder (`H = 1` on slab, `H = 0` inside cut). Good enough to move forward; revisitable later once final shaders/finishes and 3D thickness land.
 - **Tilt-Responsive Specular Lighting**: Subtle, smoothly damped gravity/tilt sensor specular sheen sweep across metallic/glass card surfaces (active only while screen is resumed, zero jitter).
 - **Card Back CVV & PIN Reveal**: Hidden CVV and PIN render as bare crisp fixed-width dots (`•••` / `••••`) directly on the card surface (zero glass boxes or pills) and reveal character-by-character in-place with haptic feedback, auto-re-hiding after 15 seconds or on flip.
-- **Explicit Card Front Rules**:
+- **Explicit Card Front Rules (Layout 3 confirmed)**:
   - **No EMV chip** on the front face.
   - **No Cardholder Name** on the front face (redundant for a personal vault; kept in data model for checkout copy and quietly on the back / Detail screen for shared/family cards).
-  - **Editorial brand lockup liked by owner**: `HDFC | Millennia` single-baseline lockup with crisp vertical hairline.
-  - **Card Type (`Credit` / `Debit`)**: Must appear on the front cleanly (no pill box, no `TYPE` label, and never stacked directly below stylized brand network logos). Current draft pairs quiet `Credit` with a subtle contactless mark in top-right (`Credit )))`).
-  - **Card Number**: Left-aligned on the same vertical axis with natural fixed spacing (never stretched full-width with `justify-between`). Standard masking: last 4 for 16-digit (`•••• •••• •••• 4821`), last 5 for 15-digit Amex (`•••• •••••• 18431`), never a lone dot glued to digits.
-  - **Expiry label**: Do NOT use `"Valid Thru"`; use `"EXPIRES"` (or cleaner alternative as we iterate).
-  - **Network logos**: Standalone monochrome vector marks inside a fixed-height container so switching networks never shifts layout.
+  - **Top-left**: Editorial `HDFC | Millennia` single-baseline lockup with crisp vertical hairline (`|` keeps the card variant structurally important alongside the issuer; do NOT replace with a dot).
+  - **Top-right**: Authentic 4-arc EMVCo contactless mark (`19.dp`) only (do NOT put `Credit`/`Debit` text in the top-right corner).
+  - **Card Number**: Lower-middle optical placement, left-aligned on the same vertical axis with cap-height-centered precision mask pips and crisp tabular numerals (never stretched full-width with `justify-between`). Standard masking: last 4 for 16-digit (`•••• •••• •••• 4821`), last 5 for 15-digit Amex (`•••• •••••• 18431`), never a lone dot glued to digits.
+  - **Bottom-left (zero `"EXPIRES"` label noise)**: Clean inline `09/29 · Credit` (expiry + subtle crisp `2.6.dp` engraved dot + card type when present, intentionally subordinating card type as quiet secondary metadata; omit `"EXPIRES"` and `"Valid Thru"`).
+  - **Bottom-right**: Standalone monochrome network vector mark inside a fixed-height container so switching networks never shifts layout.
 - **Card Number Reveal & Motion Discipline**:
   - **Fixed character slots**: Every digit and mask dot must occupy the exact same tabular width so masking/unmasking never shifts width or nudges the visible trailing digits (`4821` / `18431`).
   - **Animate only what changes**: Only the masked characters transition on reveal/mask; already-visible trailing digits remain completely motionless.
@@ -87,5 +93,24 @@ The following items are **strictly exploratory first drafts** and need substanti
 - **Presets & 24-Color Curated Palette**: Initial 24 swatches (4 groups: Neutrals & Metals, Deep Bases, Rich Mid-Tones, Luminous Highlights) and 10 presets are unvalidated on mobile; owner must inspect and tune them in practice.
 - **Card Back Layout**: Current draft (`CVV | PIN` vertical-hairline lockup + micro-engraved holder/issuer + muted network mark) is a rough starting point and open to full rethinking.
 - **Mobile Card Designer / Studio UX**: **TBD**. Must be designed natively for mobile Android from scratch (do NOT reuse the desktop prototype's split layout). Will be a signature highlight feature of the app.
-- **Card Typography**: Bundled `.ttf` pairing to be finalized in Android (must use tabular figures with **clean open zeros**, no slashed/dotted terminal zeros).
 - **Phase 2 Card Artworks**: Brand-inspired artworks for popular Indian card variants (stored cleanly via a sealed `CardAppearance` type so Phase 2 plugs in without refactoring).
+
+---
+
+## Active Overhaul Queue (Owner Review Before Color Stop Bar)
+
+These 10 major areas must be addressed piece by piece (with zero regressions) before continuing to the Multi-Color Stop Bar and subsequent minor nitpicks:
+
+1. **Typography refresh (#10)** *(Done: Host Grotesk Calibrated UI + Sora full Card Face)*: Replace overused `Plus Jakarta Sans` + `Inter` with a distinctive, non-generic variable font pairing (keeping clean open zeros and `tnum` tabular numerals on card faces).
+2. **Card Front redesign (#2)** *(Done: Layout 3, Light `Engraved`, 3D height-field Dark engraving parked for now, 4-arc `19.dp` contactless mark, precision mask pips, `|` brand bar & crisp `·` expiry-type dot)*: Elevate front face components (typography hierarchy, spacing, surface integration, metadata) beyond flat evenly-spaced flexbox bands.
+3. **Card Back complete redesign (#1)** *(Up next)*: Replace the current web-UI-feeling back layout with a solid, physical, tactile card rear face.
+4. **Card Network Marks full rework**: Rework all payment network logos (`Visa`, `Mastercard`, `Amex`, `RuPay`, `Diners`, `Discover`) from scratch for optical balance, crispness, and physical surface integration on both dark and light cards.
+5. **3D physical card thickness (#3)**: Give the card visible slab edge thickness during flips and finger drag/tilt interactions instead of a zero-thickness 2D plane.
+6. **Shader & Finish engine overhaul (#5, #6, #8)**:
+   - Rebuild `Fluted` so optical reeding actually reads unmistakably.
+   - Fix `Metal` and `Crystal` blowing out reflections to clipped pure white (use albedo-tinted metal reflections and smooth highlight roll-off).
+   - Sharply differentiate similar shaders (`Mesh` vs `Orbs`, `Silk` vs `Fluid`, `Metallic` vs `Brushed` overlap) and finishes (`Anodized` vs `Satin Matte` vs `Pearl`).
+7. **Material 3 Expressive compliance (#4)**: Fix non-M3E controls across the studio, especially `Presets` and `Finish` tabs (replace hand-rolled pill rows and raw bordered boxes with genuine M3 Expressive components and motion).
+8. **Presets expansion & Quick Remix rethink (#7, #9)**:
+   - Expand preset coverage dramatically beyond 32 presets to span all 15 v1 hues, neutrals/metals, and rich multi-color combinations.
+   - Completely rethink the Presets tab browsing architecture and replace the weak Quick Hue Remix bar with a far better approach.

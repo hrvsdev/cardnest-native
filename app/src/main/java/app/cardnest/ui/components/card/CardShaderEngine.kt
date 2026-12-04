@@ -8,6 +8,8 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -34,7 +36,7 @@ private fun <T> fluidMorphSpring() = spring<T>(
 )
 
 @Language("AGSL")
-private const val CARD_SURFACE_AGSL = """
+internal const val CARD_SLAB_COMMON_AGSL = """
 uniform float2 uSize;
 uniform float2 uTilt;
 uniform float uTime;
@@ -48,6 +50,7 @@ uniform float uShaderMorph;
 uniform float uPrevFinish;
 uniform float uFinishMode;
 uniform float uFinishMorph;
+uniform float uLightCard;
 uniform float3 uColor0;
 uniform float3 uColor1;
 uniform float3 uColor2;
@@ -183,7 +186,6 @@ float3 evalShader(float mode, float2 uv, float2 p, float3 o0, float3 o1, float3 
   float seedPhase = uSeed * 6.283185;
 
   if (mode < 0.5) {
-    // MESH: sculpted warm ceramic / luminous multi-pole OKLab field (preserves Sandstone Matte glow)
     float2 n1 = float2(0.20 + 0.12 * sin(seedPhase + t * 0.5), 0.24 + 0.12 * cos(seedPhase * 0.8 - t * 0.4)) + tiltShift * 0.65;
     float2 n2 = float2(0.56 + 0.12 * cos(seedPhase * 1.3 - t * 0.4), 0.34 + 0.12 * sin(seedPhase + t * 0.35)) - tiltShift * 0.75;
     float2 n3 = float2(0.80 + 0.10 * sin(seedPhase * 1.7 + t * 0.3), 0.80 + 0.10 * cos(seedPhase * 1.1)) + tiltShift * 0.5;
@@ -202,7 +204,6 @@ float3 evalShader(float mode, float2 uv, float2 p, float3 o0, float3 o1, float3 
   }
 
   if (mode < 1.5) {
-    // SILK: smooth continuous sine drapery sampling the full OKLab palette
     float ang = 0.52 + 0.38 * sin(uSeed + t * 0.25);
     float ca = cos(ang);
     float sa = sin(ang);
@@ -216,7 +217,6 @@ float3 evalShader(float mode, float2 uv, float2 p, float3 o0, float3 o1, float3 
   }
 
   if (mode < 2.5) {
-    // ORBS: soft glowing atmospheric pools over silky diagonal base
     float3 lab = mixOklab(o0, o1, smoothstep(-0.65, 0.85, p.x * 0.7 - p.y * 0.6));
     float2 c1 = float2(-0.34 + 0.20 * sin(uSeed + t * 0.5), 0.14 + 0.16 * cos(uSeed * 1.3 - t * 0.4)) + tiltShift * 0.8;
     float2 c2 = float2(0.36 + 0.18 * cos(uSeed * 0.9 - t * 0.6), -0.14 + 0.16 * sin(uSeed * 1.1 + t * 0.4)) - tiltShift * 0.9;
@@ -235,7 +235,6 @@ float3 evalShader(float mode, float2 uv, float2 p, float3 o0, float3 o1, float3 
   }
 
   if (mode < 3.5) {
-    // FLUID: sculpted laminar molten-glass ribbons with height-field specular catchlight
     float2 q = p * 1.18 + tiltShift * 0.55;
     float eps = 0.018;
     float h0 = liquidField(q, uSeed, t);
@@ -254,7 +253,6 @@ float3 evalShader(float mode, float2 uv, float2 p, float3 o0, float3 o1, float3 
     return col;
   }
 
-  // METALLIC: CNC brushed titanium / champagne with silky dual-band anisotropic highlight beam
   float brushFine = gnoise(float2(uv.x * 16.0 + uSeed * 7.0, uv.y * 230.0 + uSeed * 19.0));
   float brushMicro = gnoise(float2(uv.x * 36.0, uv.y * 440.0));
   float brushed = (brushFine * 0.65 + brushMicro * 0.35 - 0.5) * 0.12;
@@ -263,12 +261,14 @@ float3 evalShader(float mode, float2 uv, float2 p, float3 o0, float3 o1, float3 
   float diagA = c.x * 0.86 + c.y * 0.51;
   float diagB = c.x * 0.42 - c.y * 0.90;
 
-  float primaryBeam = exp(-diagA * diagA * 14.0);
-  float sharpCore = exp(-diagA * diagA * 52.0) * 0.48;
-  float counterSweep = exp(-(diagB + 0.14) * (diagB + 0.14) * 18.0) * 0.36;
+  // Tighter dark-card coating beam so Obsidian retains crisp titanium shape without washing out to flat grey
+  float beamTight = mix(22.0, 14.0, uLightCard);
+  float primaryBeam = exp(-diagA * diagA * beamTight);
+  float sharpCore = exp(-diagA * diagA * 56.0) * mix(0.32, 0.48, uLightCard);
+  float counterSweep = exp(-(diagB + 0.14) * (diagB + 0.14) * 20.0) * mix(0.24, 0.36, uLightCard);
   float baseGrad = smoothstep(0.0, 1.0, uv.x * 0.55 + uv.y * 0.45);
 
-  float3 col = blendOklab3(o0, o1, o2, clamp(baseGrad * 0.82 + brushed, 0.0, 1.0), clamp(primaryBeam * 0.74 + sharpCore + counterSweep, 0.0, 1.0));
+  float3 col = blendOklab3(o0, o1, o2, clamp(baseGrad * 0.82 + brushed, 0.0, 1.0), clamp(primaryBeam * 0.66 + sharpCore + counterSweep, 0.0, 1.0));
   col.x = clamp(col.x + brushed * 0.14, 0.0, 1.0);
   return col;
 }
@@ -279,7 +279,38 @@ float finishWeight(float targetMode) {
   return clamp(wPrev + wCurr, 0.0, 1.0);
 }
 
-half4 main(float2 fragCoord) {
+// Smooth C1 luminance shoulder for dark cards: preserves hue, beam shape, and motion
+// while keeping slab highlights out of the luminance band needed by light markings.
+float3 applyDarkSlabShoulder(float3 linearRgb) {
+  float darkWeight = 1.0 - uLightCard;
+  if (darkWeight <= 0.001) return linearRgb;
+
+  float y = dot(linearRgb, float3(0.2126, 0.7152, 0.0722));
+  float yKnee = 0.075;
+  float yCap = 0.185;
+  float yComp = y;
+  if (y > yKnee) {
+    float over = y - yKnee;
+    float span = yCap - yKnee;
+    yComp = yKnee + span * (over / (over + span));
+  }
+  float yTarget = mix(y, yComp, darkWeight);
+  float scale = (y > 1e-5) ? (yTarget / y) : 1.0;
+  return linearRgb * scale;
+}
+
+struct SlabSample {
+  float3 linearRgb;
+  float beamCoord;
+  float dome;
+  float brush;
+  float grain;
+  float rimGlow;
+  float crystalCoat;
+  float pearlWeight;
+};
+
+SlabSample evalCardSlab(float2 fragCoord) {
   float2 res = max(uSize, float2(1.0));
   float2 uv = fragCoord / res;
   float2 rawUv = uv;
@@ -293,7 +324,6 @@ half4 main(float2 fragCoord) {
   float pearlW = finishWeight(5.0);
   float weaveW = finishWeight(6.0);
 
-  // Architectural cylindrical-lens fluted glass optical refraction
   float fluteSpec = 0.0;
   float fluteGroove = 0.0;
   if (flutedW > 0.005) {
@@ -303,7 +333,6 @@ half4 main(float2 fragCoord) {
     float nz = sqrt(max(0.10, 1.0 - s * s * 0.86));
     float3 fluteN = normalize(float3(s, 0.0, nz));
 
-    // Curved lens refraction bends underlying color field per reed
     float refractX = (-s * 0.028 + uTilt.x * 0.010 * (1.0 - abs(s))) * flutedW;
     float refractY = (rawUv.y - 0.5) * (1.0 - nz) * 0.022 * flutedW;
     uv = clamp(float2(rawUv.x + refractX, rawUv.y + refractY), float2(0.0), float2(1.0));
@@ -335,7 +364,6 @@ half4 main(float2 fragCoord) {
     lab = mix(labPrev, labCurr, uShaderMorph);
   }
 
-  // Frosted Pearl: subtle thin-film optical interference in OKLab chroma
   if (pearlW > 0.005) {
     float theta = (rawUv.x - 0.5) * 1.45 + (rawUv.y - 0.5) * 0.95 + uTilt.x * 0.72 + uTilt.y * 0.48;
     float film = theta * 3.6 + uSeed * 1.4;
@@ -348,48 +376,48 @@ half4 main(float2 fragCoord) {
 
   float3 rgb = linearToSrgb(oklabToLinear(lab));
 
-  // Coherent top-left directional studio dome + smooth tilt sheen
   float2 lightCenter = float2(0.28 + uTilt.x * 0.34, 0.24 + uTilt.y * 0.28);
   float distToLight = length((rawUv - lightCenter) * float2(1.4, 1.0));
+  float dome = exp(-distToLight * distToLight * 2.4);
   float specPower =
-    anodizedW * 0.115 +
-    matteW * 0.055 +
-    brushedW * 0.090 +
-    flutedW * 0.085 +
-    crystalW * 0.105 +
-    pearlW * 0.125 +
-    weaveW * 0.080;
-  rgb += float3(exp(-distToLight * distToLight * 2.4) * specPower);
+    anodizedW * 0.105 +
+    matteW * 0.050 +
+    brushedW * 0.085 +
+    flutedW * 0.080 +
+    crystalW * 0.100 +
+    pearlW * 0.115 +
+    weaveW * 0.075;
+  rgb += float3(dome * specPower);
 
-  // Fluted glass optical catchlight & seam depth
   if (flutedW > 0.005) {
     rgb += float3(fluteSpec);
     rgb *= (1.0 - fluteGroove);
   }
 
-  // Brushed Metal: directional horizontal micro-hairlines + silky anisotropic sweep
-  if (brushedW > 0.005) {
-    float hairA = gnoise(float2(rawUv.x * 14.0 + uSeed * 5.0, rawUv.y * 260.0 + uSeed * 17.0));
-    float hairB = gnoise(float2(rawUv.x * 32.0, rawUv.y * 520.0));
-    float hair = (hairA * 0.62 + hairB * 0.38 - 0.5);
+  // Card-anchored directional brushed grain (shared with exposed-metal markings!)
+  float hairA = gnoise(float2(rawUv.x * 14.0 + uSeed * 5.0, rawUv.y * 260.0 + uSeed * 17.0));
+  float hairB = gnoise(float2(rawUv.x * 32.0, rawUv.y * 520.0));
+  float hair = (hairA * 0.62 + hairB * 0.38 - 0.5);
 
-    float2 bc = rawUv - float2(0.5 + uTilt.x * 0.26, 0.5 + uTilt.y * 0.16);
-    float anisoCoord = bc.x * 0.84 + bc.y * 0.54;
-    float anisoBeam = exp(-anisoCoord * anisoCoord * 15.0) * 0.105 + exp(-(anisoCoord - 0.22) * (anisoCoord - 0.22) * 34.0) * 0.045;
+  float2 bc = rawUv - float2(0.5 + uTilt.x * 0.24, 0.5 + uTilt.y * 0.17);
+  float beamCoord = bc.x * 0.85 + bc.y * 0.53;
+
+  if (brushedW > 0.005) {
+    float anisoBeam = exp(-beamCoord * beamCoord * 16.0) * 0.10 + exp(-(beamCoord - 0.22) * (beamCoord - 0.22) * 34.0) * 0.042;
     rgb += float3((hair * 0.055 + anisoBeam * (0.85 + hair * 0.45)) * brushedW);
   }
 
-  // Liquid Glass (Crystal): clean laminated diagonal Fresnel reflection sweep + inner glass bevel
+  float crystalCoat = 0.0;
   if (crystalW > 0.005) {
     float2 cc = rawUv - float2(0.46 + uTilt.x * 0.34, 0.42 + uTilt.y * 0.26);
     float d1 = cc.x * 0.72 + cc.y * 0.69;
-    float broadGlare = exp(-d1 * d1 * 18.0) * 0.115;
-    float razorGlint = exp(-(d1 + 0.16) * (d1 + 0.16) * 95.0) * 0.085;
-    float lowerEdgeGlow = smoothstep(0.55, 1.0, rawUv.y) * 0.032;
+    float broadGlare = exp(-d1 * d1 * 18.0) * 0.105;
+    float razorGlint = exp(-(d1 + 0.16) * (d1 + 0.16) * 95.0) * 0.080;
+    float lowerEdgeGlow = smoothstep(0.55, 1.0, rawUv.y) * 0.030;
+    crystalCoat = (broadGlare + razorGlint) * crystalW;
     rgb += float3((broadGlare + razorGlint + lowerEdgeGlow) * crystalW);
   }
 
-  // Micro-Weave: anti-aliased 45-degree machined twill weave (carbon / watch-dial facet tilt)
   if (weaveW > 0.005) {
     float2 wp = fragCoord / 4.8;
     float2 rotWp = float2(wp.x * 0.7071 - wp.y * 0.7071, wp.x * 0.7071 + wp.y * 0.7071);
@@ -405,7 +433,6 @@ half4 main(float2 fragCoord) {
     rgb += float3(weaveShade);
   }
 
-  // Fine tactile micro-grain (zero grain on Liquid Glass Crystal)
   float micro = hash21(fragCoord + float2(uSeed * 37.0, 11.0)) - 0.5;
   float grainAmp =
     anodizedW * (0.032 + 0.020 * uGrain) +
@@ -417,12 +444,10 @@ half4 main(float2 fragCoord) {
     weaveW * 0.008;
   rgb += float3(micro * grainAmp);
 
-  // Subtle physical slab edge depth falloff
   float2 centered = (rawUv - 0.5) * 2.0;
   float vignette = 1.0 - dot(centered, centered) * (0.058 + matteW * 0.035 + weaveW * 0.020 - crystalW * 0.018);
   rgb *= vignette;
 
-  // Clean rounded-box SDF specular edge chamfer (+ crystal inner optical refraction bevel)
   float boxSdf = sdRoundedBox(fragCoord - res * 0.5, res * 0.5, min(uCornerRadius, min(res.x, res.y) * 0.5));
   float edgeDist = max(0.0, -boxSdf);
   float rimMask = 1.0 - smoothstep(0.0, 2.2, edgeDist);
@@ -430,22 +455,89 @@ half4 main(float2 fragCoord) {
   float2 lightDir2 = safeNormalize(lightCenter - float2(0.5), float2(-0.7071, -0.7071));
   float rimAlign = clamp(dot(rimDir, lightDir2) * 0.5 + 0.5, 0.0, 1.0);
   float rimScale = 1.0 - matteW * 0.42 + crystalW * 0.35 + pearlW * 0.15;
-  rgb += float3(rimMask * (0.045 + pow(max(1e-6, rimAlign), 2.2) * 0.25) * rimScale);
-
+  float rimGlow = rimMask * (0.045 + pow(max(1e-6, rimAlign), 2.2) * 0.25) * rimScale;
   if (crystalW > 0.005) {
     float innerBevel = smoothstep(2.0, 5.5, edgeDist) * (1.0 - smoothstep(5.5, 11.5, edgeDist));
-    rgb += float3(innerBevel * (0.05 + rimAlign * 0.09) * crystalW);
+    rimGlow += innerBevel * (0.05 + rimAlign * 0.09) * crystalW;
   }
 
-  return half4(half3(clamp(rgb, 0.0, 1.0)), 1.0);
+  float3 linearSlab = applyDarkSlabShoulder(srgbToLinear(clamp(rgb, 0.0, 1.0)));
+
+  SlabSample result;
+  result.linearRgb = linearSlab;
+  result.beamCoord = beamCoord;
+  result.dome = dome;
+  result.brush = hair;
+  result.grain = micro;
+  result.rimGlow = rimGlow;
+  result.crystalCoat = crystalCoat;
+  result.pearlWeight = pearlW;
+  return result;
 }
 """
 
-@Composable
-fun Modifier.cardShaderSurface(spec: CardSurfaceSpec, tiltProvider: () -> Offset, cornerRadius: Dp = 24.dp, animateTime: Boolean = false, morphTransitions: Boolean = true, liveColorsProvider: (() -> List<Color>?)? = null, snapToken: Int = 0): Modifier {
-  val shader = remember { RuntimeShader(CARD_SURFACE_AGSL) }
-  val brush = remember(shader) { ShaderBrush(shader) }
+@Language("AGSL")
+private const val CARD_SURFACE_ONLY_AGSL = CARD_SLAB_COMMON_AGSL + """
+half4 main(float2 fragCoord) {
+  SlabSample slab = evalCardSlab(fragCoord);
+  float3 srgb = clamp(linearToSrgb(slab.linearRgb) + float3(slab.rimGlow), 0.0, 1.0);
+  return half4(half3(srgb), 1.0);
+}
+"""
 
+@Stable
+internal class CardShaderState(
+  val spec: CardSurfaceSpec,
+  val color0Anim: Animatable<Color, *>,
+  val color1Anim: Animatable<Color, *>,
+  val color2Anim: Animatable<Color, *>,
+  val color3Anim: Animatable<Color, *>,
+  val seedState: State<Float>,
+  val grainState: State<Float>,
+  val colorCountState: State<Float>,
+  val lightCardState: State<Float>,
+  val prevShader: CardShader,
+  val currShader: CardShader,
+  val shaderMorph: Animatable<Float, *>,
+  val prevFinish: CardFinish,
+  val currFinish: CardFinish,
+  val finishMorph: Animatable<Float, *>,
+  val timeState: State<Float>,
+  val snapToken: Int,
+  val appliedSnapToken: Int,
+) {
+  fun applyCommonUniforms(shader: RuntimeShader, widthPx: Float, heightPx: Float, cornerRadiusPx: Float, tilt: Offset, liveColors: List<Color>?) {
+    val live = liveColors?.takeIf { it.isNotEmpty() }
+    val useImmediateSpec = live == null && snapToken != appliedSnapToken
+    val c0 = live?.getOrNull(0) ?: if (useImmediateSpec) spec.color0 else color0Anim.value
+    val c1 = live?.getOrElse(1) { live[0] } ?: if (useImmediateSpec) spec.color1 else color1Anim.value
+    val c2 = live?.getOrElse(2) { live.getOrElse(1) { live[0] } } ?: if (useImmediateSpec) spec.color2 else color2Anim.value
+    val c3 = live?.getOrElse(3) { live.getOrElse(2) { live.getOrElse(1) { live[0] } } } ?: if (useImmediateSpec) spec.color3 else color3Anim.value
+    val count = live?.size?.coerceIn(1, 4)?.toFloat() ?: if (useImmediateSpec) spec.colorCount.toFloat() else colorCountState.value
+
+    shader.setFloatUniform("uSize", widthPx, heightPx)
+    shader.setFloatUniform("uTilt", tilt.x, tilt.y)
+    shader.setFloatUniform("uTime", timeState.value)
+    shader.setFloatUniform("uSeed", seedState.value)
+    shader.setFloatUniform("uGrain", grainState.value)
+    shader.setFloatUniform("uCornerRadius", cornerRadiusPx)
+    shader.setFloatUniform("uColorCount", count)
+    shader.setFloatUniform("uPrevShader", shaderModeIndex(prevShader))
+    shader.setFloatUniform("uShaderMode", shaderModeIndex(currShader))
+    shader.setFloatUniform("uShaderMorph", shaderMorph.value)
+    shader.setFloatUniform("uPrevFinish", finishModeIndex(prevFinish))
+    shader.setFloatUniform("uFinishMode", finishModeIndex(currFinish))
+    shader.setFloatUniform("uFinishMorph", finishMorph.value)
+    shader.setFloatUniform("uLightCard", lightCardState.value)
+    shader.setFloatUniform("uColor0", c0.red, c0.green, c0.blue)
+    shader.setFloatUniform("uColor1", c1.red, c1.green, c1.blue)
+    shader.setFloatUniform("uColor2", c2.red, c2.green, c2.blue)
+    shader.setFloatUniform("uColor3", c3.red, c3.green, c3.blue)
+  }
+}
+
+@Composable
+internal fun rememberCardShaderState(spec: CardSurfaceSpec, animateTime: Boolean = false, morphTransitions: Boolean = true, snapToken: Int = 0): CardShaderState {
   val color0Anim = remember { ColorAnimatable(spec.color0) }
   val color1Anim = remember { ColorAnimatable(spec.color1) }
   val color2Anim = remember { ColorAnimatable(spec.color2) }
@@ -484,6 +576,13 @@ fun Modifier.cardShaderSurface(spec: CardSurfaceSpec, tiltProvider: () -> Offset
     animateFloatAsState(spec.colorCount.toFloat(), fluidMorphSpring(), label = "shaderCount")
   } else {
     rememberUpdatedState(spec.colorCount.toFloat())
+  }
+
+  val targetLight = if (spec.useDarkInk) 1f else 0f
+  val lightCardState = if (morphTransitions) {
+    animateFloatAsState(targetLight, fluidMorphSpring(), label = "shaderLightCard")
+  } else {
+    rememberUpdatedState(targetLight)
   }
 
   var prevShader by remember { mutableStateOf(spec.shader) }
@@ -537,37 +636,64 @@ fun Modifier.cardShaderSurface(spec: CardSurfaceSpec, tiltProvider: () -> Offset
     }
   }
 
+  return CardShaderState(
+    spec = spec,
+    color0Anim = color0Anim,
+    color1Anim = color1Anim,
+    color2Anim = color2Anim,
+    color3Anim = color3Anim,
+    seedState = seedState,
+    grainState = grainState,
+    colorCountState = colorCountState,
+    lightCardState = lightCardState,
+    prevShader = prevShader,
+    currShader = currShader,
+    shaderMorph = shaderMorph,
+    prevFinish = prevFinish,
+    currFinish = currFinish,
+    finishMorph = finishMorph,
+    timeState = timeState,
+    snapToken = snapToken,
+    appliedSnapToken = appliedSnapToken,
+  )
+}
+
+@Composable
+internal fun Modifier.cardShaderSurface(state: CardShaderState, tiltProvider: () -> Offset, cornerRadius: Dp = 24.dp, liveColorsProvider: (() -> List<Color>?)? = null): Modifier {
+  val shader = remember { RuntimeShader(CARD_SURFACE_ONLY_AGSL) }
+  val brush = remember(shader) { ShaderBrush(shader) }
+
   return drawBehind {
     if (size.width <= 0f || size.height <= 0f) return@drawBehind
 
-    val tilt = tiltProvider()
-    val live = liveColorsProvider?.invoke()?.takeIf { it.isNotEmpty() }
-    val useImmediateSpec = live == null && snapToken != appliedSnapToken
-    val c0 = live?.getOrNull(0) ?: if (useImmediateSpec) spec.color0 else color0Anim.value
-    val c1 = live?.getOrElse(1) { live[0] } ?: if (useImmediateSpec) spec.color1 else color1Anim.value
-    val c2 = live?.getOrElse(2) { live.getOrElse(1) { live[0] } } ?: if (useImmediateSpec) spec.color2 else color2Anim.value
-    val c3 = live?.getOrElse(3) { live.getOrElse(2) { live.getOrElse(1) { live[0] } } } ?: if (useImmediateSpec) spec.color3 else color3Anim.value
-    val count = live?.size?.coerceIn(1, 4)?.toFloat() ?: if (useImmediateSpec) spec.colorCount.toFloat() else colorCountState.value
+    state.applyCommonUniforms(
+      shader = shader,
+      widthPx = size.width,
+      heightPx = size.height,
+      cornerRadiusPx = cornerRadius.toPx(),
+      tilt = tiltProvider(),
+      liveColors = liveColorsProvider?.invoke(),
+    )
 
-    shader.setFloatUniform("uSize", size.width, size.height)
-    shader.setFloatUniform("uTilt", tilt.x, tilt.y)
-    shader.setFloatUniform("uTime", timeState.floatValue)
-    shader.setFloatUniform("uSeed", seedState.value)
-    shader.setFloatUniform("uGrain", grainState.value)
-    shader.setFloatUniform("uCornerRadius", cornerRadius.toPx())
-    shader.setFloatUniform("uColorCount", count)
-    shader.setFloatUniform("uPrevShader", shaderModeIndex(prevShader))
-    shader.setFloatUniform("uShaderMode", shaderModeIndex(currShader))
-    shader.setFloatUniform("uShaderMorph", shaderMorph.value)
-    shader.setFloatUniform("uPrevFinish", finishModeIndex(prevFinish))
-    shader.setFloatUniform("uFinishMode", finishModeIndex(currFinish))
-    shader.setFloatUniform("uFinishMorph", finishMorph.value)
-    shader.setFloatUniform("uColor0", c0.red, c0.green, c0.blue)
-    shader.setFloatUniform("uColor1", c1.red, c1.green, c1.blue)
-    shader.setFloatUniform("uColor2", c2.red, c2.green, c2.blue)
-    shader.setFloatUniform("uColor3", c3.red, c3.green, c3.blue)
     drawRect(brush = brush)
   }
+}
+
+@Composable
+fun Modifier.cardShaderSurface(spec: CardSurfaceSpec, tiltProvider: () -> Offset, cornerRadius: Dp = 24.dp, animateTime: Boolean = false, morphTransitions: Boolean = true, liveColorsProvider: (() -> List<Color>?)? = null, snapToken: Int = 0): Modifier {
+  val state = rememberCardShaderState(
+    spec = spec,
+    animateTime = animateTime,
+    morphTransitions = morphTransitions,
+    snapToken = snapToken,
+  )
+
+  return cardShaderSurface(
+    state = state,
+    tiltProvider = tiltProvider,
+    cornerRadius = cornerRadius,
+    liveColorsProvider = liveColorsProvider,
+  )
 }
 
 private fun shaderModeIndex(shader: CardShader): Float = when (shader) {

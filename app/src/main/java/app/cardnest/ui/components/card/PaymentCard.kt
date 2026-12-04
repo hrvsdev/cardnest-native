@@ -287,124 +287,115 @@ fun PaymentCard(card: CardRecord, isMasked: Boolean, isFlipped: Boolean, modifie
     .shadow(22.dp, cardShape, ambientColor = shadowAmbient, spotColor = shadowSpot)
     .clip(cardShape)
 
-  val surfaceModifier = Modifier
+  val shaderState = rememberCardShaderState(
+    spec = surfaceSpec,
+    animateTime = animateSurface,
+    morphTransitions = true,
+    snapToken = snapToken,
+  )
+
+  val faceShellModifier = Modifier
     .fillMaxSize()
     .graphicsLayer { rotationY = if (isShowingBack) 180f else 0f }
-    .cardShaderSurface(surfaceSpec, combinedTiltProvider, cornerRadius = CARD_CORNER_RADIUS, animateTime = animateSurface, morphTransitions = true, liveColorsProvider = liveColorsProvider, snapToken = snapToken)
-    .border(1.dp, rimHighlight, cardShape)
 
-  val parallaxModifier = Modifier
+  val unifiedFrontModifier = Modifier
     .fillMaxSize()
-    .graphicsLayer {
-      val tilt = combinedTiltProvider()
-      translationX = tilt.x * 3.0f * density
-      translationY = tilt.y * 2.2f * density
-    }
+    .cardUnifiedFrontSurface(
+      state = shaderState,
+      tiltProvider = combinedTiltProvider,
+      cornerRadius = CARD_CORNER_RADIUS,
+      liveColorsProvider = liveColorsProvider,
+    )
+
+  val backSurfaceModifier = Modifier
+    .fillMaxSize()
+    .cardShaderSurface(
+      state = shaderState,
+      tiltProvider = combinedTiltProvider,
+      cornerRadius = CARD_CORNER_RADIUS,
+      liveColorsProvider = liveColorsProvider,
+    )
 
   Box(cardModifier) {
-    Box(surfaceModifier) {
+    Box(faceShellModifier) {
       if (!isShowingBack) {
-        Box(parallaxModifier) {
+        Box(unifiedFrontModifier) {
           CardFrontFace(
             card = card,
             isMasked = isMasked,
+          )
+        }
+      } else {
+        Box(backSurfaceModifier) {
+          CardBackFace(
+            card = card,
+            useDarkInk = surfaceSpec.useDarkInk,
             inkPrimary = inkPrimary,
             inkSecondary = inkSecondary,
             inkMuted = inkMuted,
             hairlineColor = hairlineColor,
             etchedShadow = etchedShadow,
+            tiltProvider = combinedTiltProvider,
+            revealCvv = revealCvv,
+            revealPin = revealPin,
+            cvvRevealStartMs = cvvRevealStartMs,
+            pinRevealStartMs = pinRevealStartMs,
+            onToggleCvv = { revealCvv = !revealCvv },
+            onTogglePin = { revealPin = !revealPin },
           )
         }
-      } else {
-        CardBackFace(
-          card = card,
-          useDarkInk = surfaceSpec.useDarkInk,
-          inkPrimary = inkPrimary,
-          inkSecondary = inkSecondary,
-          inkMuted = inkMuted,
-          hairlineColor = hairlineColor,
-          etchedShadow = etchedShadow,
-          tiltProvider = combinedTiltProvider,
-          revealCvv = revealCvv,
-          revealPin = revealPin,
-          cvvRevealStartMs = cvvRevealStartMs,
-          pinRevealStartMs = pinRevealStartMs,
-          onToggleCvv = { revealCvv = !revealCvv },
-          onTogglePin = { revealPin = !revealPin },
-        )
       }
+
+      Box(Modifier.fillMaxSize().border(1.dp, rimHighlight, cardShape))
     }
   }
 }
 
 @Composable
-private fun CardFrontFace(card: CardRecord, isMasked: Boolean, inkPrimary: Color, inkSecondary: Color, inkMuted: Color, hairlineColor: Color, etchedShadow: Shadow) {
-  Column(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 22.dp), Arrangement.SpaceBetween) {
+private fun CardFrontFace(card: CardRecord, isMasked: Boolean) {
+  val markPrimary = Color.White
+  val markContactless = Color.White.copy(alpha = 0.88f)
+  val markSecondary = Color.White.copy(alpha = 0.80f)
+  val markHairline = Color.White.copy(alpha = 0.42f)
+  val markDot = Color.White.copy(alpha = 0.58f)
+  val noShadow = Shadow.None
+
+  Column(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 22.dp)) {
     Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
       CardBrandLockup(
         issuer = card.issuer,
         nickname = card.nickname,
-        inkPrimary = inkPrimary,
-        inkSecondary = inkSecondary,
-        hairlineColor = hairlineColor,
-        etchedShadow = etchedShadow,
+        inkPrimary = markPrimary,
+        inkSecondary = markSecondary,
+        hairlineColor = markHairline,
+        etchedShadow = noShadow,
         modifier = Modifier.weight(1f, fill = false),
       )
 
       Spacer(Modifier.width(12.dp))
 
-      Row(verticalAlignment = Alignment.CenterVertically) {
-        val typeLabel = card.type?.displayName
-
-        if (!typeLabel.isNullOrBlank()) {
-          Text(
-            text = typeLabel,
-            style = TextStyle(
-              fontFamily = CardFonts.cardFace,
-              fontWeight = CardFonts.CARD_TYPE_WEIGHT,
-              fontSize = 11.5.sp,
-              letterSpacing = 0.02.em,
-              shadow = etchedShadow,
-            ),
-            color = inkSecondary,
-          )
-
-          Spacer(Modifier.width(6.dp))
-        }
-
-        Icon(
-          painter = painterResource(R.drawable.ic_contactless),
-          contentDescription = null,
-          tint = inkSecondary,
-          modifier = Modifier.size(16.dp),
-        )
-      }
+      Icon(
+        painter = painterResource(R.drawable.ic_contactless),
+        contentDescription = null,
+        tint = markContactless,
+        modifier = Modifier.size(19.dp),
+      )
     }
+
+    Spacer(Modifier.weight(1.42f))
 
     FixedSlotCardNumber(
       rawNumber = card.number,
       network = card.network,
       isMasked = isMasked,
-      inkPrimary = inkPrimary,
-      etchedShadow = etchedShadow,
+      inkPrimary = markPrimary,
+      etchedShadow = noShadow,
     )
 
-    Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.Bottom) {
-      Column {
-        Text(
-          text = "EXPIRES",
-          style = TextStyle(
-            fontFamily = CardFonts.cardFace,
-            fontWeight = CardFonts.CARD_LABEL_WEIGHT,
-            fontSize = 8.5.sp,
-            letterSpacing = 0.14.em,
-            shadow = etchedShadow,
-          ),
-          color = inkMuted,
-        )
+    Spacer(Modifier.weight(0.78f))
 
-        Spacer(Modifier.height(3.dp))
-
+    Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+      Row(verticalAlignment = Alignment.CenterVertically) {
         Text(
           text = CardFormatter.formatExpiry(card.expiryMonth, card.expiryYear),
           style = TextStyle(
@@ -413,16 +404,34 @@ private fun CardFrontFace(card: CardRecord, isMasked: Boolean, inkPrimary: Color
             fontSize = 13.5.sp,
             letterSpacing = 0.01.em,
             fontFeatureSettings = CardFonts.TABULAR_FEATURES,
-            shadow = etchedShadow,
           ),
-          color = inkPrimary,
+          color = markPrimary,
         )
+
+        val typeLabel = card.type?.displayName
+
+        if (!typeLabel.isNullOrBlank()) {
+          Canvas(Modifier.padding(horizontal = 7.5.dp).size(2.6.dp)) {
+            drawCircle(color = markDot)
+          }
+
+          Text(
+            text = typeLabel,
+            style = TextStyle(
+              fontFamily = CardFonts.cardFace,
+              fontWeight = CardFonts.CARD_TYPE_WEIGHT,
+              fontSize = 12.sp,
+              letterSpacing = 0.015.em,
+            ),
+            color = markSecondary,
+          )
+        }
       }
 
       NetworkMark(
         network = card.network,
-        tint = inkPrimary.copy(alpha = 0.92f),
-        maxHeight = 22.dp,
+        tint = markPrimary,
+        maxHeight = 20.5.dp,
       )
     }
   }
@@ -479,7 +488,7 @@ private fun FixedSlotCardNumber(rawNumber: String, network: CardNetwork, isMaske
       with(density) { px.toDp() + 0.2.dp }
     }
 
-    val dotRadiusDp = with(density) { (fontSize.toPx() * 0.145f).toDp() }
+    val dotRadiusDp = with(density) { (fontSize.toPx() * 0.118f).toDp() }
     val semanticsText = if (isMasked) CardFormatter.formatMaskedNumber(rawNumber, network) else CardFormatter.formatNumber(rawNumber, network)
 
     Row(Modifier.fillMaxWidth().clearAndSetSemantics { contentDescription = semanticsText }, Arrangement.spacedBy(groupGapDp), Alignment.CenterVertically) {
@@ -551,6 +560,8 @@ private fun FixedWidthSecretChar(char: Char, revealed: Boolean, staggerIndex: In
       drawRect(brush = edgeFadeBrush, blendMode = BlendMode.DstIn)
     }
 
+  val dotVerticalOffsetPx = with(LocalDensity.current) { -style.fontSize.toPx() * 0.045f }
+
   Box(slotModifier, Alignment.Center) {
     Canvas(Modifier.fillMaxSize().graphicsLayer {
       val p = revealProgressState.value
@@ -558,9 +569,9 @@ private fun FixedWidthSecretChar(char: Char, revealed: Boolean, staggerIndex: In
       alpha = (1f - p * 1.25f).coerceIn(0f, 1f)
     }) {
       drawCircle(
-        color = color.copy(alpha = 0.84f),
+        color = color,
         radius = dotRadius.toPx(),
-        center = center,
+        center = Offset(center.x, center.y + dotVerticalOffsetPx),
       )
     }
 
