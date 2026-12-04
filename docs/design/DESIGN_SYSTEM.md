@@ -75,9 +75,15 @@
   - Rebuild `Fluted Glass` (previous 28-rib scanline look was too weak) and expand physical finishes well beyond 3 (test Anodized, Satin Matte, Brushed, Fluted Glass, Liquid Glass/Crystal, Frosted Pearl, and Micro-Weave on real OLED hardware and trim later if needed).
   - Card-face refinements from Astra's blind critique are deferred for selective review later rather than bundled automatically.
 - **Explicit Card Back Rules**:
-  - **Magnetic stripe**: Must be present, ISO-proportioned (~19-20% height), rendered directly in the unified AGSL shader with realistic laminated satin magnetic-oxide finish and subtle recessed seam (never a flat translucent box with crude scanlines).
+  - **Magnetic stripe (Locked: Spatial OKLab Tonal Satin)**: Must be present, ISO-proportioned (~19.4% height, 9.8%..29.2%), rendered directly in the unified AGSL shader from the card's spatial OKLab color field (`fieldLab`, pre-highlight) on both dark and light cards so multi-color presets (`Porcelain Pearl`, `Lavender Pearl`, `Velvet Dusk`, `Amethyst Flow`) flow visibly through the stripe with restrained brushed horizontal texture, subtle recessed channel depth, and flat diagonal grazing tilt sheen (never a cold blue-steel sheen, never desaturated grey mud, never a center vertical spotlight).
+  - **CVV & PIN format (Locked: Left-Aligned Inline Row, vertically centered)**: Bare AGSL-engraved inline row (`CVV  •••    PIN  ••••`) left-aligned on the `24.dp` rail and vertically centered between the magnetic stripe and the bottom footer, with precision cap-height-centered mask pips, zero vertical divider (`|`), zero stacked tiny web-form labels, and zero etched countdown progress bar (quiet 15s auto-hide + haptic tap-to-reveal).
   - **No duplicate network logo on the back**: Drop the redundant `VISA`/network mark from the back face (already shown on the front; cleaner modern metal-card rear).
-  - **Zero glassmorphism or web-style boxes on Android**: Never put translucent frosted plates, bordered tables, or grey pill boxes on the back face. Material 3 Expressive is physical and solid, not fake CSS glass. All back text (`CVV`, `PIN`, cardholder/issuer identity) sits bare and AGSL-engraved directly on the card surface.
+  - **No vertical divider (`|`) between CVV and PIN**: Rejected as jarring/web-widget-like. Separate security fields cleanly with space or layout, never a floating vertical stick.
+  - **No countdown progress bar on the card face**: Rejected as breaking the physical card illusion. Auto-hide should happen cleanly without an etched loading bar under the digits.
+  - **No cramped stacked web-form `CVV`/`PIN` labels**: Tiny all-caps micro-labels stacked above dots feel like cheap HTML inputs; security fields need genuine physical card typography and placement.
+  - **Footer identity**: Keep `Issuer · Variant` (with the locked engraved dot) and emphasize the Cardholder Name more strongly.
+  - **No security globe/emblem gimmick on the back**: Dropped to keep the back face focused on pure typography and the magnetic stripe.
+  - **Zero glassmorphism or web-style boxes on Android**: Never put translucent frosted plates, bordered tables, or grey pill boxes on the back face. Material 3 Expressive is physical and solid, not fake CSS glass. All back text sits bare and AGSL-engraved directly on the card surface.
   - **No white paper signature strip**, **no Notes box**, **no glassmorphism form boxes**, **no filler `<hr>` dividers**.
   - Notes belong in the Detail screen below the card, never on the physical card face.
 - **Shader & Surface Guardrails (Learned on OLED Hardware)**:
@@ -105,8 +111,8 @@ These 10 major areas must be addressed piece by piece (with zero regressions) be
 
 1. **Typography refresh (#10)** *(Done: Host Grotesk Calibrated UI + Sora full Card Face)*: Replace overused `Plus Jakarta Sans` + `Inter` with a distinctive, non-generic variable font pairing (keeping clean open zeros and `tnum` tabular numerals on card faces).
 2. **Card Front redesign (#2)** *(Done: Layout 3, Light `Engraved`, 3D height-field Dark engraving parked for now, 4-arc `19.dp` contactless mark, precision mask pips, crisp engraved `·` dot for both brand lockup and expiry-type)*: Elevate front face components (typography hierarchy, spacing, surface integration, metadata) beyond flat evenly-spaced flexbox bands.
-3. **Card Back complete redesign (#1)** *(Up next)*: Replace the current web-UI-feeling back layout with a solid, physical, tactile card rear face.
-4. **Card Network Marks full rework**: Rework all payment network logos (`Visa`, `Mastercard`, `Amex`, `RuPay`, `Diners`, `Discover`) from scratch for optical balance, crispness, and physical surface integration on both dark and light cards.
+3. **Card Back complete redesign (#1)** *(Done: unified AGSL face shader, Spatial OKLab Tonal magnetic stripe across dark/light cards, vertically centered left-aligned inline `CVV` & `PIN` with precision pips and silent 15s auto-hide, `12.5sp` cardholder name + `HDFC · Millennia` footer, zero duplicate network logo)*: Replace the current web-UI-feeling back layout with a solid, physical, tactile card rear face.
+4. **Card Network Marks full rework** *(Up next)*: Rework all payment network logos (`Visa`, `Mastercard`, `Amex`, `RuPay`, `Diners`, `Discover`) from scratch for optical balance, crispness, and physical surface integration on both dark and light cards.
 5. **3D physical card thickness (#3)**: Give the card visible slab edge thickness during flips and finger drag/tilt interactions instead of a zero-thickness 2D plane.
 6. **Shader & Finish engine overhaul (#5, #6, #8)**:
    - Rebuild `Fluted` so optical reeding actually reads unmistakably.

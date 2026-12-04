@@ -15,17 +15,105 @@ import androidx.compose.ui.unit.dp
 import org.intellij.lang.annotations.Language
 
 @Language("AGSL")
-private const val CARD_UNIFIED_FRONT_AGSL = CARD_SLAB_COMMON_AGSL + """
+private const val CARD_UNIFIED_FACE_AGSL = CARD_SLAB_COMMON_AGSL + """
 uniform shader content;
 uniform float uDensity;
+uniform float uShowStripe;
+
+float3 applyMagneticStripe(float3 slabSrgb, SlabSample slab, float2 uv, float2 res) {
+  float stripeTop = 0.098;
+  float stripeBottom = 0.292;
+  float pxY = 1.0 / res.y;
+
+  float inStripe = smoothstep(stripeTop - pxY, stripeTop + pxY, uv.y)
+    * (1.0 - smoothstep(stripeBottom - pxY, stripeBottom + pxY, uv.y));
+
+  // Subtle milled recess seam directly outside the top and bottom edges of the tape.
+  float topGap = stripeTop - uv.y;
+  float botGap = uv.y - stripeBottom;
+  float seamPx = max(1.0, 0.80 * uDensity) * pxY;
+  float topLipShadow = exp(-pow(max(topGap, 0.0) / (seamPx * 1.25), 2.0)) * step(0.0, topGap) * step(topGap, seamPx * 3.8);
+  float botLipCatch = exp(-pow(max(botGap, 0.0) / (seamPx * 1.2), 2.0)) * step(0.0, botGap) * step(botGap, seamPx * 3.8);
+
+  float3 seamedSlab = slabSrgb;
+  seamedSlab *= 1.0 - topLipShadow * mix(0.14, 0.08, uLightCard);
+  seamedSlab += float3(botLipCatch * mix(0.060, 0.045, uLightCard));
+
+  if (inStripe <= 0.001) {
+    return seamedSlab;
+  }
+
+  float stripeU = clamp((uv.y - stripeTop) / (stripeBottom - stripeTop), 0.0, 1.0);
+
+  // Use the card's actual spatial OKLab field (including multi-color Mesh/Orbs/Pearl gradients)
+  // before harsh specular/fluted highlights, so multi-color cards flow visibly through the stripe
+  // without white highlight blowout.
+  float3 localLab = slab.fieldLab;
+
+  // Refined horizontal calendared brushed-foil texture along the swipe axis + fine micro-grain.
+  float trackCoarse = gnoise(float2(uv.x * 8.0 + uSeed * 3.1, uv.y * 240.0 + uSeed * 7.0)) - 0.5;
+  float trackFine = gnoise(float2(uv.x * 24.0 + uSeed * 1.7, uv.y * 560.0)) - 0.5;
+  float brushedTracks = trackCoarse * 0.62 + trackFine * 0.38;
+  float tactileTex = brushedTracks * 0.023 + slab.grain * 0.008;
+
+  // Gentle recessed channel depth: understated upper wall shadow + subtle lower inner edge catch.
+  float innerTopWall = exp(-stripeU * 15.0);
+  float innerTopCore = exp(-stripeU * 42.0);
+  float innerBotEdge = exp(-(1.0 - stripeU) * 28.0);
+  float recessDark = 1.0 - innerTopWall * 0.08 - innerTopCore * 0.10;
+
+  // Flat, wide diagonal grazing reflection + subtle brushed anisotropic catch (zero center blob).
+  float diag = (uv.x - 0.54 - uTilt.x * 0.50) * 0.72 + (uv.y - 0.195 - uTilt.y * 0.26) * 0.68;
+  float grazingSheen = exp(-diag * diag * 2.1) * 0.58 + exp(-(diag - 0.12) * (diag - 0.12) * 7.5) * 0.26;
+  float fiberDelta = diag + 0.06;
+  float fiberSheen = exp(-(fiberDelta * fiberDelta) * 14.0) * (0.5 + brushedTracks * 1.15);
+
+  // Spatial OKLab Tonal Satin for dark cards: deepens L while preserving rich local hue/chroma.
+  float darkTonalL = clamp(localLab.x * 0.54 + 0.02, 0.15, 0.34);
+  float2 darkTonalAB = localLab.yz * 0.82;
+  float3 darkTonalBase = linearToSrgb(max(oklabToLinear(float3(darkTonalL, darkTonalAB)), float3(0.0)));
+  float3 darkSheenTint = mix(float3(1.0), darkTonalBase / max(max(darkTonalBase.r, max(darkTonalBase.g, darkTonalBase.b)), 0.001), 0.35);
+  float3 darkTonal = darkTonalBase * (0.94 + 0.08 * slab.dome) * recessDark
+    + darkSheenTint * (0.056 * grazingSheen + 0.018 * fiberSheen)
+    + float3(tactileTex * 0.88)
+    + float3(innerBotEdge * 0.026);
+
+  // Spatial OKLab Tonal Satin for light cards: compresses L into a distinct metallic ribbon while
+  // slightly enriching pastel/iridescent chroma (e.g. Porcelain Pearl, Lavender Pearl).
+  float lightTonalL = clamp(localLab.x * 0.78 - 0.04, 0.54, 0.73);
+  float2 lightTonalAB = localLab.yz * 1.12;
+  float lightLen = length(lightTonalAB);
+  if (lightLen > 0.095) {
+    lightTonalAB *= 0.095 / lightLen;
+  }
+  float3 lightTonalBase = linearToSrgb(max(oklabToLinear(float3(lightTonalL, lightTonalAB)), float3(0.0)));
+  float lightRecess = 1.0 - innerTopWall * 0.06 - innerTopCore * 0.07;
+  float3 lightTonal = lightTonalBase * (0.95 + 0.07 * slab.dome) * lightRecess
+    + float3(0.068 * grazingSheen + 0.022 * fiberSheen)
+    + float3(tactileTex)
+    + float3(innerBotEdge * 0.034);
+
+  float3 stripeColor = mix(darkTonal, lightTonal, uLightCard);
+
+  if (slab.crystalCoat > 0.001) {
+    stripeColor += float3(slab.crystalCoat * 0.10);
+  }
+
+  return mix(seamedSlab, clamp(stripeColor, 0.0, 1.0), inStripe);
+}
 
 half4 main(float2 fragCoord) {
   SlabSample slab = evalCardSlab(fragCoord);
   float3 slabSrgb = linearToSrgb(slab.linearRgb);
 
-  float cov = float(content.eval(fragCoord).a);
   float2 res = max(uSize, float2(1.0));
   float2 uv = fragCoord / res;
+
+  if (uShowStripe > 0.5) {
+    slabSrgb = applyMagneticStripe(slabSrgb, slab, uv, res);
+  }
+
+  float cov = float(content.eval(fragCoord).a);
 
   // Continuous 3D height field H = 1.0 on card slab, H = 0.0 inside laser-cut marking.
   // Central differences compute the true surface normal across the 1-pixel cut edge.
@@ -125,9 +213,9 @@ half4 main(float2 fragCoord) {
 """
 
 @Composable
-internal fun Modifier.cardUnifiedFrontSurface(state: CardShaderState, tiltProvider: () -> Offset, cornerRadius: Dp = 24.dp, liveColorsProvider: (() -> List<Color>?)? = null): Modifier {
+internal fun Modifier.cardUnifiedFaceSurface(state: CardShaderState, tiltProvider: () -> Offset, showStripe: Boolean = false, cornerRadius: Dp = 24.dp, liveColorsProvider: (() -> List<Color>?)? = null): Modifier {
   val density = LocalDensity.current.density
-  val shader = remember { RuntimeShader(CARD_UNIFIED_FRONT_AGSL) }
+  val shader = remember { RuntimeShader(CARD_UNIFIED_FACE_AGSL) }
 
   return graphicsLayer {
     if (size.width <= 0f || size.height <= 0f) return@graphicsLayer
@@ -142,6 +230,7 @@ internal fun Modifier.cardUnifiedFrontSurface(state: CardShaderState, tiltProvid
     )
 
     shader.setFloatUniform("uDensity", density)
+    shader.setFloatUniform("uShowStripe", if (showStripe) 1f else 0f)
 
     renderEffect = RenderEffect.createRuntimeShaderEffect(shader, "content").asComposeRenderEffect()
   }

@@ -301,6 +301,7 @@ float3 applyDarkSlabShoulder(float3 linearRgb) {
 
 struct SlabSample {
   float3 linearRgb;
+  float3 fieldLab;
   float beamCoord;
   float dome;
   float brush;
@@ -465,6 +466,7 @@ SlabSample evalCardSlab(float2 fragCoord) {
 
   SlabSample result;
   result.linearRgb = linearSlab;
+  result.fieldLab = lab;
   result.beamCoord = beamCoord;
   result.dome = dome;
   result.brush = hair;
