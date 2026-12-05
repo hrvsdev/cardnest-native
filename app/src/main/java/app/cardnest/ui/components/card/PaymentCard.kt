@@ -17,7 +17,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -329,8 +329,11 @@ fun PaymentCard(card: CardRecord, isMasked: Boolean, isFlipped: Boolean, modifie
 @Composable
 private fun CardFrontFace(card: CardRecord, isMasked: Boolean) {
   val markPrimary = Color.White
-  val markContactless = Color.White.copy(alpha = 0.88f)
+  val markContactless = Color.White.copy(alpha = 0.86f)
   val markSecondary = Color.White.copy(alpha = 0.80f)
+  // Black RGB (tone = 0.0) with full alpha signals the AGSL shader to reuse the exact engraved text
+  // material at calibrated local contrast (secondary to numerals, zero 2012 bevel, crisp contrast).
+  val markNetwork = Color.Black
   val markDot = Color.White.copy(alpha = 0.58f)
 
   Column(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 22.dp)) {
@@ -365,8 +368,8 @@ private fun CardFrontFace(card: CardRecord, isMasked: Boolean) {
 
     Spacer(Modifier.weight(0.78f))
 
-    Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-      Row(verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.Bottom) {
+      Row(Modifier.height(23.5.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(
           text = CardFormatter.formatExpiry(card.expiryMonth, card.expiryYear),
           style = TextStyle(
@@ -401,8 +404,8 @@ private fun CardFrontFace(card: CardRecord, isMasked: Boolean) {
 
       NetworkMark(
         network = card.network,
-        tint = markPrimary,
-        maxHeight = 20.5.dp,
+        tint = markNetwork,
+        slotHeight = 23.5.dp,
       )
     }
   }
@@ -820,37 +823,46 @@ private fun CardBrandLockup(issuer: String?, nickname: String?, inkPrimary: Colo
   }
 }
 
+private data class NetworkMarkSpec(val iconRes: Int, val opticalHeight: Dp, val offsetY: Dp = 0.dp)
+
 @Composable
-private fun NetworkMark(network: CardNetwork, tint: Color, maxHeight: Dp) {
-  val iconRes = when (network) {
-    CardNetwork.VISA -> R.drawable.ic_network_visa
-    CardNetwork.MASTERCARD -> R.drawable.ic_network_mastercard
-    CardNetwork.RUPAY -> R.drawable.ic_network_rupay
-    CardNetwork.AMEX -> R.drawable.ic_network_amex
-    CardNetwork.DINERS -> R.drawable.ic_network_diners
-    CardNetwork.DISCOVER -> R.drawable.ic_network_discover
+private fun NetworkMark(network: CardNetwork, tint: Color, slotHeight: Dp) {
+  // Optical heights calibrated against Mastercard (21.dp) and Visa (14.5.dp), with per-mark vertical
+  // offsets so wordmark baselines align optically with the bottom-left expiry numeral line.
+  val markSpec: NetworkMarkSpec? = when (network) {
+    CardNetwork.VISA -> NetworkMarkSpec(R.drawable.ic_network_visa, 14.5.dp, offsetY = (-0.5).dp)
+    CardNetwork.MASTERCARD -> NetworkMarkSpec(R.drawable.ic_network_mastercard, 21.dp, offsetY = 0.dp)
+    CardNetwork.RUPAY -> NetworkMarkSpec(R.drawable.ic_network_rupay, 16.5.dp, offsetY = 1.dp)
+    CardNetwork.AMEX -> NetworkMarkSpec(R.drawable.ic_network_amex, 12.dp, offsetY = (-0.5).dp)
+    CardNetwork.DINERS -> NetworkMarkSpec(R.drawable.ic_network_diners, 23.5.dp, offsetY = 0.dp)
+    CardNetwork.DISCOVER -> NetworkMarkSpec(R.drawable.ic_network_discover, 12.dp, offsetY = (-0.5).dp)
+    CardNetwork.JCB -> NetworkMarkSpec(R.drawable.ic_network_jcb, 11.5.dp, offsetY = (-0.5).dp)
+    CardNetwork.UNIONPAY -> NetworkMarkSpec(R.drawable.ic_network_unionpay, 19.5.dp, offsetY = 1.5.dp)
     CardNetwork.OTHER -> null
   }
 
-  Box(Modifier.height(maxHeight), Alignment.CenterEnd) {
-    if (iconRes != null) {
-      val painter = painterResource(iconRes)
+  Box(Modifier.height(slotHeight), Alignment.CenterEnd) {
+    if (markSpec != null) {
+      val painter = painterResource(markSpec.iconRes)
       val ratio = (painter.intrinsicSize.width / painter.intrinsicSize.height).takeIf { it.isFinite() && it > 0f } ?: 1f
 
       Icon(
         painter = painter,
         contentDescription = network.displayName,
         tint = tint,
-        modifier = Modifier.heightIn(max = maxHeight).widthIn(max = maxHeight * 3f).aspectRatio(ratio, matchHeightConstraintsFirst = true),
+        modifier = Modifier
+          .offset(y = markSpec.offsetY)
+          .height(markSpec.opticalHeight)
+          .aspectRatio(ratio, matchHeightConstraintsFirst = true),
       )
     } else {
       Text(
         text = "CARD",
         style = TextStyle(
           fontFamily = CardFonts.cardFace,
-          fontWeight = FontWeight.SemiBold,
-          fontSize = 11.sp,
-          letterSpacing = 0.12.em,
+          fontWeight = CardFonts.CARD_ISSUER_WEIGHT,
+          fontSize = 12.sp,
+          letterSpacing = 0.10.em,
         ),
         color = tint,
       )

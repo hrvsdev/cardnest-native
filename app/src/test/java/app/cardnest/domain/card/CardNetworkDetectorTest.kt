@@ -16,6 +16,9 @@ class CardNetworkDetectorTest {
     assertEquals(CardNetwork.DINERS, CardNetworkDetector.detect("3005 000000 0000"))
     assertEquals(CardNetwork.DINERS, CardNetworkDetector.detect("3600 000000 0000"))
     assertEquals(CardNetwork.DINERS, CardNetworkDetector.detect("3852 000000 0000"))
+    assertEquals(CardNetwork.JCB, CardNetworkDetector.detect("3528 0000 0000 0007"))
+    assertEquals(CardNetwork.JCB, CardNetworkDetector.detect("3589 1234 5678 9012"))
+    assertEquals(CardNetwork.UNIONPAY, CardNetworkDetector.detect("6221 2600 0000 0000"))
   }
 
   @Test

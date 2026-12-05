@@ -25,6 +25,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -61,6 +62,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.ToggleButtonDefaults
+import androidx.compose.material3.ToggleButtonShapes
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Stable
@@ -79,6 +81,10 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
@@ -123,11 +129,13 @@ private enum class StudioTab(val label: String) {
 
 private val DEMO_NETWORKS = listOf(
   CardNetwork.VISA to "4532891033414821",
-  CardNetwork.AMEX to "378282246318431",
   CardNetwork.MASTERCARD to "5412751234129042",
   CardNetwork.RUPAY to "6521501234567890",
+  CardNetwork.AMEX to "378282246318431",
   CardNetwork.DINERS to "36001234564821",
   CardNetwork.DISCOVER to "6011111111114821",
+  CardNetwork.JCB to "3528123456784821",
+  CardNetwork.UNIONPAY to "6221260012344821",
 )
 
 @Stable
@@ -201,6 +209,7 @@ fun CardShowcaseScreen(onLockNow: () -> Unit) {
   var isFlipped by remember { mutableStateOf(false) }
   var isMasked by remember { mutableStateOf(false) }
   var networkIndex by remember { mutableIntStateOf(0) }
+  var isNetworkTrayOpen by remember { mutableStateOf(false) }
 
   // Read live during drags so both the card shader and room atmosphere track the finger in real time.
   val liveDragColorsState = remember { mutableStateOf<List<Color>?>(null) }
@@ -307,19 +316,29 @@ fun CardShowcaseScreen(onLockNow: () -> Unit) {
       drawRect(stageBloom)
     }
 
+  val canShowNetworkTray = activeTab != StudioTab.COLORS
+  val networkTrayExpanded = isNetworkTrayOpen && canShowNetworkTray && !isFlipped
+
   Column(backgroundModifier.statusBarsPadding(), Arrangement.SpaceBetween) {
     StudioTopBar(
       title = activeTitle,
       subtitle = "${activeShader.label()}  ·  ${activeFinish.label()}",
       networkLabel = network.displayName,
+      isNetworkTrayOpen = networkTrayExpanded,
+      showNetworkToggle = canShowNetworkTray,
       showCompactRemix = activeTab == StudioTab.COLORS,
       shuffleRotationProvider = { shuffleRotation.value },
       atmosphere = atmosphere,
       onLockNow = onLockNow,
       onShuffle = { handleShuffle() },
-      onCycleNetwork = {
+      onToggleNetworkTray = {
         haptics.segmentTick()
-        networkIndex = (networkIndex + 1) % DEMO_NETWORKS.size
+        if (isFlipped) {
+          isFlipped = false
+          isNetworkTrayOpen = true
+        } else {
+          isNetworkTrayOpen = !isNetworkTrayOpen
+        }
       },
     )
 
@@ -340,7 +359,7 @@ fun CardShowcaseScreen(onLockNow: () -> Unit) {
 
       AnimatedVisibility(activeTab != StudioTab.COLORS, enter = expandVertically(CardNestMotion.spatialBouncySpring()) + fadeIn(tween(180)), exit = shrinkVertically(CardNestMotion.visualEffectSpring()) + fadeOut(tween(120))) {
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-          Spacer(Modifier.height(22.dp))
+          Spacer(Modifier.height(18.dp))
 
           HeroActionCluster(
             isMasked = isMasked,
@@ -357,6 +376,21 @@ fun CardShowcaseScreen(onLockNow: () -> Unit) {
             },
             onShuffle = { handleShuffle() },
           )
+
+          AnimatedVisibility(isNetworkTrayOpen && !isFlipped, enter = expandVertically(CardNestMotion.spatialBouncySpring()) + fadeIn(tween(160)), exit = shrinkVertically(CardNestMotion.visualEffectSpring()) + fadeOut(tween(110))) {
+            Column(Modifier.fillMaxWidth()) {
+              Spacer(Modifier.height(14.dp))
+
+              NetworkPickerRail(
+                selectedIndex = networkIndex,
+                atmosphere = atmosphere,
+                onSelect = { index ->
+                  haptics.segmentTick()
+                  networkIndex = index
+                },
+              )
+            }
+          }
         }
       }
     }
@@ -446,25 +480,34 @@ fun CardShowcaseScreen(onLockNow: () -> Unit) {
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun StudioTopBar(title: String, subtitle: String, networkLabel: String, showCompactRemix: Boolean, shuffleRotationProvider: () -> Float, atmosphere: AnimatedAtmosphere, onLockNow: () -> Unit, onShuffle: () -> Unit, onCycleNetwork: () -> Unit) {
+private fun StudioTopBar(title: String, subtitle: String, networkLabel: String, isNetworkTrayOpen: Boolean, showNetworkToggle: Boolean, showCompactRemix: Boolean, shuffleRotationProvider: () -> Float, atmosphere: AnimatedAtmosphere, onLockNow: () -> Unit, onShuffle: () -> Unit, onToggleNetworkTray: () -> Unit) {
   val tonal = atmosphere.tonalContainer.value
   val onTonal = atmosphere.onTonalContainer.value
+  val active = atmosphere.activeContainer.value
+  val onActive = atmosphere.onActiveContainer.value
   val onStage = atmosphere.onStage.value
   val onStageMuted = atmosphere.onStageMuted.value
+
+  val chevronRotation by animateFloatAsState(
+    targetValue = if (isNetworkTrayOpen) 180f else 0f,
+    animationSpec = CardNestMotion.spatialBouncySpring(),
+    label = "networkChevronRotation",
+  )
 
   val iconButtonColors = IconButtonDefaults.filledTonalIconButtonColors(
     containerColor = tonal,
     contentColor = onTonal,
   )
 
+  val networkContentColor = if (isNetworkTrayOpen) onActive else onTonal
   val networkButtonColors = ButtonDefaults.filledTonalButtonColors(
-    containerColor = tonal,
-    contentColor = onTonal,
+    containerColor = if (isNetworkTrayOpen) active else tonal,
+    contentColor = networkContentColor,
   )
 
   val iconShapes = IconButtonDefaults.shapes()
   val buttonShapes = ButtonDefaults.shapes()
-  val networkPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
+  val networkPadding = PaddingValues(start = 16.dp, end = 12.dp, top = 10.dp, bottom = 10.dp)
 
   Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
     Row(Modifier.weight(1f), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
@@ -512,7 +555,8 @@ private fun StudioTopBar(title: String, subtitle: String, networkLabel: String, 
 
     Row(Modifier, Arrangement.Start, Alignment.CenterVertically) {
       AnimatedVisibility(showCompactRemix, enter = expandHorizontally(CardNestMotion.spatialBouncySpring()) + fadeIn(tween(160)), exit = shrinkHorizontally(CardNestMotion.visualEffectSpring()) + fadeOut(tween(110))) {
-        FilledTonalIconButton(onShuffle, iconShapes, Modifier.padding(end = 8.dp).size(44.dp), colors = iconButtonColors) {
+        val shuffleModifier = if (showNetworkToggle) Modifier.padding(end = 8.dp).size(44.dp) else Modifier.size(44.dp)
+        FilledTonalIconButton(onShuffle, iconShapes, shuffleModifier, colors = iconButtonColors) {
           Icon(
             painter = painterResource(R.drawable.ic_shuffle),
             contentDescription = "Remix shader",
@@ -521,13 +565,68 @@ private fun StudioTopBar(title: String, subtitle: String, networkLabel: String, 
         }
       }
 
-      FilledTonalButton(onCycleNetwork, buttonShapes, colors = networkButtonColors, contentPadding = networkPadding) {
+      AnimatedVisibility(showNetworkToggle, enter = expandHorizontally(CardNestMotion.spatialBouncySpring()) + fadeIn(tween(160)), exit = shrinkHorizontally(CardNestMotion.visualEffectSpring()) + fadeOut(tween(110))) {
+        FilledTonalButton(onToggleNetworkTray, buttonShapes, colors = networkButtonColors, contentPadding = networkPadding) {
+          Text(
+            text = networkLabel,
+            fontFamily = CardFonts.appUi,
+            fontWeight = CardFonts.UI_ACTIVE_WEIGHT,
+            fontSize = 13.sp,
+            letterSpacing = 0.015.em,
+            maxLines = 1,
+          )
+
+          Spacer(Modifier.width(6.dp))
+
+          Canvas(Modifier.size(10.dp).graphicsLayer { rotationZ = chevronRotation }) {
+            val path = Path().apply {
+              moveTo(size.width * 0.16f, size.height * 0.34f)
+              lineTo(size.width * 0.50f, size.height * 0.68f)
+              lineTo(size.width * 0.84f, size.height * 0.34f)
+            }
+            drawPath(
+              path = path,
+              color = networkContentColor,
+              style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+            )
+          }
+        }
+      }
+    }
+  }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun NetworkPickerRail(selectedIndex: Int, atmosphere: AnimatedAtmosphere, onSelect: (Int) -> Unit) {
+  val toggleColors = ToggleButtonDefaults.colors(
+    containerColor = atmosphere.tonalContainer.value,
+    contentColor = atmosphere.onTonalContainer.value,
+    checkedContainerColor = atmosphere.activeContainer.value,
+    checkedContentColor = atmosphere.onActiveContainer.value,
+  )
+
+  val toggleShapes = ToggleButtonShapes(
+    shape = CircleShape,
+    pressedShape = RoundedCornerShape(12.dp),
+    checkedShape = RoundedCornerShape(12.dp),
+  )
+
+  val chipPadding = PaddingValues(horizontal = 14.dp, vertical = 7.dp)
+
+  LazyRow(Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    items(DEMO_NETWORKS.size) { index ->
+      val network = DEMO_NETWORKS[index].first
+      val checked = index == selectedIndex
+
+      ToggleButton(checked, { if (it) onSelect(index) }, Modifier.height(34.dp), shapes = toggleShapes, colors = toggleColors, contentPadding = chipPadding) {
         Text(
-          text = networkLabel,
+          text = network.displayName,
           fontFamily = CardFonts.appUi,
-          fontWeight = CardFonts.UI_ACTIVE_WEIGHT,
-          fontSize = 13.sp,
-          letterSpacing = 0.015.em,
+          fontWeight = if (checked) CardFonts.UI_ACTIVE_WEIGHT else FontWeight.Medium,
+          fontSize = 12.5.sp,
+          letterSpacing = 0.01.em,
+          softWrap = false,
           maxLines = 1,
         )
       }

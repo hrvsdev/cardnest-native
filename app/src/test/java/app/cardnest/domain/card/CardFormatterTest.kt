@@ -11,6 +11,8 @@ class CardFormatterTest {
     assertEquals("4111 1111 1111 4821", CardFormatter.formatNumber("4111111111114821", CardNetwork.VISA))
     assertEquals("3782 822463 18431", CardFormatter.formatNumber("378282246318431", CardNetwork.AMEX))
     assertEquals("3600 000000 4821", CardFormatter.formatNumber("36000000004821", CardNetwork.DINERS))
+    assertEquals("6221 2600 1234 567 4821", CardFormatter.formatNumber("6221260012345674821", CardNetwork.UNIONPAY))
+    assertEquals("3528 0000 1234 567 4821", CardFormatter.formatNumber("3528000012345674821", CardNetwork.JCB))
     assertEquals("4111 11", CardFormatter.formatNumber("4111-11", CardNetwork.VISA))
   }
 
@@ -19,6 +21,8 @@ class CardFormatterTest {
     assertEquals("•••• •••• •••• 4821", CardFormatter.formatMaskedNumber("4111111111114821", CardNetwork.VISA))
     assertEquals("•••• •••••• 18431", CardFormatter.formatMaskedNumber("378282246318431", CardNetwork.AMEX))
     assertEquals("•••• •••••• 4821", CardFormatter.formatMaskedNumber("36000000004821", CardNetwork.DINERS))
+    assertEquals("•••• •••• •••• ••• 4821", CardFormatter.formatMaskedNumber("6221260012345674821", CardNetwork.UNIONPAY))
+    assertEquals("•••• •••• •••• ••• 4821", CardFormatter.formatMaskedNumber("3528000012345674821", CardNetwork.JCB))
     assertEquals("•••• •••• ••• 9876", CardFormatter.formatMaskedNumber("912345678909876", CardNetwork.OTHER))
   }
 

@@ -14,7 +14,7 @@ object CardFormatter {
       return ""
     }
 
-    return groupChars(digits, network.grouping)
+    return groupChars(digits, resolveGrouping(digits.length, network))
   }
 
   fun formatMaskedNumber(rawNumber: String, network: CardNetwork): String {
@@ -24,25 +24,29 @@ object CardFormatter {
       return ""
     }
 
-    val visibleCount = when {
-      network == CardNetwork.AMEX && digits.length >= 5 -> 5
-      digits.length >= 4 -> 4
-      else -> digits.length
-    }
-
+    val visibleCount = visibleTailCount(digits.length, network)
     val maskedCount = (digits.length - visibleCount).coerceAtLeast(0)
     val maskedString = buildString(digits.length) {
       repeat(maskedCount) { append(MASK_CHAR) }
       append(digits.takeLast(visibleCount))
     }
 
-    val grouping = if (network == CardNetwork.OTHER) {
-      dynamicOtherGrouping(digits.length, visibleCount)
+    return groupChars(maskedString, resolveGrouping(digits.length, network))
+  }
+
+  private fun visibleTailCount(length: Int, network: CardNetwork): Int = when {
+    network == CardNetwork.AMEX && length >= 5 -> 5
+    length >= 4 -> 4
+    else -> length
+  }
+
+  private fun resolveGrouping(length: Int, network: CardNetwork): List<Int> {
+    val isVariableLength = network.validLengths.first != network.validLengths.last
+    return if (isVariableLength && length >= network.validLengths.first) {
+      dynamicOtherGrouping(length, visibleTailCount(length, network))
     } else {
       network.grouping
     }
-
-    return groupChars(maskedString, grouping)
   }
 
   fun formatExpiry(month: Int, year: Int): String {

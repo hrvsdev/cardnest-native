@@ -102,6 +102,26 @@ float3 applyMagneticStripe(float3 slabSrgb, SlabSample slab, float2 uv, float2 r
   return mix(seamedSlab, clamp(stripeColor, 0.0, 1.0), inStripe);
 }
 
+float3 networkFloor(float3 slabRgb, float3 textRgb) {
+  float3 slab = srgbToLinear(clamp(slabRgb, 0.0, 1.0));
+  float3 ink = srgbToLinear(clamp(textRgb, 0.0, 1.0));
+  float3 weights = float3(0.2126, 0.7152, 0.0722);
+  float ys = dot(slab, weights);
+  float yt = dot(ink, weights);
+  float delta = yt - ys;
+
+  if (abs(delta) < 0.0001) return textRgb;
+
+  float textRatio = (max(ys, yt) + 0.05) / (min(ys, yt) + 0.05);
+  float ratio = min(pow(textRatio, 0.90), max(3.60, pow(textRatio, 0.77)));
+  float targetY = delta > 0.0
+    ? (ys + 0.05) * ratio - 0.05
+    : (ys + 0.05) / ratio - 0.05;
+
+  float amount = clamp((targetY - ys) / delta, 0.0, 1.0);
+  return linearToSrgb(mix(slab, ink, amount));
+}
+
 half4 main(float2 fragCoord) {
   SlabSample slab = evalCardSlab(fragCoord);
   float3 slabSrgb = linearToSrgb(slab.linearRgb);
@@ -113,7 +133,11 @@ half4 main(float2 fragCoord) {
     slabSrgb = applyMagneticStripe(slabSrgb, slab, uv, res);
   }
 
-  float cov = float(content.eval(fragCoord).a);
+  half4 src = content.eval(fragCoord);
+  float cov = float(src.a);
+  // Premultiplied RGB selects marking mode: white (tone >= 0.5) = primary text/numerals,
+  // black (tone < 0.5) = network mark sharing the text's engraved material at calibrated local contrast.
+  float tone = (cov > 0.002) ? clamp(float(src.r) / cov, 0.0, 1.0) : 1.0;
 
   // Continuous 3D height field H = 1.0 on card slab, H = 0.0 inside laser-cut marking.
   // Central differences compute the true surface normal across the 1-pixel cut edge.
@@ -157,9 +181,12 @@ half4 main(float2 fragCoord) {
 
       // Whisper-quiet upper groove self-shadowing strictly at the cut boundary (never a black bar)
       float floorShade = mix(1.0, clamp(relDiffuse, 0.80, 1.06), edgeMask * 0.70);
-      float3 darkEngraved = floorLit * floorShade;
+      float3 darkInk = clamp(floorLit * floorShade, 0.0, 1.0);
+      if (tone < 0.5) {
+        darkInk = networkFloor(slabSrgb, darkInk);
+      }
 
-      darkResult = mix(shadedDarkSlab, darkEngraved, cov);
+      darkResult = mix(shadedDarkSlab, darkInk, cov);
     } else {
       darkResult = shadedDarkSlab;
     }
@@ -196,10 +223,15 @@ half4 main(float2 fragCoord) {
     );
 
     float3 lightFloor = mix(float3(0.15, 0.17, 0.23), float3(0.32, 0.36, 0.46), floorSheen) + float3(slab.grain * 0.035);
-    float3 lightCarved = lightFloor * (1.0 - clamp(topWall * 0.58 + leftWall * 0.22, 0.0, 0.72));
-    lightCarved = mix(lightCarved, float3(0.50, 0.55, 0.66), botWall * 0.40);
+    float3 textCarved = lightFloor * (1.0 - clamp(topWall * 0.58 + leftWall * 0.22, 0.0, 0.72));
+    textCarved = mix(textCarved, float3(0.50, 0.55, 0.66), botWall * 0.40);
 
-    lightResult = mix(slabSrgb, lightCarved, cov);
+    float3 lightInk = clamp(textCarved, 0.0, 1.0);
+    if (tone < 0.5) {
+      lightInk = networkFloor(slabSrgb, lightInk);
+    }
+
+    lightResult = mix(slabSrgb, lightInk, cov);
   }
 
   float3 combined = mix(darkResult, lightResult, uLightCard);

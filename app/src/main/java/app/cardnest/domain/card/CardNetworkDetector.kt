@@ -10,13 +10,20 @@ object CardNetworkDetector {
       digits.isEmpty() -> CardNetwork.OTHER
       digits.startsWith("4") -> CardNetwork.VISA
       digits.startsWith("34") || digits.startsWith("37") -> CardNetwork.AMEX
+      isJcb(digits) -> CardNetwork.JCB
       isDiners(digits) -> CardNetwork.DINERS
       isMastercard(digits) -> CardNetwork.MASTERCARD
       isSpecificRuPay(digits) -> CardNetwork.RUPAY
+      digits.startsWith("62") -> CardNetwork.UNIONPAY
       isDiscover(digits) -> CardNetwork.DISCOVER
       digits.startsWith("60") -> CardNetwork.RUPAY
       else -> CardNetwork.OTHER
     }
+  }
+
+  private fun isJcb(digits: String): Boolean {
+    val prefix4 = if (digits.length >= 4) digits.take(4).toIntOrNull() else null
+    return prefix4 != null && prefix4 in 3528..3589
   }
 
   private fun isMastercard(digits: String): Boolean {

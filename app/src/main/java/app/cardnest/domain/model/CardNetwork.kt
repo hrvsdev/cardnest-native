@@ -52,6 +52,22 @@ enum class CardNetwork(val displayName: String, val validLengths: IntRange, val 
     cvvLength = 3..3,
     cvvLabel = "CVV",
   ),
+  JCB(
+    displayName = "JCB",
+    validLengths = 16..19,
+    maxLength = 19,
+    grouping = listOf(4, 4, 4, 4, 3),
+    cvvLength = 3..3,
+    cvvLabel = "CVV",
+  ),
+  UNIONPAY(
+    displayName = "UnionPay",
+    validLengths = 16..19,
+    maxLength = 19,
+    grouping = listOf(4, 4, 4, 4, 3),
+    cvvLength = 3..3,
+    cvvLabel = "CVV",
+  ),
   OTHER(
     displayName = "Other",
     validLengths = 12..19,
