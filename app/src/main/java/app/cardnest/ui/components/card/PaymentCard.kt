@@ -148,9 +148,9 @@ fun PaymentCard(card: CardRecord, isMasked: Boolean, isFlipped: Boolean, modifie
 
   val rimHighlight = Brush.linearGradient(
     colors = listOf(
-      Color.White.copy(alpha = if (surfaceSpec.useDarkInk) 0.58f else 0.34f),
-      Color.White.copy(alpha = 0.08f),
-      Color.Black.copy(alpha = if (surfaceSpec.useDarkInk) 0.14f else 0.28f),
+      Color.White.copy(alpha = if (surfaceSpec.useDarkInk) 0.36f else 0.16f),
+      Color.White.copy(alpha = 0.04f),
+      Color.Black.copy(alpha = if (surfaceSpec.useDarkInk) 0.08f else 0.18f),
     ),
   )
 
@@ -239,26 +239,61 @@ fun PaymentCard(card: CardRecord, isMasked: Boolean, isFlipped: Boolean, modifie
 
   val shadowAmbient = Color.Black.copy(alpha = if (surfaceSpec.useDarkInk) 0.20f else 0.48f)
   val shadowSpot = Color.Black.copy(alpha = if (surfaceSpec.useDarkInk) 0.28f else 0.60f)
+  val thicknessPx = with(LocalDensity.current) { CARD_SLAB_THICKNESS.toPx() }
 
-  val cardModifier = modifier
+  val poseProvider: () -> SlabPose = {
+    val tilt = tiltProvider()
+    val flip = flipAngle.value
+    val swingRad = (flip / 180f) * PI.toFloat()
+    val midFlipDip = 1f - 0.05f * abs(sin(swingRad))
+    val restWeight = (1f - abs(sin(swingRad))).coerceIn(0f, 1f)
+
+    SlabPose(
+      rotationXDeg = -(tilt.y * 4.8f) - (dragTiltY.value * 11.5f),
+      rotationYDeg = flip + (tilt.x * 5.2f * restWeight),
+      scale = midFlipDip,
+      cameraDistance = CARD_CAMERA_DISTANCE_FACTOR * density,
+    )
+  }
+
+  val outerCardModifier = modifier
     .fillMaxWidth()
     .aspectRatio(CARD_ASPECT_RATIO)
     .then(gestureModifier)
     .then(flipClickModifier)
-    .graphicsLayer {
-      val tilt = tiltProvider()
-      val flip = flipAngle.value
-      val swingRad = (flip / 180f) * PI.toFloat()
-      val midFlipDip = 1f - 0.05f * abs(sin(swingRad))
-      val restWeight = (1f - abs(sin(swingRad))).coerceIn(0f, 1f)
 
-      rotationY = flip + (tilt.x * 2.6f * restWeight)
-      rotationX = -(tilt.y * 2.4f) - (dragTiltY.value * 7.5f)
-      scaleX = midFlipDip
-      scaleY = midFlipDip
-      cameraDistance = 15f * density
+  val shadowLayerModifier = Modifier
+    .fillMaxSize()
+    .graphicsLayer {
+      val pose = poseProvider()
+      val backmostZ = if (isShowingBack) -thicknessPx * 0.5f else thicknessPx * 0.5f
+      val shadowTransform = CardSlabProjection.computeFaceTransform(backmostZ, pose)
+
+      rotationX = pose.rotationXDeg
+      rotationY = pose.rotationYDeg
+      scaleX = shadowTransform.scale
+      scaleY = shadowTransform.scale
+      translationX = shadowTransform.translationX
+      translationY = shadowTransform.translationY
+      cameraDistance = pose.cameraDistance
     }
-    .shadow(22.dp, cardShape, ambientColor = shadowAmbient, spotColor = shadowSpot)
+    .shadow(22.dp, cardShape, clip = false, ambientColor = shadowAmbient, spotColor = shadowSpot)
+
+  val activeFaceModifier = Modifier
+    .fillMaxSize()
+    .graphicsLayer {
+      val pose = poseProvider()
+      val activeFaceZ = if (isShowingBack) thicknessPx * 0.5f else -thicknessPx * 0.5f
+      val faceTransform = CardSlabProjection.computeFaceTransform(activeFaceZ, pose)
+
+      rotationX = pose.rotationXDeg
+      rotationY = pose.rotationYDeg
+      scaleX = faceTransform.scale
+      scaleY = faceTransform.scale
+      translationX = faceTransform.translationX
+      translationY = faceTransform.translationY
+      cameraDistance = pose.cameraDistance
+    }
     .clip(cardShape)
 
   val shaderState = rememberCardShaderState(
@@ -292,36 +327,63 @@ fun PaymentCard(card: CardRecord, isMasked: Boolean, isFlipped: Boolean, modifie
       liveColorsProvider = liveColorsProvider,
     )
 
-  Box(cardModifier) {
-    Box(faceShellModifier) {
-      if (!isShowingBack) {
-        Box(unifiedFrontModifier) {
-          CardFrontFace(
-            card = card,
-            isMasked = isMasked,
-          )
-        }
-      } else {
-        Box(unifiedBackModifier) {
-          key(card.id) {
-            CardBackFace(
+  Box(outerCardModifier) {
+    // 1. Cast shadow sits strictly underneath the back-most slab plane so it never muddies the 3D edge.
+    Box(shadowLayerModifier)
+
+    // 2. True perspective-projected 3D machined edge wall connecting front and back perimeters.
+    CardSlabEdgeLayer(
+      cornerRadius = CARD_CORNER_RADIUS,
+      thickness = CARD_SLAB_THICKNESS,
+      isShowingBack = isShowingBack,
+      surfaceSpec = surfaceSpec,
+      poseProvider = poseProvider,
+      tiltProvider = combinedTiltProvider,
+      liveColorsProvider = liveColorsProvider,
+    )
+
+    // 3. Active front or back card face locked seamlessly onto its exact Z-offset plane.
+    Box(activeFaceModifier) {
+      Box(faceShellModifier) {
+        if (!isShowingBack) {
+          Box(unifiedFrontModifier) {
+            CardFrontFace(
               card = card,
-              revealCvv = revealCvv,
-              revealPin = revealPin,
-              onToggleCvv = {
-                if (revealCvv) cardHaptics.toggleOff() else cardHaptics.toggleOn()
-                revealCvv = !revealCvv
-              },
-              onTogglePin = {
-                if (revealPin) cardHaptics.toggleOff() else cardHaptics.toggleOn()
-                revealPin = !revealPin
-              },
+              isMasked = isMasked,
             )
           }
+        } else {
+          Box(unifiedBackModifier) {
+            key(card.id) {
+              CardBackFace(
+                card = card,
+                revealCvv = revealCvv,
+                revealPin = revealPin,
+                onToggleCvv = {
+                  if (revealCvv) cardHaptics.toggleOff() else cardHaptics.toggleOn()
+                  revealCvv = !revealCvv
+                },
+                onTogglePin = {
+                  if (revealPin) cardHaptics.toggleOff() else cardHaptics.toggleOn()
+                  revealPin = !revealPin
+                },
+              )
+            }
+          }
         }
-      }
 
-      Box(Modifier.fillMaxSize().border(1.dp, rimHighlight, cardShape))
+        // Fade out the thin 2D rim stroke as the card rotates into 3D so the face flows seamlessly
+        // into the extruded edge wall with zero whitish double-card seam.
+        Box(
+          Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+              val swing = abs(sin((flipAngle.value / 180f) * PI.toFloat()))
+              alpha = (1f - swing * 1.4f).coerceIn(0f, 1f)
+            }
+            .border(0.75.dp, rimHighlight, cardShape),
+        )
+      }
     }
   }
 }
