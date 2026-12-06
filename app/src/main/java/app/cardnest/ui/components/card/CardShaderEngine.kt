@@ -143,7 +143,23 @@ float2 safeNormalize(float2 v, float2 fallback) {
 }
 
 float3 mixOklab(float3 a, float3 b, float t) {
-  return mix(a, b, clamp(t, 0.0, 1.0));
+  t = clamp(t, 0.0, 1.0);
+  float3 m = mix(a, b, t);
+  float ca = length(a.yz);
+  float cb = length(b.yz);
+  float chromaGate = smoothstep(0.012, 0.045, min(ca, cb));
+  if (chromaGate > 0.001) {
+    float ha = atan(a.z, a.y);
+    float hb = atan(b.z, b.y);
+    float dh = hb - ha;
+    dh -= 6.2831853 * floor((dh + 3.14159265) / 6.2831853);
+    float arcWeight = chromaGate * (1.0 - smoothstep(2.65, 3.12, abs(dh))) * 0.72;
+    float cTarget = mix(ca, cb, t);
+    float h = ha + dh * t;
+    float3 arcLab = float3(m.x, cTarget * cos(h), cTarget * sin(h));
+    return mix(m, arcLab, arcWeight);
+  }
+  return m;
 }
 
 float3 blendOklab3(float3 o0, float3 o1, float3 o2, float w1, float w2) {
@@ -152,18 +168,19 @@ float3 blendOklab3(float3 o0, float3 o1, float3 o2, float w1, float w2) {
 }
 
 float3 paletteSample(float t, float3 o0, float3 o1, float3 o2, float3 o3) {
+  // Smooth C-infinity de Casteljau Bezier in OKLab (zero Mach-band seams at stop boundaries).
   t = clamp(t, 0.0, 1.0);
-  float3 p2 = mixOklab(o0, o1, t);
+  float3 r01 = mixOklab(o0, o1, t);
+  float3 r12 = mixOklab(o1, o2, t);
+  float3 r23 = mixOklab(o2, o3, t);
 
-  float s3 = t * 2.0;
-  float3 p3 = s3 < 1.0 ? mixOklab(o0, o1, s3) : mixOklab(o1, o2, s3 - 1.0);
-
-  float s4 = t * 3.0;
-  float3 p4 = s4 < 1.0 ? mixOklab(o0, o1, s4) : (s4 < 2.0 ? mixOklab(o1, o2, s4 - 1.0) : mixOklab(o2, o3, s4 - 2.0));
+  float3 p3 = mixOklab(r01, r12, t);
+  float3 s123 = mixOklab(r12, r23, t);
+  float3 p4 = mixOklab(p3, s123, t);
 
   float w3 = clamp(uColorCount - 2.0, 0.0, 1.0);
   float w4 = clamp(uColorCount - 3.0, 0.0, 1.0);
-  return mix(mix(p2, p3, w3), p4, w4);
+  return mix(mix(r01, p3, w3), p4, w4);
 }
 
 float liquidField(float2 q, float seed, float t) {
@@ -186,55 +203,79 @@ float3 evalShader(float mode, float2 uv, float2 p, float3 o0, float3 o1, float3 
   float seedPhase = uSeed * 6.283185;
 
   if (mode < 0.5) {
-    float2 n1 = float2(0.20 + 0.12 * sin(seedPhase + t * 0.5), 0.24 + 0.12 * cos(seedPhase * 0.8 - t * 0.4)) + tiltShift * 0.65;
-    float2 n2 = float2(0.56 + 0.12 * cos(seedPhase * 1.3 - t * 0.4), 0.34 + 0.12 * sin(seedPhase + t * 0.35)) - tiltShift * 0.75;
-    float2 n3 = float2(0.80 + 0.10 * sin(seedPhase * 1.7 + t * 0.3), 0.80 + 0.10 * cos(seedPhase * 1.1)) + tiltShift * 0.5;
+    // 0. Mesh: taut, silky 4-corner architectural color field (zero circular orb blobs, zero FBM).
+    float ang = 0.26 * sin(seedPhase * 0.65);
+    float ca = cos(ang);
+    float sa = sin(ang);
+    float2 centered = uv - 0.5;
+    float2 rotUv = float2(ca * centered.x - sa * centered.y, sa * centered.x + ca * centered.y) + 0.5;
+    float warpX = 0.080 * sin(rotUv.y * 3.14159265 + seedPhase * 0.5 + t * 0.32) + tiltShift.x * 0.65;
+    float warpY = 0.080 * cos(rotUv.x * 3.14159265 - seedPhase * 0.4 - t * 0.28) + tiltShift.y * 0.65;
+    float2 mUv = clamp(rotUv + float2(warpX, warpY), float2(0.0), float2(1.0));
+    float sx = smoothstep(0.0, 1.0, mUv.x);
+    float sy = smoothstep(0.0, 1.0, mUv.y);
 
-    float w1 = exp(-dot(uv - n1, uv - n1) * 2.5);
-    float w2 = exp(-dot(uv - n2, uv - n2) * 3.0);
-    float w3 = exp(-dot(uv - n3, uv - n3) * 2.8);
-    float drift = fbm(uv * 1.9 + float2(uSeed * 3.2 + t * 0.25, uSeed * 1.7 - t * 0.18)) * 0.20;
-
-    float3 col = blendOklab3(o0, o1, o2, clamp(w1 * 0.78 + w3 * 0.48 + drift, 0.0, 1.0), clamp(w2 * 0.92, 0.0, 1.0));
     float w4 = clamp(uColorCount - 3.0, 0.0, 1.0);
+    float3 cTL = mixOklab(mixOklab(o0, o1, 0.16), o0, w4);
+    float3 cTR = o2;
+    float3 cBL = mixOklab(mixOklab(o1, o0, 0.22), o1, w4);
+    float3 cBR = mixOklab(mixOklab(o0, o2, 0.42), o3, w4);
+    float3 topRow = mixOklab(cTL, cTR, sx);
+    float3 botRow = mixOklab(cBL, cBR, sx);
+    return mixOklab(topRow, botRow, sy);
+  }
+
+  if (mode < 1.5) {
+    // 1. Horizon: ultra-minimal, calm architectural horizon sweep with a barely-curved atmospheric band.
+    float w3 = clamp(uColorCount - 2.0, 0.0, 1.0);
+    float w4 = clamp(uColorCount - 3.0, 0.0, 1.0);
+    float slope = 0.09 * sin(seedPhase * 0.7);
+    float arc = (uv.x - 0.5) * (uv.x - 0.5) * mix(0.20, -0.14, 0.5 + 0.5 * cos(seedPhase));
+    float horizonY = 0.54 + 0.06 * sin(seedPhase + t * 0.20) + tiltShift.y * 0.65;
+    float dy = uv.y - (horizonY + (uv.x - 0.5) * slope + arc);
+
+    float upperT = smoothstep(-0.56, 0.0, dy);
+    float lowerT = smoothstep(0.0, 0.52, dy);
+    float3 skyCol = mixOklab(o0, o1, upperT * 0.85);
+    float3 groundCol = mixOklab(o1, o0, lowerT * 0.72);
+    float3 baseCol = mixOklab(skyCol, groundCol, smoothstep(-0.14, 0.14, dy));
+
+    float band = exp(-dy * dy * 7.5);
+    float coreGlow = exp(-dy * dy * 22.0);
+    float3 midBandCol = mixOklab(o1, o2, max(w3, 0.65));
+    float3 col = mixOklab(baseCol, midBandCol, band * mix(0.84, 0.72, uLightCard));
     if (w4 > 0.001) {
-      col = mixOklab(col, o3, clamp(w3 * 0.62 * w4, 0.0, 1.0));
+      col = mixOklab(col, o3, coreGlow * 0.64 * w4);
     }
     return col;
   }
 
-  if (mode < 1.5) {
-    float ang = 0.52 + 0.38 * sin(uSeed + t * 0.25);
-    float ca = cos(ang);
-    float sa = sin(ang);
-    float2 r = float2(ca * p.x - sa * p.y, sa * p.x + ca * p.y) + tiltShift * 0.4;
-    float wave1 = sin(r.x * 2.9 + uSeed * 1.7 + t * 0.55) * 0.22;
-    float wave2 = sin(r.x * 5.2 - r.y * 2.0 + uSeed * 2.3 - t * 0.35) * 0.08;
-    float f = fbm(r * 1.6 + float2(uSeed * 0.7, -uSeed * 0.5)) * 0.18;
-    float band = smoothstep(-0.78, 0.78, r.y + wave1 + wave2 + (f - 0.09));
-    float ribbon = 0.5 + 0.5 * sin(band * 4.6 + uSeed * 0.5);
-    return paletteSample(mix(band, ribbon, 0.38), o0, o1, o2, o3);
-  }
-
   if (mode < 2.5) {
-    float3 lab = mixOklab(o0, o1, smoothstep(-0.65, 0.85, p.x * 0.7 - p.y * 0.6));
-    float2 c1 = float2(-0.34 + 0.20 * sin(uSeed + t * 0.5), 0.14 + 0.16 * cos(uSeed * 1.3 - t * 0.4)) + tiltShift * 0.8;
-    float2 c2 = float2(0.36 + 0.18 * cos(uSeed * 0.9 - t * 0.6), -0.14 + 0.16 * sin(uSeed * 1.1 + t * 0.4)) - tiltShift * 0.9;
-    float2 c3 = float2(0.05 + 0.22 * sin(uSeed * 1.6 + t * 0.3), 0.22 * cos(uSeed * 0.7)) + tiltShift * 0.4;
+    // 2. Orbs: calm diffused atmospheric color clouds drifting gently (zero harsh specular cores).
+    float3 lab = mixOklab(o0, o1, smoothstep(-0.90, 0.90, p.x * 0.48 - p.y * 0.40) * 0.36);
+    float2 c1 = float2(-0.34 + 0.12 * sin(uSeed + t * 0.40), 0.16 + 0.10 * cos(uSeed * 1.3 - t * 0.32)) + tiltShift * 0.32;
+    float2 c2 = float2(0.32 + 0.12 * cos(uSeed * 0.9 - t * 0.45), -0.10 + 0.10 * sin(uSeed * 1.1 + t * 0.35)) - tiltShift * 0.52;
+    float2 c3 = float2(0.02 + 0.14 * sin(uSeed * 1.6 + t * 0.28), 0.20 * cos(uSeed * 0.7)) - tiltShift * 0.68;
 
-    float g1 = exp(-dot(p - c1, p - c1) * 3.4);
-    float g2 = exp(-dot(p - c2, p - c2) * 3.0);
-    float g3 = exp(-dot(p - c3, p - c3) * 3.8);
+    float d1 = length(p - c1);
+    float d2 = length(p - c2);
+    float d3 = length(p - c3);
 
-    lab = mixOklab(lab, o1, g1 * 0.82);
+    float orb1 = exp(-d1 * d1 * 2.8) * 0.64;
+    float orb2 = exp(-d2 * d2 * 3.8) * 0.70;
+    float orb3 = exp(-d3 * d3 * 5.2) * 0.66;
+
     float w3 = clamp(uColorCount - 2.0, 0.0, 1.0);
     float w4 = clamp(uColorCount - 3.0, 0.0, 1.0);
-    if (w3 > 0.001) lab = mixOklab(lab, o2, g2 * 0.86 * w3);
-    if (w4 > 0.001) lab = mixOklab(lab, o3, g3 * 0.80 * w4);
+    lab = mixOklab(lab, o1, orb1);
+    if (w3 > 0.001) lab = mixOklab(lab, o2, orb2 * w3);
+    float3 accentOrb = mixOklab(o2, o3, w4);
+    lab = mixOklab(lab, accentOrb, orb3 * max(w3, 0.55));
     return lab;
   }
 
   if (mode < 3.5) {
+    // 3. Liquid (Fluid): calm, silky low-frequency laminar flow (02406ac baseline with AGSL pow guard).
     float2 q = p * 1.18 + tiltShift * 0.55;
     float eps = 0.018;
     float h0 = liquidField(q, uSeed, t);
@@ -244,33 +285,39 @@ float3 evalShader(float mode, float2 uv, float2 p, float3 o0, float3 o1, float3 
     float3 n = normalize(float3(-(hx - h0) / eps * 0.30, -(hy - h0) / eps * 0.30, 1.0));
     float3 lightDir = normalize(float3(-0.36 + uTilt.x * 0.55, -0.32 + uTilt.y * 0.45, 1.0));
     float3 halfVec = normalize(lightDir + float3(0.0, 0.0, 1.0));
-    float crestSpec = pow(max(dot(n, halfVec), 0.0), 16.0);
+    float crestSpec = pow(max(dot(n, halfVec), 1e-6), 16.0);
     float contour = dot(n, lightDir) * 0.5 + 0.5;
 
-    float sweep = smoothstep(-0.88, 0.92, h0 * 0.88 + q.x * 0.26 - q.y * 0.18);
+    float sweep = smoothstep(-0.96, 0.96, h0 * 0.88 + q.x * 0.26 - q.y * 0.18);
     float3 col = paletteSample(sweep, o0, o1, o2, o3);
-    col.x = clamp(col.x + (contour - 0.52) * 0.045 + crestSpec * 0.055, 0.04, 0.96);
+    col.x = clamp(col.x + max(contour - 0.45, 0.0) * 0.032 + crestSpec * 0.048, 0.04, 0.96);
     return col;
   }
 
-  float brushFine = gnoise(float2(uv.x * 16.0 + uSeed * 7.0, uv.y * 230.0 + uSeed * 19.0));
-  float brushMicro = gnoise(float2(uv.x * 36.0, uv.y * 440.0));
-  float brushed = (brushFine * 0.65 + brushMicro * 0.35 - 0.5) * 0.12;
-
+  // Clean sculptural studio light sweep (directional brushed hairlines belong exclusively to Brushed finish).
   float2 c = uv - float2(0.5 + uTilt.x * 0.22, 0.5 + uTilt.y * 0.18);
   float diagA = c.x * 0.86 + c.y * 0.51;
   float diagB = c.x * 0.42 - c.y * 0.90;
 
-  // Tighter dark-card coating beam so Obsidian retains crisp titanium shape without washing out to flat grey
-  float beamTight = mix(22.0, 14.0, uLightCard);
+  // Sleek beam tightness on light cards keeps bold metallic punch without washing half the card in flat white.
+  float beamTight = mix(22.0, 21.0, uLightCard);
   float primaryBeam = exp(-diagA * diagA * beamTight);
-  float sharpCore = exp(-diagA * diagA * 56.0) * mix(0.32, 0.48, uLightCard);
-  float counterSweep = exp(-(diagB + 0.14) * (diagB + 0.14) * 20.0) * mix(0.24, 0.36, uLightCard);
+  float sharpCore = exp(-diagA * diagA * 68.0) * mix(0.32, 0.36, uLightCard);
+  float counterSweep = exp(-(diagB + 0.14) * (diagB + 0.14) * 24.0) * mix(0.24, 0.26, uLightCard);
   float baseGrad = smoothstep(0.0, 1.0, uv.x * 0.55 + uv.y * 0.45);
 
-  float3 col = blendOklab3(o0, o1, o2, clamp(baseGrad * 0.82 + brushed, 0.0, 1.0), clamp(primaryBeam * 0.66 + sharpCore + counterSweep, 0.0, 1.0));
-  col.x = clamp(col.x + brushed * 0.14, 0.0, 1.0);
-  return col;
+  float highlightMix = clamp(primaryBeam * 0.66 + sharpCore + counterSweep, 0.0, mix(1.0, 0.92, uLightCard));
+  return blendOklab3(o0, o1, o2, clamp(baseGrad * 0.82, 0.0, 1.0), highlightMix);
+}
+
+float3 evalShaderMorphed(float2 uv, float aspect, float3 o0, float3 o1, float3 o2, float3 o3, float2 tiltShift) {
+  float2 p = float2((uv.x - 0.5) * aspect, uv.y - 0.5);
+  float3 labCurr = evalShader(uShaderMode, uv, p, o0, o1, o2, o3, tiltShift);
+  if (uShaderMorph < 0.995 && abs(uPrevShader - uShaderMode) > 0.5) {
+    float3 labPrev = evalShader(uPrevShader, uv, p, o0, o1, o2, o3, tiltShift);
+    return mix(labPrev, labCurr, uShaderMorph);
+  }
+  return labCurr;
 }
 
 float finishWeight(float targetMode) {
@@ -320,51 +367,34 @@ SlabSample evalCardSlab(float2 fragCoord) {
   float anodizedW = finishWeight(0.0);
   float matteW = finishWeight(1.0);
   float brushedW = finishWeight(2.0);
-  float flutedW = finishWeight(3.0);
+  float sunburstW = finishWeight(3.0);
   float crystalW = finishWeight(4.0);
-  float pearlW = finishWeight(5.0);
-  float weaveW = finishWeight(6.0);
-
-  float fluteSpec = 0.0;
-  float fluteGroove = 0.0;
-  if (flutedW > 0.005) {
-    float flutes = 20.0;
-    float phase = fract(rawUv.x * flutes);
-    float s = phase * 2.0 - 1.0;
-    float nz = sqrt(max(0.10, 1.0 - s * s * 0.86));
-    float3 fluteN = normalize(float3(s, 0.0, nz));
-
-    float refractX = (-s * 0.028 + uTilt.x * 0.010 * (1.0 - abs(s))) * flutedW;
-    float refractY = (rawUv.y - 0.5) * (1.0 - nz) * 0.022 * flutedW;
-    uv = clamp(float2(rawUv.x + refractX, rawUv.y + refractY), float2(0.0), float2(1.0));
-
-    float3 fluteLight = normalize(float3(-0.38 + uTilt.x * 0.72, -0.18 + uTilt.y * 0.30, 0.90));
-    float3 fluteHalf = normalize(fluteLight + float3(0.0, 0.0, 1.0));
-    float ridgeCatch = pow(max(dot(fluteN, fluteHalf), 0.0), 10.0) * 0.115;
-    float causticPos = -0.64 + uTilt.x * 0.22;
-    float causticDelta = (s - causticPos) * 5.8;
-    float internalCaustic = exp(-(causticDelta * causticDelta)) * 0.055;
-    float seamShadow = smoothstep(0.76, 1.0, abs(s)) * 0.052;
-
-    fluteSpec = (ridgeCatch + internalCaustic) * flutedW;
-    fluteGroove = seamShadow * flutedW;
-  }
+  float frostedW = finishWeight(5.0);
+  float pearlW = finishWeight(6.0);
+  float weaveW = finishWeight(7.0);
 
   float3 o0 = linearToOklab(srgbToLinear(uColor0));
   float3 o1 = linearToOklab(srgbToLinear(uColor1));
   float3 o2 = linearToOklab(srgbToLinear(uColor2));
   float3 o3 = linearToOklab(srgbToLinear(uColor3));
 
-  float2 p = float2((uv.x - 0.5) * aspect, uv.y - 0.5);
   float2 tiltShift = uTilt * 0.09;
+  float3 lab = evalShaderMorphed(uv, aspect, o0, o1, o2, o3, tiltShift);
 
-  float3 labCurr = evalShader(uShaderMode, uv, p, o0, o1, o2, o3, tiltShift);
-  float3 lab = labCurr;
-  if (uShaderMorph < 0.995 && abs(uPrevShader - uShaderMode) > 0.5) {
-    float3 labPrev = evalShader(uPrevShader, uv, p, o0, o1, o2, o3, tiltShift);
-    lab = mix(labPrev, labCurr, uShaderMorph);
+  // 5. Frosted Glass: multi-tap optical diffusion softening the color field behind etched glass.
+  if (frostedW > 0.04) {
+    float r = 0.036 * frostedW;
+    float2 oA = float2(r, r * 0.65);
+    float2 oB = float2(-r * 0.85, r * 0.78);
+    float3 b0 = evalShaderMorphed(clamp(uv + oA, float2(0.0), float2(1.0)), aspect, o0, o1, o2, o3, tiltShift);
+    float3 b1 = evalShaderMorphed(clamp(uv - oA, float2(0.0), float2(1.0)), aspect, o0, o1, o2, o3, tiltShift);
+    float3 b2 = evalShaderMorphed(clamp(uv + oB, float2(0.0), float2(1.0)), aspect, o0, o1, o2, o3, tiltShift);
+    float3 b3 = evalShaderMorphed(clamp(uv - oB, float2(0.0), float2(1.0)), aspect, o0, o1, o2, o3, tiltShift);
+    float3 diffused = lab * 0.24 + (b0 + b1 + b2 + b3) * 0.19;
+    lab = mix(lab, diffused, frostedW);
   }
 
+  // 6. Pearl: untouched 02406ac mother-of-pearl iridescence.
   if (pearlW > 0.005) {
     float theta = (rawUv.x - 0.5) * 1.45 + (rawUv.y - 0.5) * 0.95 + uTilt.x * 0.72 + uTilt.y * 0.48;
     float film = theta * 3.6 + uSeed * 1.4;
@@ -375,27 +405,26 @@ SlabSample evalCardSlab(float2 fragCoord) {
     lab.x = clamp(lab.x + fresnelBand * 0.038 * pearlW, 0.04, 0.96);
   }
 
-  float3 rgb = linearToSrgb(oklabToLinear(lab));
+  float3 rgb = linearToSrgb(max(oklabToLinear(lab), float3(0.0)));
+  float maxRgb = max(rgb.r, max(rgb.g, rgb.b));
+  float3 albedoTint = mix(float3(1.0), rgb / max(maxRgb, 0.08), 0.44);
 
   float2 lightCenter = float2(0.28 + uTilt.x * 0.34, 0.24 + uTilt.y * 0.28);
   float distToLight = length((rawUv - lightCenter) * float2(1.4, 1.0));
   float dome = exp(-distToLight * distToLight * 2.4);
+  float softDiffuse = exp(-distToLight * distToLight * 0.65);
   float specPower =
     anodizedW * 0.105 +
-    matteW * 0.050 +
-    brushedW * 0.085 +
-    flutedW * 0.080 +
-    crystalW * 0.100 +
+    matteW * 0.015 +
+    brushedW * 0.082 +
+    sunburstW * 0.072 +
+    crystalW * 0.105 +
+    frostedW * 0.068 +
     pearlW * 0.115 +
     weaveW * 0.075;
-  rgb += float3(dome * specPower);
+  rgb += float3(dome * specPower + softDiffuse * 0.062 * matteW);
 
-  if (flutedW > 0.005) {
-    rgb += float3(fluteSpec);
-    rgb *= (1.0 - fluteGroove);
-  }
-
-  // Card-anchored directional brushed grain (shared with exposed-metal markings!)
+  // Card-anchored directional brushed grain (shared with exposed-metal markings).
   float hairA = gnoise(float2(rawUv.x * 14.0 + uSeed * 5.0, rawUv.y * 260.0 + uSeed * 17.0));
   float hairB = gnoise(float2(rawUv.x * 32.0, rawUv.y * 520.0));
   float hair = (hairA * 0.62 + hairB * 0.38 - 0.5);
@@ -403,22 +432,64 @@ SlabSample evalCardSlab(float2 fragCoord) {
   float2 bc = rawUv - float2(0.5 + uTilt.x * 0.24, 0.5 + uTilt.y * 0.17);
   float beamCoord = bc.x * 0.85 + bc.y * 0.53;
 
+  // 2. Brushed Metal: crisp horizontal striations + bold metallic anisotropic sheen.
   if (brushedW > 0.005) {
-    float anisoBeam = exp(-beamCoord * beamCoord * 16.0) * 0.10 + exp(-(beamCoord - 0.22) * (beamCoord - 0.22) * 34.0) * 0.042;
-    rgb += float3((hair * 0.055 + anisoBeam * (0.85 + hair * 0.45)) * brushedW);
+    float anisoBeam = exp(-beamCoord * beamCoord * 22.0) * mix(0.115, 0.088, uLightCard)
+      + exp(-(beamCoord - 0.22) * (beamCoord - 0.22) * 44.0) * mix(0.048, 0.036, uLightCard);
+    rgb += albedoTint * ((hair * 0.068 + anisoBeam * (0.86 + hair * 0.48)) * brushedW);
   }
 
+  // 3. Sunburst: refined radial watch-dial micro-brushing with smooth rotating butterfly sheen.
+  if (sunburstW > 0.005) {
+    float2 sp = float2((rawUv.x - 0.5) * aspect, rawUv.y - 0.5);
+    float radius = length(sp);
+    float centerSmooth = smoothstep(0.0, 0.14, radius);
+    float angle = (radius > 1e-5) ? atan(sp.y, sp.x) : 0.0;
+    float lightAngle = 0.68 + uTilt.x * 1.15 - uTilt.y * 0.72;
+
+    float cos2 = cos(2.0 * (angle - lightAngle));
+    float sunBeam = pow(max(0.5 + 0.5 * cos2, 1e-6), 2.8);
+    float sunSub = pow(max(0.5 + 0.5 * cos(2.0 * (angle - lightAngle - 0.36)), 1e-6), 6.0);
+    float sunShadow = pow(max(0.5 - 0.5 * cos2, 1e-6), 2.0);
+
+    float2 unitDir = sp / max(radius, 0.012);
+    float rayA = gnoise(unitDir * 64.0 + float2(uSeed * 7.0, 3.0));
+    float rayB = gnoise(unitDir * 140.0 + float2(11.0, uSeed * 13.0));
+    float radialHair = (rayA * 0.58 + rayB * 0.42 - 0.5) * centerSmooth;
+
+    rgb *= (1.0 - sunShadow * mix(0.115, 0.055, uLightCard) * centerSmooth * sunburstW);
+    float sunGlow = (sunBeam * mix(0.105, 0.055, uLightCard)
+      + sunSub * mix(0.038, 0.020, uLightCard)
+      + radialHair * (0.048 + sunBeam * 0.045)) * centerSmooth;
+    rgb += mix(float3(1.0), albedoTint, 0.58) * (sunGlow * sunburstW);
+  }
+
+  // 4. Crystal (Liquid Glass): organic curved clearcoat sheen + crisp deep clarity (zero straight fake stripes).
   float crystalCoat = 0.0;
   if (crystalW > 0.005) {
     float2 cc = rawUv - float2(0.46 + uTilt.x * 0.34, 0.42 + uTilt.y * 0.26);
-    float d1 = cc.x * 0.72 + cc.y * 0.69;
-    float broadGlare = exp(-d1 * d1 * 18.0) * 0.105;
-    float razorGlint = exp(-(d1 + 0.16) * (d1 + 0.16) * 95.0) * 0.080;
-    float lowerEdgeGlow = smoothstep(0.55, 1.0, rawUv.y) * 0.030;
-    crystalCoat = (broadGlare + razorGlint) * crystalW;
-    rgb += float3((broadGlare + razorGlint + lowerEdgeGlow) * crystalW);
+    float curve = (rawUv.x - 0.5) * (rawUv.x - 0.5) * 0.22 - (rawUv.y - 0.5) * (rawUv.y - 0.5) * 0.14;
+    float d1 = cc.x * 0.72 + cc.y * 0.69 + curve;
+    float broadGlare = exp(-d1 * d1 * 15.0) * mix(0.095, 0.068, uLightCard);
+    float softGlint = exp(-(d1 + 0.14) * (d1 + 0.14) * 58.0) * mix(0.055, 0.036, uLightCard);
+    float lowerEdgeGlow = smoothstep(0.60, 1.0, rawUv.y) * mix(0.032, 0.018, uLightCard);
+    crystalCoat = (broadGlare + softGlint) * crystalW;
+    float3 glassRefl = mix(float3(0.96, 0.985, 1.0), albedoTint, 0.28);
+    rgb *= (1.0 - mix(0.032, 0.012, uLightCard) * crystalW);
+    rgb += glassRefl * crystalCoat + albedoTint * (lowerEdgeGlow * crystalW);
   }
 
+  // 5. Frosted Glass surface: fine acid-etched silica micro-frost + soft uniform translucency (no wide white frame).
+  float2 centered = (rawUv - 0.5) * 2.0;
+  if (frostedW > 0.005) {
+    float frostCell = hash21(floor(fragCoord * 0.95) + float2(uSeed * 29.0, 17.0)) - 0.5;
+    float frostSparkle = smoothstep(0.34, 0.50, frostCell) * (0.25 + 0.75 * dome) * mix(0.048, 0.034, uLightCard);
+    float frostVeil = mix(0.032, 0.016, uLightCard) * frostedW;
+    rgb = mix(rgb, mix(rgb, float3(0.95, 0.975, 1.0), 0.11), frostedW * mix(0.42, 0.22, uLightCard));
+    rgb += float3(0.94, 0.97, 1.0) * (frostVeil + (frostSparkle + frostCell * 0.042) * frostedW);
+  }
+
+  // 7. Micro-Weave: crisp diagonal carbon/twill facets catching tilt light per perpendicular fiber.
   if (weaveW > 0.005) {
     float2 wp = fragCoord / 4.8;
     float2 rotWp = float2(wp.x * 0.7071 - wp.y * 0.7071, wp.x * 0.7071 + wp.y * 0.7071);
@@ -429,24 +500,31 @@ SlabSample evalCardSlab(float2 fragCoord) {
     float warpCurve = sin(local.x * 3.14159265);
     float weftCurve = sin(local.y * 3.14159265);
     float strand = mix(warpCurve, weftCurve, checker);
-    float tiltFacet = mix(0.5 + uTilt.x * 0.42, 0.5 - uTilt.x * 0.42, checker);
-    float weaveShade = ((strand - 0.58) * 0.058 + (tiltFacet - 0.5) * strand * 0.048) * weaveW;
-    rgb += float3(weaveShade);
+    float tiltFacet = mix(0.5 + uTilt.x * 0.52, 0.5 - uTilt.x * 0.52, checker);
+    float weaveShade = ((strand - 0.56) * 0.068 + (tiltFacet - 0.5) * strand * 0.058) * weaveW;
+    rgb += albedoTint * weaveShade;
   }
 
+  // 0. Anodized bead-blasted micro-sparkle (distinct from velvety Satin Matte).
   float micro = hash21(fragCoord + float2(uSeed * 37.0, 11.0)) - 0.5;
+  if (anodizedW > 0.005) {
+    float sparkleCell = hash21(floor(fragCoord * 0.75) + float2(uSeed * 19.0, 5.0));
+    float sparkle = smoothstep(0.94, 1.0, sparkleCell) * (0.35 + 0.65 * dome) * mix(0.085, 0.045, uLightCard);
+    rgb += albedoTint * (sparkle * anodizedW);
+  }
+
   float grainAmp =
-    anodizedW * (0.032 + 0.020 * uGrain) +
-    matteW * 0.015 +
-    brushedW * 0.010 +
-    flutedW * 0.012 +
+    anodizedW * (0.036 + 0.022 * uGrain) +
+    matteW * 0.009 +
+    brushedW * 0.008 +
+    sunburstW * 0.008 +
     crystalW * 0.0 +
+    frostedW * 0.028 +
     pearlW * 0.018 +
     weaveW * 0.008;
   rgb += float3(micro * grainAmp);
 
-  float2 centered = (rawUv - 0.5) * 2.0;
-  float vignette = 1.0 - dot(centered, centered) * (0.058 + matteW * 0.035 + weaveW * 0.020 - crystalW * 0.018);
+  float vignette = 1.0 - dot(centered, centered) * (0.058 + matteW * 0.012 + weaveW * 0.020 - crystalW * 0.018 - frostedW * 0.014);
   rgb *= vignette;
 
   float boxSdf = sdRoundedBox(fragCoord - res * 0.5, res * 0.5, min(uCornerRadius, min(res.x, res.y) * 0.5));
@@ -455,11 +533,15 @@ SlabSample evalCardSlab(float2 fragCoord) {
   float2 rimDir = safeNormalize(rawUv - float2(0.5), float2(-0.7071, -0.7071));
   float2 lightDir2 = safeNormalize(lightCenter - float2(0.5), float2(-0.7071, -0.7071));
   float rimAlign = clamp(dot(rimDir, lightDir2) * 0.5 + 0.5, 0.0, 1.0);
-  float rimScale = 1.0 - matteW * 0.42 + crystalW * 0.35 + pearlW * 0.15;
+  float rimScale = 1.0 - matteW * 0.38 + crystalW * 0.32 + frostedW * 0.16 + pearlW * 0.15;
   float rimGlow = rimMask * (0.045 + pow(max(1e-6, rimAlign), 2.2) * 0.25) * rimScale;
   if (crystalW > 0.005) {
-    float innerBevel = smoothstep(2.0, 5.5, edgeDist) * (1.0 - smoothstep(5.5, 11.5, edgeDist));
-    rimGlow += innerBevel * (0.05 + rimAlign * 0.09) * crystalW;
+    float innerBevel = smoothstep(1.5, 3.4, edgeDist) * (1.0 - smoothstep(3.4, 6.8, edgeDist));
+    rimGlow += innerBevel * (0.034 + rimAlign * 0.068) * crystalW;
+  }
+  if (frostedW > 0.005) {
+    float frostLip = smoothstep(1.2, 2.8, edgeDist) * (1.0 - smoothstep(2.8, 5.8, edgeDist));
+    rimGlow += frostLip * (0.022 + rimAlign * 0.042) * frostedW * mix(1.0, 0.55, uLightCard);
   }
 
   float3 linearSlab = applyDarkSlabShoulder(srgbToLinear(clamp(rgb, 0.0, 1.0)));
@@ -700,7 +782,7 @@ fun Modifier.cardShaderSurface(spec: CardSurfaceSpec, tiltProvider: () -> Offset
 
 private fun shaderModeIndex(shader: CardShader): Float = when (shader) {
   CardShader.MESH -> 0f
-  CardShader.SILK -> 1f
+  CardShader.HORIZON -> 1f
   CardShader.ORBS -> 2f
   CardShader.FLUID -> 3f
   CardShader.METALLIC -> 4f
@@ -710,8 +792,9 @@ private fun finishModeIndex(finish: CardFinish): Float = when (finish) {
   CardFinish.ANODIZED_GRAIN -> 0f
   CardFinish.SATIN_MATTE -> 1f
   CardFinish.BRUSHED_METAL -> 2f
-  CardFinish.FLUTED_GLASS -> 3f
+  CardFinish.SUNBURST -> 3f
   CardFinish.LIQUID_GLASS -> 4f
-  CardFinish.FROSTED_PEARL -> 5f
-  CardFinish.MICRO_WEAVE -> 6f
+  CardFinish.FROSTED_GLASS -> 5f
+  CardFinish.FROSTED_PEARL -> 6f
+  CardFinish.MICRO_WEAVE -> 7f
 }

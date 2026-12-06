@@ -29,7 +29,7 @@ class CardPresetsTest {
     val customDark = CardPresets.resolve(
       CardAppearance.Custom(
         shader = CardShader.FLUID,
-        finish = CardFinish.FLUTED_GLASS,
+        finish = CardFinish.SUNBURST,
         colors = listOf(0xFF0A0F14, 0xFF142430, 0xFF204054),
       ),
     )
@@ -95,7 +95,7 @@ class CardPresetsTest {
     assertTrue("Expected Lavender Pearl pill to stay visibly lilac, not gray", lavenderChroma >= 0.020f)
     assertTrue("Expected Lavender Pearl contrast over dock", contrastRatio(lavenderComp, lavender.dockSurface) >= 1.14f)
 
-    val sapphireAtMaxDepth = CardColorRecipe.fromColors(CardPresets.byId("sapphire_wave").colors, CardShader.SILK)
+    val sapphireAtMaxDepth = CardColorRecipe.fromColors(CardPresets.byId("sapphire_wave").colors, CardShader.HORIZON)
       .withCoordinates(depth = 1f)
       .evaluateComposeColors()
     val customLightBlue = CardPresets.atmosphereForColors(sapphireAtMaxDepth)

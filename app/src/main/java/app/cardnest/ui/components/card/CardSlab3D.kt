@@ -673,7 +673,7 @@ internal fun CardSlabEdgeLayer(cornerRadius: Dp, thickness: Dp, isShowingBack: B
     val colorCount = (live?.size ?: surfaceSpec.colorCount).coerceIn(1, 4).toFloat()
 
     val finishKind = when (surfaceSpec.finish) {
-      CardFinish.LIQUID_GLASS, CardFinish.FLUTED_GLASS -> 2f
+      CardFinish.LIQUID_GLASS, CardFinish.FROSTED_GLASS -> 2f
       CardFinish.SATIN_MATTE -> 1f
       else -> 0f
     }

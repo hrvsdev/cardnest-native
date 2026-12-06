@@ -89,7 +89,20 @@
 - **Shader & Surface Guardrails (Learned on OLED Hardware)**:
   - **Impossible to make ugly**: Every preset, shader, finish, and palette choice must stay smooth, continuous, and refined. Never allow arbitrary raw color-slot clashes or aggressive filters that destroy legibility.
   - **Zero smoky/cloudy FBM artifacts**: Never use high-amplitude FBM domain warping or sharp Gaussian cutoffs that make shaders like `Silk` (`Crimson`, `Midnight`) look low-resolution, muddy, or abruptly cut off. Keep color fields silky and continuous in OKLab space.
-  - **Subtle physical finishes**: `Fluted Glass` must remain a whisper-soft optical refraction, never loud corrugated vertical stripes. `Brushed Champagne` and `Sandstone Matte` set the baseline for surface restraint and smoothness.
+  - **Preserve `Pearl` & bold Metallic sheen**: Keep `Pearl` (`Lavender Pearl`, `Porcelain Pearl`) completely untouched from `02406ac`. Never apply a heavy low-knee highlight rolloff (like `knee = 0.78`) across light cards. Metallic sheen must keep its bright, punchy identity from `02406ac`, only slightly refining/narrowing overly wide white clipping without losing metallic punch.
+  - **Finishes curation & honesty bar (Learned on Find X9)**:
+    - Each finish must look genuinely pretty, realistic, and distinct across *arbitrary* cards in the Finish tab, not just when hidden inside one hand-tuned preset.
+    - **`Weave` is the realism & identity benchmark**: It works everywhere because it acts as a true physical micro-surface texture reacting naturally to tilt, without painting fake graphic overlays or shifting card brightness.
+    - **Avoid fake overlay traps**:
+      - Never put ruler-straight sharp Photoshop gloss stripes on `Crystal` (looks fake on clean Mesh/Metallic cards).
+      - Never put a wide bright white CSS inner-glow border on `Frosted` (the `26px` white frame is way too wide/heavy).
+      - Never darken the card on `Satin Matte` (velvety smoothness should come from removing specular hotspots/grain, not dimming base brightness or heavy vignette).
+      - Keep `Sunburst` subtle and refined (no harsh bright-white geometric pinwheel/propeller pinch behind the numbers on light or metallic cards).
+    - Drop `Fluted` permanently; do not bring back vertical corrugated stripes.
+  - **Shader differentiation bar (Learned on Find X9)**:
+    - **Restraint over busy procedural CGI**: A payment card carries foreground typography and must feel quiet, refined, and materially honest (like `gradii.kshv.me` and Apple hardware). Reject busy, synthetic, "too much happening" effects like heavy folded `Silk` pleats, vertical `Aurora` light pillars, and busy marbled `Liquid` vortex swirls.
+    - `Orbs` must read as soft, calm, diffused ambient color clouds, never bright reflective spotlights (no hot specular center core, gentler tilt drift so it doesn't feel like `Metallic`).
+    - Earlier calm `02406ac` `Liquid` (`Crimson Liquid`) worked specifically because it was soft, low-frequency, and restrained, not high-contrast swirling marble.
 
 ---
 
@@ -114,10 +127,10 @@ These 10 major areas must be addressed piece by piece (with zero regressions) be
 3. **Card Back complete redesign (#1)** *(Done: unified AGSL face shader, Spatial OKLab Tonal magnetic stripe across dark/light cards, vertically centered left-aligned inline `CVV` & `PIN` with precision pips and silent 15s auto-hide, `12.5sp` cardholder name + `HDFC · Millennia` footer, zero duplicate network logo)*: Replace the current web-UI-feeling back layout with a solid, physical, tactile card rear face.
 4. **Card Network Marks full rework** *(Done: 8 global + Indian authentic single-line horizontal vector logos including new `JCB` and `UnionPay` with `16..19` digit detection and unified reveal-stable grouping, crisp `-0.43u` miter-inset `RuPay` + `-1.35u` exact parallel-offset fused `AMEX`, Astra `networkFloor` local contrast AGSL engraving (`pow(textRatio, 0.77)` with a `3.6:1` soft floor capped at `pow(textRatio, 0.90)` and zero 2012 bevels), dual-tone overlapping depth on `Mastercard` and `RuPay`, per-network optical sizing + baseline alignment, and non-occluding M3E `ToggleButton` network picker rail collapsed by default)*: Rework all 8 global + Indian payment network logos (`Visa`, `Mastercard`, `RuPay`, `Amex`, `Diners Club`, `Discover`, `JCB`, `UnionPay`) using authentic official single-line horizontal vector logos only (never fake or substitute custom UI fonts for real brand marks).
 5. **3D physical card thickness (#3)** *(Done: authentic `3.0.dp` ISO metal-card slab thickness via `48`-segment/corner `ConvexHull` extrusion with active face locked to `RenderNode.getMatrix()` and opposite face displaced by true per-vertex 3D perspective depth calibrated from `RenderNode`, shaded by `CARD_SLAB_EDGE_AGSL` high-contrast anisotropic studio reflections + clipped CNC 90-degree chamfer crease, cast shadow cleanly beneath the back-most plane, and livelier gyroscope/drag inspection tilt)*: Give the card visible slab edge thickness during flips and finger drag/tilt interactions instead of a zero-thickness 2D plane.
-6. **Shader & Finish engine overhaul (#5, #6, #8)** *(Up next)*:
-   - Rebuild `Fluted` so optical reeding actually reads unmistakably.
-   - Fix `Metal` and `Crystal` blowing out reflections to clipped pure white (use albedo-tinted metal reflections and smooth highlight roll-off).
-   - Sharply differentiate similar shaders (`Mesh` vs `Orbs`, `Silk` vs `Fluid`, `Metallic` vs `Brushed` overlap) and finishes (`Anodized` vs `Satin Matte` vs `Pearl`).
+6. **Shader & Finish engine overhaul (#5, #6, #8)** *(Done: 8 curated physical finishes including new `Sunburst` and `Frosted` replacing `Fluted`, untouched `02406ac` `Pearl`, refined punchy light metallic sheen, 5 restrained shaders replacing `Silk` with architectural `Horizon`, calm diffused `Orbs`, and C-infinity chroma-preserving `mixOklab` / Bezier `paletteSample` for seamless `Liquid` blending)*:
+   - Replaced `Fluted` with `Sunburst` (watch-dial radial micro-brushing + smooth rotating sheen) and added `Frosted` (multi-tap optical frost diffusion + acid-etched micro-frost texture) for 8 distinct finishes (`Anodized`, `Satin Matte`, `Brushed`, `Sunburst`, `Crystal`, `Frosted`, `Pearl`, `Weave`).
+   - Kept `Pearl` 100% untouched from `02406ac` and kept light metallic sheen bold and punchy while slightly tightening the overly wide white core on light metals.
+   - Replaced busy `Silk` with ultra-minimal architectural `Horizon`, kept quiet `Liquid` with C-infinity Bezier OKLab + shortest-arc chroma preservation (eliminating muddy dark boundaries on `Split` harmonies), softened `Orbs` into calm diffused color clouds, and kept taut 4-corner `Mesh` + sculptural `Metallic`.
 7. **Material 3 Expressive compliance (#4)**: Fix non-M3E controls across the studio, especially `Presets` and `Finish` tabs (replace hand-rolled pill rows and raw bordered boxes with genuine M3 Expressive components and motion).
 8. **Presets expansion & Quick Remix rethink (#7, #9)**:
    - Expand preset coverage dramatically beyond 32 presets to span all 15 v1 hues, neutrals/metals, and rich multi-color combinations.

@@ -1028,7 +1028,7 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
 
 private fun CardShader.label(): String = when (this) {
   CardShader.MESH -> "Mesh"
-  CardShader.SILK -> "Silk"
+  CardShader.HORIZON -> "Horizon"
   CardShader.ORBS -> "Orbs"
   CardShader.FLUID -> "Liquid"
   CardShader.METALLIC -> "Metallic"
@@ -1036,7 +1036,7 @@ private fun CardShader.label(): String = when (this) {
 
 private fun CardShader.shortLabel(): String = when (this) {
   CardShader.MESH -> "Mesh"
-  CardShader.SILK -> "Silk"
+  CardShader.HORIZON -> "Horizon"
   CardShader.ORBS -> "Orbs"
   CardShader.FLUID -> "Liquid"
   CardShader.METALLIC -> "Metal"
@@ -1046,8 +1046,9 @@ private fun CardFinish.label(): String = when (this) {
   CardFinish.ANODIZED_GRAIN -> "Anodized"
   CardFinish.SATIN_MATTE -> "Satin Matte"
   CardFinish.BRUSHED_METAL -> "Brushed"
-  CardFinish.FLUTED_GLASS -> "Fluted"
+  CardFinish.SUNBURST -> "Sunburst"
   CardFinish.LIQUID_GLASS -> "Crystal"
+  CardFinish.FROSTED_GLASS -> "Frosted"
   CardFinish.FROSTED_PEARL -> "Pearl"
   CardFinish.MICRO_WEAVE -> "Weave"
 }

@@ -44,8 +44,8 @@ class VaultSnapshotSerializationTest {
           network = CardNetwork.AMEX,
           cvv = "4321",
           appearance = CardAppearance.Custom(
-            shader = CardShader.SILK,
-            finish = CardFinish.FLUTED_GLASS,
+            shader = CardShader.HORIZON,
+            finish = CardFinish.SUNBURST,
             colors = listOf(0xFF0F172A, 0xFF1E3A8A, 0xFF38BDF8),
             seed = 0.42f,
             grain = 0.2f,

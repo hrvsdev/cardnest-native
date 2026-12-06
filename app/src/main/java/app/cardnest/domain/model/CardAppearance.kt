@@ -6,7 +6,7 @@ import kotlinx.serialization.Serializable
 @Serializable
 enum class CardShader {
   MESH,
-  SILK,
+  HORIZON,
   ORBS,
   FLUID,
   METALLIC,
@@ -17,8 +17,9 @@ enum class CardFinish {
   ANODIZED_GRAIN,
   SATIN_MATTE,
   BRUSHED_METAL,
-  FLUTED_GLASS,
+  SUNBURST,
   LIQUID_GLASS,
+  FROSTED_GLASS,
   FROSTED_PEARL,
   MICRO_WEAVE,
 }
