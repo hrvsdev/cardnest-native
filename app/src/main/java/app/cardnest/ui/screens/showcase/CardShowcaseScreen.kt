@@ -10,12 +10,10 @@ import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -26,7 +24,8 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -34,7 +33,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -47,7 +45,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ButtonGroup
 import androidx.compose.material3.ButtonGroupDefaults
@@ -63,8 +60,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.ToggleButtonShapes
+import androidx.compose.material3.toPath
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
@@ -73,28 +72,56 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Matrix
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.input.pointer.util.addPointerInputChange
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.lerp as lerpDp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.graphics.shapes.Morph
+import androidx.graphics.shapes.RoundedPolygon
 import app.cardnest.R
 import app.cardnest.domain.model.CardAppearance
 import app.cardnest.domain.model.CardFinish
@@ -110,14 +137,16 @@ import app.cardnest.ui.components.card.CardSurfaceSpec
 import app.cardnest.ui.components.card.MoodPadInstrument
 import app.cardnest.ui.components.card.PaymentCard
 import app.cardnest.ui.components.card.PresetCollection
-import app.cardnest.ui.components.card.cardShaderSurface
+import app.cardnest.ui.components.card.finishSpecimenSurface
 import app.cardnest.ui.motion.AnimatedMorphIcon
+import app.cardnest.ui.motion.CardNestHaptics
 import app.cardnest.ui.motion.CardNestMotion
 import app.cardnest.ui.motion.MorphPolygonShape
 import app.cardnest.ui.motion.rememberCardNestHaptics
 import app.cardnest.ui.motion.rememberTiltOffset
-import app.cardnest.ui.motion.tactilePress
 import app.cardnest.ui.theme.CardFonts
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
 private enum class StudioTab(val label: String) {
@@ -248,11 +277,12 @@ fun CardShowcaseScreen(onLockNow: () -> Unit) {
   val (network, number) = DEMO_NETWORKS[networkIndex]
   val view = LocalView.current
 
+  val shuffleSpinSpec = CardNestMotion.defaultSpatial<Float>()
   val handleShuffle = {
     haptics.confirm()
     activeSeed = (activeSeed + 0.85f) % 9.5f
     scope.launch {
-      shuffleRotation.animateTo(shuffleRotation.value + 180f, CardNestMotion.spatialBouncySpring())
+      shuffleRotation.animateTo(shuffleRotation.value + 180f, shuffleSpinSpec)
     }
   }
 
@@ -316,6 +346,8 @@ fun CardShowcaseScreen(onLockNow: () -> Unit) {
       drawRect(stageBloom)
     }
 
+  val stageSizeSpec = CardNestMotion.defaultSpatial<IntSize>()
+  val stageFadeSpec = CardNestMotion.fastEffects<Float>()
   val canShowNetworkTray = activeTab != StudioTab.COLORS
   val networkTrayExpanded = isNetworkTrayOpen && canShowNetworkTray && !isFlipped
 
@@ -357,7 +389,7 @@ fun CardShowcaseScreen(onLockNow: () -> Unit) {
         )
       }
 
-      AnimatedVisibility(activeTab != StudioTab.COLORS, enter = expandVertically(CardNestMotion.spatialBouncySpring()) + fadeIn(tween(180)), exit = shrinkVertically(CardNestMotion.visualEffectSpring()) + fadeOut(tween(120))) {
+      AnimatedVisibility(activeTab != StudioTab.COLORS, enter = expandVertically(stageSizeSpec) + fadeIn(stageFadeSpec), exit = shrinkVertically(stageSizeSpec) + fadeOut(stageFadeSpec)) {
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
           Spacer(Modifier.height(18.dp))
 
@@ -377,7 +409,7 @@ fun CardShowcaseScreen(onLockNow: () -> Unit) {
             onShuffle = { handleShuffle() },
           )
 
-          AnimatedVisibility(isNetworkTrayOpen && !isFlipped, enter = expandVertically(CardNestMotion.spatialBouncySpring()) + fadeIn(tween(160)), exit = shrinkVertically(CardNestMotion.visualEffectSpring()) + fadeOut(tween(110))) {
+          AnimatedVisibility(isNetworkTrayOpen && !isFlipped, enter = expandVertically(stageSizeSpec) + fadeIn(stageFadeSpec), exit = shrinkVertically(stageSizeSpec) + fadeOut(stageFadeSpec)) {
             Column(Modifier.fillMaxWidth()) {
               Spacer(Modifier.height(14.dp))
 
@@ -403,8 +435,10 @@ fun CardShowcaseScreen(onLockNow: () -> Unit) {
       activeShader = activeShader,
       activeFinish = activeFinish,
       activeRecipe = activeRecipe,
+      activeSeed = activeSeed,
       surfaceSpec = surfaceSpec,
       atmosphere = atmosphere,
+      haptics = haptics,
       onSelectTab = {
         haptics.toggleOn()
         liveDragColorsState.value = null
@@ -429,13 +463,19 @@ fun CardShowcaseScreen(onLockNow: () -> Unit) {
         activeGrain = preset.grain
       },
       onSelectShader = { shader ->
-        liveDragColorsState.value = null
-        activeShader = shader
-        activeRecipe = activeRecipe.withShader(shader)
+        if (shader != activeShader) {
+          haptics.segmentTick()
+          liveDragColorsState.value = null
+          activeShader = shader
+          activeRecipe = activeRecipe.withShader(shader)
+        }
       },
       onSelectFinish = { finish ->
-        liveDragColorsState.value = null
-        activeFinish = finish
+        if (finish != activeFinish) {
+          haptics.segmentTick()
+          liveDragColorsState.value = null
+          activeFinish = finish
+        }
       },
       onLiveRecipeChange = { liveRecipe ->
         liveDragColorsState.value = liveRecipe.evaluateComposeColors()
@@ -488,9 +528,13 @@ private fun StudioTopBar(title: String, subtitle: String, networkLabel: String, 
   val onStage = atmosphere.onStage.value
   val onStageMuted = atmosphere.onStageMuted.value
 
+  val topBarSizeSpec = CardNestMotion.defaultSpatial<IntSize>()
+  val topBarFadeSpec = CardNestMotion.fastEffects<Float>()
+  val textFadeSpec = CardNestMotion.defaultEffects<Float>()
+
   val chevronRotation by animateFloatAsState(
     targetValue = if (isNetworkTrayOpen) 180f else 0f,
-    animationSpec = CardNestMotion.spatialBouncySpring(),
+    animationSpec = CardNestMotion.fastSpatial(),
     label = "networkChevronRotation",
   )
 
@@ -500,13 +544,20 @@ private fun StudioTopBar(title: String, subtitle: String, networkLabel: String, 
   )
 
   val networkContentColor = if (isNetworkTrayOpen) onActive else onTonal
-  val networkButtonColors = ButtonDefaults.filledTonalButtonColors(
-    containerColor = if (isNetworkTrayOpen) active else tonal,
-    contentColor = networkContentColor,
+  val networkToggleColors = ToggleButtonDefaults.colors(
+    containerColor = tonal,
+    contentColor = onTonal,
+    checkedContainerColor = active,
+    checkedContentColor = onActive,
+  )
+
+  val networkToggleShapes = ToggleButtonShapes(
+    shape = CircleShape,
+    pressedShape = RoundedCornerShape(12.dp),
+    checkedShape = RoundedCornerShape(14.dp),
   )
 
   val iconShapes = IconButtonDefaults.shapes()
-  val buttonShapes = ButtonDefaults.shapes()
   val networkPadding = PaddingValues(start = 16.dp, end = 12.dp, top = 10.dp, bottom = 10.dp)
 
   Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
@@ -520,12 +571,11 @@ private fun StudioTopBar(title: String, subtitle: String, networkLabel: String, 
       }
 
       Column(Modifier.weight(1f)) {
-        val titleTransition: AnimatedContentTransitionScope<String>.() -> ContentTransform = {
-          (fadeIn(tween(240, easing = FastOutSlowInEasing)) togetherWith fadeOut(tween(150, easing = FastOutSlowInEasing)))
-            .using(SizeTransform(clip = false))
+        val textTransition: AnimatedContentTransitionScope<String>.() -> ContentTransform = {
+          (fadeIn(textFadeSpec) togetherWith fadeOut(topBarFadeSpec)).using(SizeTransform(clip = false))
         }
 
-        AnimatedContent(title, transitionSpec = titleTransition, label = "presetTitle") { label ->
+        AnimatedContent(title, transitionSpec = textTransition, label = "presetTitle") { label ->
           Text(
             text = label,
             fontFamily = CardFonts.appUi,
@@ -538,23 +588,25 @@ private fun StudioTopBar(title: String, subtitle: String, networkLabel: String, 
           )
         }
 
-        Text(
-          text = subtitle,
-          fontFamily = CardFonts.appUi,
-          fontWeight = FontWeight.Normal,
-          fontSize = 12.5.sp,
-          letterSpacing = 0.005.em,
-          color = onStageMuted,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
+        AnimatedContent(subtitle, transitionSpec = textTransition, label = "presetSubtitle") { sub ->
+          Text(
+            text = sub,
+            fontFamily = CardFonts.appUi,
+            fontWeight = FontWeight.Normal,
+            fontSize = 12.5.sp,
+            letterSpacing = 0.005.em,
+            color = onStageMuted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
       }
     }
 
     Spacer(Modifier.width(10.dp))
 
     Row(Modifier, Arrangement.Start, Alignment.CenterVertically) {
-      AnimatedVisibility(showCompactRemix, enter = expandHorizontally(CardNestMotion.spatialBouncySpring()) + fadeIn(tween(160)), exit = shrinkHorizontally(CardNestMotion.visualEffectSpring()) + fadeOut(tween(110))) {
+      AnimatedVisibility(showCompactRemix, enter = expandHorizontally(topBarSizeSpec) + fadeIn(topBarFadeSpec), exit = shrinkHorizontally(topBarSizeSpec) + fadeOut(topBarFadeSpec)) {
         val shuffleModifier = if (showNetworkToggle) Modifier.padding(end = 8.dp).size(44.dp) else Modifier.size(44.dp)
         FilledTonalIconButton(onShuffle, iconShapes, shuffleModifier, colors = iconButtonColors) {
           Icon(
@@ -565,8 +617,8 @@ private fun StudioTopBar(title: String, subtitle: String, networkLabel: String, 
         }
       }
 
-      AnimatedVisibility(showNetworkToggle, enter = expandHorizontally(CardNestMotion.spatialBouncySpring()) + fadeIn(tween(160)), exit = shrinkHorizontally(CardNestMotion.visualEffectSpring()) + fadeOut(tween(110))) {
-        FilledTonalButton(onToggleNetworkTray, buttonShapes, colors = networkButtonColors, contentPadding = networkPadding) {
+      AnimatedVisibility(showNetworkToggle, enter = expandHorizontally(topBarSizeSpec) + fadeIn(topBarFadeSpec), exit = shrinkHorizontally(topBarSizeSpec) + fadeOut(topBarFadeSpec)) {
+        ToggleButton(isNetworkTrayOpen, { onToggleNetworkTray() }, shapes = networkToggleShapes, colors = networkToggleColors, contentPadding = networkPadding) {
           Text(
             text = networkLabel,
             fontFamily = CardFonts.appUi,
@@ -646,51 +698,79 @@ private fun HeroActionCluster(isMasked: Boolean, isFlipped: Boolean, shuffleRota
   val active = atmosphere.activeContainer.value
   val onActive = atmosphere.onActiveContainer.value
 
-  val flipCorner by animateDpAsState(
-    targetValue = if (isFlipped) 28.dp else 16.dp,
-    animationSpec = CardNestMotion.spatialBouncySpring(),
-    label = "heroFlipCorner",
+  val labelFadeSpec = CardNestMotion.fastEffects<Float>()
+  val flipIconRotation by animateFloatAsState(
+    targetValue = if (isFlipped) 180f else 0f,
+    animationSpec = CardNestMotion.defaultSpatial(),
+    label = "heroFlipIconRotation",
+  )
+
+  val maskShapes = ToggleButtonShapes(
+    shape = CircleShape,
+    pressedShape = RoundedCornerShape(14.dp),
+    checkedShape = RoundedCornerShape(16.dp),
+  )
+
+  val flipShapes = ToggleButtonShapes(
+    shape = RoundedCornerShape(18.dp),
+    pressedShape = RoundedCornerShape(12.dp),
+    checkedShape = CircleShape,
   )
 
   val sideShapes = ButtonDefaults.shapes(shape = CircleShape, pressedShape = RoundedCornerShape(14.dp))
-  val flipShapes = ButtonDefaults.shapes(shape = RoundedCornerShape(flipCorner), pressedShape = RoundedCornerShape(12.dp))
   val sidePadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp)
   val flipPadding = PaddingValues(horizontal = 24.dp, vertical = 15.dp)
+
+  val maskColors = ToggleButtonDefaults.colors(
+    containerColor = tonal,
+    contentColor = onTonal,
+    checkedContainerColor = active,
+    checkedContentColor = onActive,
+  )
+
+  val flipColors = ToggleButtonDefaults.colors(
+    containerColor = active,
+    contentColor = onActive,
+    checkedContainerColor = active,
+    checkedContentColor = onActive,
+  )
 
   val sideColors = ButtonDefaults.filledTonalButtonColors(
     containerColor = tonal,
     contentColor = onTonal,
   )
 
-  val flipColors = ButtonDefaults.buttonColors(
-    containerColor = active,
-    contentColor = onActive,
-  )
+  val labelTransition: AnimatedContentTransitionScope<String>.() -> ContentTransform = {
+    (fadeIn(labelFadeSpec) togetherWith fadeOut(labelFadeSpec)).using(SizeTransform(clip = false))
+  }
 
   ButtonGroup(overflowIndicator = { ButtonGroupDefaults.OverflowIndicator(menuState = it) }, modifier = Modifier.padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
     customItem(
       buttonGroupContent = {
-        FilledTonalButton(onToggleMask, sideShapes, Modifier.height(54.dp).animateWidth(maskInteraction), colors = sideColors, contentPadding = sidePadding, interactionSource = maskInteraction) {
+        val maskModifier = Modifier.height(54.dp).animateWidth(maskInteraction).semantics { stateDescription = if (isMasked) "Card numbers masked" else "Card numbers visible" }
+        ToggleButton(isMasked, { onToggleMask() }, maskModifier, shapes = maskShapes, colors = maskColors, contentPadding = sidePadding, interactionSource = maskInteraction) {
           AnimatedMorphIcon(
             active = isMasked,
             idleIconRes = R.drawable.ic_eye,
             activeIconRes = R.drawable.ic_eye_off,
             contentDescription = null,
-            tint = onTonal,
+            tint = if (isMasked) onActive else onTonal,
             modifier = Modifier.size(18.dp),
           )
 
           Spacer(Modifier.width(8.dp))
 
-          Text(
-            text = if (isMasked) "Reveal" else "Mask",
-            fontFamily = CardFonts.appUi,
-            fontWeight = CardFonts.UI_ACTIVE_WEIGHT,
-            fontSize = 13.5.sp,
-            letterSpacing = 0.015.em,
-            softWrap = false,
-            maxLines = 1,
-          )
+          AnimatedContent(if (isMasked) "Reveal" else "Mask", transitionSpec = labelTransition, label = "maskLabel") { label ->
+            Text(
+              text = label,
+              fontFamily = CardFonts.appUi,
+              fontWeight = CardFonts.UI_ACTIVE_WEIGHT,
+              fontSize = 13.5.sp,
+              letterSpacing = 0.015.em,
+              softWrap = false,
+              maxLines = 1,
+            )
+          }
         }
       },
       menuContent = { state ->
@@ -706,24 +786,27 @@ private fun HeroActionCluster(isMasked: Boolean, isFlipped: Boolean, shuffleRota
 
     customItem(
       buttonGroupContent = {
-        Button(onToggleFlip, flipShapes, Modifier.height(58.dp).animateWidth(flipInteraction), colors = flipColors, contentPadding = flipPadding, interactionSource = flipInteraction) {
+        val flipModifier = Modifier.height(58.dp).animateWidth(flipInteraction).semantics { stateDescription = if (isFlipped) "Showing card back" else "Showing card front" }
+        ToggleButton(isFlipped, { onToggleFlip() }, flipModifier, shapes = flipShapes, colors = flipColors, contentPadding = flipPadding, interactionSource = flipInteraction) {
           Icon(
             painter = painterResource(R.drawable.ic_flip),
             contentDescription = null,
-            modifier = Modifier.size(20.dp),
+            modifier = Modifier.size(20.dp).graphicsLayer { rotationZ = flipIconRotation },
           )
 
           Spacer(Modifier.width(9.dp))
 
-          Text(
-            text = if (isFlipped) "Front" else "Flip",
-            fontFamily = CardFonts.appUi,
-            fontWeight = FontWeight.SemiBold,
-            fontSize = 15.sp,
-            letterSpacing = 0.01.em,
-            softWrap = false,
-            maxLines = 1,
-          )
+          AnimatedContent(if (isFlipped) "Front" else "Flip", transitionSpec = labelTransition, label = "flipLabel") { label ->
+            Text(
+              text = label,
+              fontFamily = CardFonts.appUi,
+              fontWeight = FontWeight.SemiBold,
+              fontSize = 15.sp,
+              letterSpacing = 0.01.em,
+              softWrap = false,
+              maxLines = 1,
+            )
+          }
         }
       },
       menuContent = { state ->
@@ -774,17 +857,20 @@ private fun HeroActionCluster(isMasked: Boolean, isFlipped: Boolean, shuffleRota
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun StudioDock(activeTab: StudioTab, selectedCollection: PresetCollection?, activePresetId: String?, isTintOpen: Boolean, activeShader: CardShader, activeFinish: CardFinish, activeRecipe: CardColorRecipe, surfaceSpec: CardSurfaceSpec, atmosphere: AnimatedAtmosphere, onSelectTab: (StudioTab) -> Unit, onSelectCollection: (PresetCollection?) -> Unit, onToggleTint: () -> Unit, onOpenGallery: () -> Unit, onSelectPreset: (CardPreset) -> Unit, onSelectShader: (CardShader) -> Unit, onSelectFinish: (CardFinish) -> Unit, onLiveRecipeChange: (CardColorRecipe) -> Unit, onCommitRecipe: (CardColorRecipe, Boolean) -> Unit, onCancelGesture: () -> Unit) {
+private fun StudioDock(activeTab: StudioTab, selectedCollection: PresetCollection?, activePresetId: String?, isTintOpen: Boolean, activeShader: CardShader, activeFinish: CardFinish, activeRecipe: CardColorRecipe, activeSeed: Float, surfaceSpec: CardSurfaceSpec, atmosphere: AnimatedAtmosphere, haptics: CardNestHaptics, onSelectTab: (StudioTab) -> Unit, onSelectCollection: (PresetCollection?) -> Unit, onToggleTint: () -> Unit, onOpenGallery: () -> Unit, onSelectPreset: (CardPreset) -> Unit, onSelectShader: (CardShader) -> Unit, onSelectFinish: (CardFinish) -> Unit, onLiveRecipeChange: (CardColorRecipe) -> Unit, onCommitRecipe: (CardColorRecipe, Boolean) -> Unit, onCancelGesture: () -> Unit) {
   val dockShape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)
   val stageHeight by animateDpAsState(
     targetValue = when (activeTab) {
       StudioTab.PRESETS -> 174.dp
       StudioTab.COLORS -> 304.dp
-      StudioTab.SHADER, StudioTab.FINISH -> 148.dp
+      StudioTab.SHADER, StudioTab.FINISH -> 160.dp
     },
-    animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 300f),
+    animationSpec = CardNestMotion.defaultSpatial<Dp>(),
     label = "dockStageHeight",
   )
+
+  val tabSlideSpec = CardNestMotion.defaultSpatial<IntOffset>()
+  val tabFadeSpec = CardNestMotion.fastEffects<Float>()
 
   Surface(color = atmosphere.dockSurface.value, shape = dockShape, tonalElevation = 4.dp, modifier = Modifier.fillMaxWidth()) {
     Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(top = 14.dp, bottom = 16.dp)) {
@@ -799,8 +885,8 @@ private fun StudioDock(activeTab: StudioTab, selectedCollection: PresetCollectio
       val tabTransition: AnimatedContentTransitionScope<StudioTab>.() -> ContentTransform = {
         val forward = targetState.ordinal >= initialState.ordinal
         val sign = if (forward) 1 else -1
-        (slideInHorizontally(CardNestMotion.visualEffectSpring()) { sign * it / 6 } + fadeIn(tween(200))) togetherWith
-          (slideOutHorizontally(CardNestMotion.visualEffectSpring()) { -sign * it / 6 } + fadeOut(tween(140)))
+        (slideInHorizontally(tabSlideSpec) { sign * it / 8 } + fadeIn(tabFadeSpec)) togetherWith
+          (slideOutHorizontally(tabSlideSpec) { -sign * it / 8 } + fadeOut(tabFadeSpec))
       }
 
       AnimatedContent(activeTab, Modifier.fillMaxWidth().height(stageHeight), tabTransition, label = "studioDockStage") { tab ->
@@ -827,15 +913,19 @@ private fun StudioDock(activeTab: StudioTab, selectedCollection: PresetCollectio
 
           StudioTab.SHADER -> ShaderVisualRail(
             selectedShader = activeShader,
-            baseSpec = surfaceSpec,
+            activeRecipe = activeRecipe,
+            seed = activeSeed,
+            useDarkInk = surfaceSpec.useDarkInk,
             atmosphere = atmosphere,
+            haptics = haptics,
             onSelect = onSelectShader,
           )
 
-          StudioTab.FINISH -> FinishVisualRow(
+          StudioTab.FINISH -> FinishTactileRuler(
             selectedFinish = activeFinish,
             baseSpec = surfaceSpec,
             atmosphere = atmosphere,
+            haptics = haptics,
             onSelect = onSelectFinish,
           )
 
@@ -911,113 +1001,416 @@ private fun StudioModeButtonGroup(activeTab: StudioTab, atmosphere: AnimatedAtmo
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun ShaderVisualRail(selectedShader: CardShader, baseSpec: CardSurfaceSpec, atmosphere: AnimatedAtmosphere, onSelect: (CardShader) -> Unit) {
-  val morph = remember { Morph(MaterialShapes.Square, MaterialShapes.Cookie9Sided) }
-  val activeAccent = atmosphere.activeContainer.value
+private fun ShaderVisualRail(selectedShader: CardShader, activeRecipe: CardColorRecipe, seed: Float, useDarkInk: Boolean, atmosphere: AnimatedAtmosphere, haptics: CardNestHaptics, onSelect: (CardShader) -> Unit) {
+  val shaders = CardShader.entries
+  val specs = remember(activeRecipe, seed) {
+    shaders.map { shader ->
+      val candidateRecipe = activeRecipe.withShader(shader)
+      CardPresets.resolve(
+        CardAppearance.Custom(
+          shader = shader,
+          finish = CardFinish.ANODIZED_GRAIN,
+          colors = candidateRecipe.evaluateColors(),
+          seed = seed,
+          grain = 0.22f,
+        ),
+      )
+    }
+  }
+
+  CalibratedSpecimenRuler(
+    items = shaders,
+    selectedItem = selectedShader,
+    specimenSpecs = specs,
+    labelOf = { it.label() },
+    selectedPolygon = MaterialShapes.Cookie9Sided,
+    useDarkInk = useDarkInk,
+    atmosphere = atmosphere,
+    haptics = haptics,
+    restingTilt = Offset(0.08f, -0.06f),
+    magnify = 0.45f,
+    semanticCategory = "Card shader",
+    onSelect = onSelect,
+  )
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun FinishTactileRuler(selectedFinish: CardFinish, baseSpec: CardSurfaceSpec, atmosphere: AnimatedAtmosphere, haptics: CardNestHaptics, onSelect: (CardFinish) -> Unit) {
+  val finishes = CardFinish.entries
+  val specs = remember(baseSpec.shader, baseSpec.color0, baseSpec.color1, baseSpec.color2, baseSpec.color3, baseSpec.colorCount, baseSpec.seed, baseSpec.grain) {
+    finishes.map { finish -> baseSpec.copy(finish = finish) }
+  }
+
+  CalibratedSpecimenRuler(
+    items = finishes,
+    selectedItem = selectedFinish,
+    specimenSpecs = specs,
+    labelOf = { it.label() },
+    selectedPolygon = MaterialShapes.Cookie12Sided,
+    useDarkInk = baseSpec.useDarkInk,
+    atmosphere = atmosphere,
+    haptics = haptics,
+    restingTilt = Offset.Zero,
+    magnify = 1f,
+    semanticCategory = "Card finish",
+    onSelect = onSelect,
+  )
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun <T> CalibratedSpecimenRuler(items: List<T>, selectedItem: T, specimenSpecs: List<CardSurfaceSpec>, labelOf: (T) -> String, selectedPolygon: RoundedPolygon, useDarkInk: Boolean, atmosphere: AnimatedAtmosphere, haptics: CardNestHaptics, restingTilt: Offset, magnify: Float, semanticCategory: String, onSelect: (T) -> Unit) {
+  val scope = rememberCoroutineScope()
+  val density = LocalDensity.current
+  val dirSign = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1f else 1f
+  val viewConfig = LocalViewConfiguration.current
+  val textMeasurer = rememberTextMeasurer()
+  val morph = remember(selectedPolygon) { Morph(MaterialShapes.Square, selectedPolygon) }
+  val restingShape = remember(morph) { MorphPolygonShape(morph, 0f) }
+
   val onStage = atmosphere.onStage.value
   val onStageMuted = atmosphere.onStageMuted.value
+  val themedAccent = deriveThemedSelectionAccent(atmosphere.stageGlow.value, useDarkInk)
+  val restingHairline = if (useDarkInk) Color.Black.copy(alpha = 0.07f) else Color.White.copy(alpha = 0.10f)
+  val activeBorderWidth = 1.5.dp
 
-  Row(Modifier.fillMaxSize().padding(horizontal = 16.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-    CardShader.entries.forEach { shader ->
-      val selected = shader == selectedShader
-      val tileSpec = remember(shader, baseSpec.color0, baseSpec.color1, baseSpec.color2, baseSpec.color3, baseSpec.colorCount, baseSpec.seed) {
-        baseSpec.copy(shader = shader, finish = CardFinish.ANODIZED_GRAIN)
-      }
+  val currentSelected by rememberUpdatedState(selectedItem)
+  val currentOnSelect by rememberUpdatedState(onSelect)
+  val snapSpec = CardNestMotion.defaultSpatial<Float>()
 
-      val morphProgress by animateFloatAsState(
-        targetValue = if (selected) 1f else 0f,
-        animationSpec = CardNestMotion.spatialBouncySpring(),
-        label = "shaderMorphShape",
-      )
+  val scrollIndex = remember(items.size) { Animatable(items.indexOf(selectedItem).coerceAtLeast(0).toFloat()) }
+  val isDragging = remember { mutableStateOf(false) }
 
-      val scaleState = animateFloatAsState(
-        targetValue = if (selected) 1.07f else 0.95f,
-        animationSpec = CardNestMotion.spatialBouncySpring(),
-        label = "shaderScale",
-      )
+  LaunchedEffect(selectedItem) {
+    val target = items.indexOf(selectedItem).coerceAtLeast(0).toFloat()
+    if (!isDragging.value && abs(scrollIndex.targetValue - target) > 0.01f) {
+      scrollIndex.animateTo(target, snapSpec)
+    }
+  }
 
-      val shape = remember(morph, morphProgress) { MorphPolygonShape(morph, morphProgress) }
+  val majorStepPx = with(density) { 98.dp.toPx() }
+  val fadeWidthPx = with(density) { 44.dp.toPx() }
+  val liftPx = with(density) { 2.5.dp.toPx() }
+  val labelStyle = remember {
+    TextStyle(
+      fontFamily = CardFonts.appUi,
+      fontWeight = FontWeight.Medium,
+      fontSize = 13.5.sp,
+      letterSpacing = 0.01.em,
+    )
+  }
+  val labelLayouts = remember(items, labelStyle, density) {
+    items.map { textMeasurer.measure(labelOf(it), style = labelStyle) }
+  }
 
-      val itemModifier = Modifier
-        .weight(1f)
-        .graphicsLayer {
-          scaleX = scaleState.value
-          scaleY = scaleState.value
-        }
-        .tactilePress(pressedScale = 0.91f, onClick = { onSelect(shader) })
-
-      Column(itemModifier, Arrangement.Center, Alignment.CenterHorizontally) {
-        Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(shape).border(if (selected) 2.5.dp else 1.dp, if (selected) activeAccent else onStage.copy(alpha = 0.16f), shape).cardShaderSurface(tileSpec, { Offset.Zero }, cornerRadius = 14.dp, animateTime = false, morphTransitions = false))
-
-        Spacer(Modifier.height(8.dp))
-
-        Text(
-          text = shader.shortLabel(),
-          fontFamily = CardFonts.appUi,
-          fontWeight = if (selected) CardFonts.UI_ACTIVE_WEIGHT else FontWeight.Medium,
-          fontSize = 12.sp,
-          letterSpacing = 0.015.em,
-          color = if (selected) onStage else onStageMuted,
-          maxLines = 1,
+  val selectedIdx = items.indexOf(selectedItem).coerceAtLeast(0)
+  val rulerSemantics = Modifier.semantics {
+    contentDescription = "$semanticCategory ruler, ${labelOf(selectedItem)}"
+    customActions = buildList {
+      if (selectedIdx > 0) {
+        add(
+          CustomAccessibilityAction("Previous") {
+            onSelect(items[selectedIdx - 1])
+            true
+          },
         )
       }
+      if (selectedIdx < items.lastIndex) {
+        add(
+          CustomAccessibilityAction("Next") {
+            onSelect(items[selectedIdx + 1])
+            true
+          },
+        )
+      }
+    }
+  }
+
+  val gestureModifier = Modifier
+    .fillMaxSize()
+    .then(rulerSemantics)
+    .pointerInput(items, majorStepPx, dirSign) {
+      awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false)
+        val velocityTracker = VelocityTracker()
+        velocityTracker.addPointerInputChange(down)
+        var moved = false
+        var completedCleanly = false
+        var cancelledByVertical = false
+        var lastMoveUptimeMillis = down.uptimeMillis
+        var releaseUptimeMillis = down.uptimeMillis
+        var lastDispatched = currentSelected
+        var lastQuarter = (scrollIndex.value * 4f).roundToInt()
+        var lastMajor = scrollIndex.value.roundToInt().coerceIn(0, items.lastIndex)
+        var rawPosition = scrollIndex.value
+        val startX = down.position.x
+        val startY = down.position.y
+        val trackWidth = size.width.toFloat().coerceAtLeast(1f)
+
+        isDragging.value = true
+        scope.launch { scrollIndex.stop() }
+
+        try {
+          while (true) {
+            val event = awaitPointerEvent()
+            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+            if (!change.pressed) {
+              if (!change.isConsumed) {
+                velocityTracker.addPointerInputChange(change)
+                releaseUptimeMillis = change.uptimeMillis
+                completedCleanly = true
+              }
+              break
+            }
+            if (change.isConsumed) break
+
+            val dx = change.position.x - change.previousPosition.x
+            if (!moved) {
+              val totalDx = abs(change.position.x - startX)
+              val totalDy = abs(change.position.y - startY)
+              if (totalDy >= viewConfig.touchSlop && totalDy > totalDx) {
+                cancelledByVertical = true
+                break
+              }
+              if (totalDx >= viewConfig.touchSlop) {
+                moved = true
+              }
+            }
+
+            if (moved) {
+              velocityTracker.addPointerInputChange(change)
+              if (abs(dx) > 0.5f) {
+                lastMoveUptimeMillis = change.uptimeMillis
+              }
+              rawPosition -= (dx * dirSign) / majorStepPx
+              val clamped = when {
+                rawPosition < 0f -> rawPosition * 0.22f
+                rawPosition > items.lastIndex.toFloat() -> items.lastIndex.toFloat() + (rawPosition - items.lastIndex.toFloat()) * 0.22f
+                else -> rawPosition
+              }
+              scope.launch { scrollIndex.snapTo(clamped) }
+
+              val bounded = clamped.coerceIn(0f, items.lastIndex.toFloat())
+              val nextQuarter = (bounded * 4f).roundToInt()
+              val nextMajor = bounded.roundToInt().coerceIn(0, items.lastIndex)
+
+              if (nextMajor != lastMajor) {
+                lastMajor = nextMajor
+                lastQuarter = nextQuarter
+                val nextItem = items[nextMajor]
+                if (nextItem != lastDispatched) {
+                  lastDispatched = nextItem
+                  currentOnSelect(nextItem)
+                }
+              } else if (nextQuarter != lastQuarter) {
+                lastQuarter = nextQuarter
+                haptics.sliderTick(progress = 0.08f, velocityFactor = 0.08f)
+              }
+
+              change.consume()
+            }
+          }
+        } finally {
+          isDragging.value = false
+          val targetIdx = if (!completedCleanly || cancelledByVertical) {
+            items.indexOf(lastDispatched).coerceIn(0, items.lastIndex)
+          } else if (!moved) {
+            val offsetFromCenter = ((startX - trackWidth * 0.5f) * dirSign) / majorStepPx
+            (scrollIndex.value + offsetFromCenter).roundToInt().coerceIn(0, items.lastIndex)
+          } else {
+            val heldStill = releaseUptimeMillis - lastMoveUptimeMillis > 80L
+            val vx = if (heldStill) 0f else velocityTracker.calculateVelocity().x
+            val projected = scrollIndex.value - ((vx * dirSign) / majorStepPx) * 0.16f
+            projected.roundToInt().coerceIn(0, items.lastIndex)
+          }
+
+          if (completedCleanly && !cancelledByVertical) {
+            val nextItem = items[targetIdx]
+            if (nextItem != lastDispatched) {
+              lastDispatched = nextItem
+              currentOnSelect(nextItem)
+            }
+          }
+          scope.launch { scrollIndex.animateTo(targetIdx.toFloat(), snapSpec) }
+        }
+      }
+    }
+
+  val edgeFadeModifier = Modifier
+    .fillMaxSize()
+    .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+    .drawWithContent {
+      drawContent()
+      if (size.width > fadeWidthPx * 2f) {
+        drawRect(
+          brush = Brush.horizontalGradient(listOf(Color.Transparent, Color.Black), startX = 0f, endX = fadeWidthPx),
+          topLeft = Offset.Zero,
+          size = Size(fadeWidthPx, size.height),
+          blendMode = BlendMode.DstIn,
+        )
+        drawRect(
+          brush = Brush.horizontalGradient(listOf(Color.Black, Color.Transparent), startX = size.width - fadeWidthPx, endX = size.width),
+          topLeft = Offset(size.width - fadeWidthPx, 0f),
+          size = Size(fadeWidthPx, size.height),
+          blendMode = BlendMode.DstIn,
+        )
+      }
+    }
+
+  Box(gestureModifier.padding(top = 6.dp, bottom = 8.dp)) {
+    Column(edgeFadeModifier, Arrangement.Top, Alignment.CenterHorizontally) {
+      Box(Modifier.fillMaxWidth().height(90.dp), contentAlignment = Alignment.Center) {
+        items.forEachIndexed { index, _ ->
+          val spec = specimenSpecs[index]
+          val borderPath = remember { Path() }
+          val borderMatrix = remember { Matrix() }
+
+          Box(
+            Modifier
+              .size(72.dp)
+              .graphicsLayer {
+                val offsetIndex = index - scrollIndex.value
+                val prox = (1f - abs(offsetIndex) / 0.80f).coerceIn(0f, 1f)
+                val easedProx = prox * prox * (3f - 2f * prox)
+                val bezelRotation = -offsetIndex * dirSign * prox * 26f
+                translationX = offsetIndex * majorStepPx * dirSign
+                translationY = -easedProx * liftPx
+                val scale = 1f + easedProx * 0.13f
+                scaleX = scale
+                scaleY = scale
+                clip = true
+                shape = if (easedProx < 0.001f) restingShape else MorphPolygonShape(morph, easedProx, bezelRotation)
+              },
+          ) {
+            Spacer(
+              Modifier
+                .fillMaxSize()
+                .finishSpecimenSurface(spec, { restingTilt }, cornerRadius = 16.dp, magnify = magnify, showRim = false),
+            )
+
+            Spacer(
+              Modifier
+                .fillMaxSize()
+                .drawBehind {
+                  val offsetIndex = index - scrollIndex.value
+                  val prox = (1f - abs(offsetIndex) / 0.80f).coerceIn(0f, 1f)
+                  val easedProx = prox * prox * (3f - 2f * prox)
+                  val bezelRotation = -offsetIndex * dirSign * prox * 26f
+                  val strokePx = lerpDp(0.75.dp, activeBorderWidth, easedProx).toPx()
+                  val strokeColor = lerp(restingHairline, themedAccent, easedProx)
+                  borderPath.rewind()
+                  morph.toPath(easedProx, borderPath)
+                  borderMatrix.reset()
+                  borderMatrix.scale(size.width, size.height)
+                  if (bezelRotation != 0f) {
+                    borderMatrix.translate(0.5f, 0.5f)
+                    borderMatrix.rotateZ(bezelRotation)
+                    borderMatrix.translate(-0.5f, -0.5f)
+                  }
+                  borderPath.transform(borderMatrix)
+                  drawPath(path = borderPath, color = strokeColor, style = Stroke(width = strokePx * 2f))
+                },
+            )
+          }
+        }
+      }
+
+      Spacer(Modifier.height(8.dp))
+
+      Canvas(Modifier.fillMaxWidth().height(48.dp)) {
+        val centerX = size.width * 0.5f
+        val currentPos = scrollIndex.value
+        val tickCenterY = 9.dp.toPx()
+        val labelBaseY = 33.5.dp.toPx()
+        val labelSettlePx = 1.5.dp.toPx()
+        val minorBaseHalfH = 2.dp.toPx()
+        val minorWaveHalfH = 1.5.dp.toPx()
+        val majorBaseHalfH = 4.25.dp.toPx()
+        val majorWaveHalfH = 2.dp.toPx()
+        val minorStroke = 1.dp.toPx()
+        val majorStroke = 1.5.dp.toPx()
+
+        val totalQuarters = items.lastIndex * 4
+        for (q in 0..totalQuarters) {
+          val pos = q / 4f
+          val x = centerX + (pos - currentPos) * majorStepPx * dirSign
+          if (x < -56f || x > size.width + 56f) continue
+
+          val dist = abs(pos - currentPos)
+          val rawWave = (1f - dist / 0.65f).coerceIn(0f, 1f)
+          val wave = rawWave * rawWave * (3f - 2f * rawWave)
+
+          if (q % 4 == 0) {
+            val halfH = majorBaseHalfH + wave * majorWaveHalfH
+            val tickColor = lerp(onStage.copy(alpha = 0.28f), themedAccent.copy(alpha = 0.85f), wave)
+            drawLine(
+              color = tickColor,
+              start = Offset(x, tickCenterY - halfH),
+              end = Offset(x, tickCenterY + halfH),
+              strokeWidth = majorStroke,
+              cap = StrokeCap.Round,
+            )
+
+            // Single continuous gliding label per detent: smoothly scales, brightens, and settles into center.
+            val edgeAlpha = 1f - ((dist - 1.28f) / 0.36f).coerceIn(0f, 1f)
+            if (edgeAlpha > 0.01f) {
+              val rawProx = (1f - dist / 0.85f).coerceIn(0f, 1f)
+              val easedProx = rawProx * rawProx * (3f - 2f * rawProx)
+              val labelScale = 0.79f + easedProx * 0.21f
+              val labelCenterY = labelBaseY + easedProx * labelSettlePx
+              val baseColor = lerp(onStageMuted.copy(alpha = 0.50f), onStage, easedProx)
+              val layout = labelLayouts[q / 4]
+              withTransform({ scale(labelScale, labelScale, pivot = Offset(x, labelCenterY)) }) {
+                drawText(
+                  textLayoutResult = layout,
+                  color = baseColor.copy(alpha = baseColor.alpha * edgeAlpha),
+                  topLeft = Offset(x - layout.size.width * 0.5f, labelCenterY - layout.size.height * 0.5f),
+                )
+              }
+            }
+          } else {
+            val halfH = minorBaseHalfH + wave * minorWaveHalfH
+            val alpha = 0.14f + wave * 0.26f
+            drawLine(
+              color = onStage.copy(alpha = alpha),
+              start = Offset(x, tickCenterY - halfH),
+              end = Offset(x, tickCenterY + halfH),
+              strokeWidth = minorStroke,
+              cap = StrokeCap.Round,
+            )
+          }
+        }
+      }
+    }
+
+    // Minimal stationary center needle sits cleanly outside the horizontal fade mask.
+    Canvas(Modifier.align(Alignment.TopCenter).padding(top = 98.dp).fillMaxWidth().height(18.dp)) {
+      val centerX = size.width * 0.5f
+      val tickCenterY = 9.dp.toPx()
+      val needleHalfH = 7.5.dp.toPx()
+      drawLine(
+        color = themedAccent,
+        start = Offset(centerX, tickCenterY - needleHalfH),
+        end = Offset(centerX, tickCenterY + needleHalfH),
+        strokeWidth = 2.dp.toPx(),
+        cap = StrokeCap.Round,
+      )
     }
   }
 }
 
-@Composable
-private fun FinishVisualRow(selectedFinish: CardFinish, baseSpec: CardSurfaceSpec, atmosphere: AnimatedAtmosphere, onSelect: (CardFinish) -> Unit) {
-  val activeAccent = atmosphere.activeContainer.value
-  val onStage = atmosphere.onStage.value
-  val onStageMuted = atmosphere.onStageMuted.value
-
-  LazyRow(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-    items(CardFinish.entries, key = { it.name }) { finish ->
-      val selected = finish == selectedFinish
-      val padSpec = remember(finish, baseSpec.shader, baseSpec.color0, baseSpec.color1, baseSpec.color2, baseSpec.color3, baseSpec.colorCount, baseSpec.seed) {
-        baseSpec.copy(finish = finish)
-      }
-
-      val corner by animateDpAsState(
-        targetValue = if (selected) 24.dp else 14.dp,
-        animationSpec = CardNestMotion.spatialBouncySpring(),
-        label = "finishCorner",
-      )
-
-      val scaleState = animateFloatAsState(
-        targetValue = if (selected) 1.04f else 0.96f,
-        animationSpec = CardNestMotion.spatialBouncySpring(),
-        label = "finishScale",
-      )
-
-      val shape = RoundedCornerShape(corner)
-      val innerRadius = (corner - 4.dp).coerceAtLeast(8.dp)
-      val innerShape = RoundedCornerShape(innerRadius)
-
-      val itemModifier = Modifier
-        .graphicsLayer {
-          scaleX = scaleState.value
-          scaleY = scaleState.value
-        }
-        .tactilePress(pressedScale = 0.93f, onClick = { onSelect(finish) })
-
-      Column(itemModifier, Arrangement.Center, Alignment.CenterHorizontally) {
-        Box(Modifier.size(width = 112.dp, height = 96.dp).border(if (selected) 2.5.dp else 1.dp, if (selected) activeAccent else onStage.copy(alpha = 0.14f), shape).padding(4.dp).clip(innerShape).cardShaderSurface(padSpec, { Offset.Zero }, cornerRadius = innerRadius, animateTime = false, morphTransitions = false))
-
-        Spacer(Modifier.height(8.dp))
-
-        Text(
-          text = finish.label(),
-          fontFamily = CardFonts.appUi,
-          fontWeight = if (selected) CardFonts.UI_ACTIVE_WEIGHT else FontWeight.Medium,
-          fontSize = 12.sp,
-          letterSpacing = 0.015.em,
-          color = if (selected) onStage else onStageMuted,
-          maxLines = 1,
-        )
-      }
-    }
+private fun deriveThemedSelectionAccent(glow: Color, useDarkInk: Boolean): Color {
+  val ok = CardColorRecipe.packedArgbToOklch(glow.toArgb().toLong() and 0xFFFFFFFFL)
+  val targetL = if (useDarkInk) 0.52f else 0.80f
+  val desiredC = when {
+    ok.c < 0.01f -> ok.c
+    useDarkInk -> (ok.c * 1.45f).coerceIn(0.035f, 0.13f)
+    else -> (ok.c * 1.35f).coerceIn(0.030f, 0.14f)
   }
+  val gamutCap = CardColorRecipe.maxChromaInSrgb(targetL, ok.h) * 0.90f
+  val clampedC = minOf(desiredC, gamutCap)
+  return Color(CardColorRecipe.oklchToPackedArgb(targetL, clampedC, ok.h))
 }
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
@@ -1032,14 +1425,6 @@ private fun CardShader.label(): String = when (this) {
   CardShader.ORBS -> "Orbs"
   CardShader.FLUID -> "Liquid"
   CardShader.METALLIC -> "Metallic"
-}
-
-private fun CardShader.shortLabel(): String = when (this) {
-  CardShader.MESH -> "Mesh"
-  CardShader.HORIZON -> "Horizon"
-  CardShader.ORBS -> "Orbs"
-  CardShader.FLUID -> "Liquid"
-  CardShader.METALLIC -> "Metal"
 }
 
 private fun CardFinish.label(): String = when (this) {

@@ -8,7 +8,6 @@ import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -1091,8 +1090,10 @@ private fun ColorValueHudPopup(visible: Boolean, mode: ColorHudMode, hue: Float,
     }
   }
 
-  val enter = remember { fadeIn(tween(120)) + scaleIn(CardNestMotion.visualEffectSpring(), initialScale = 0.88f) }
-  val exit = remember { fadeOut(tween(110)) + scaleOut(tween(110), targetScale = 0.92f) }
+  val hudFadeSpec = CardNestMotion.fastEffects<Float>()
+  val hudScaleSpec = CardNestMotion.fastSpatial<Float>()
+  val enter = remember(hudFadeSpec, hudScaleSpec) { fadeIn(hudFadeSpec) + scaleIn(hudScaleSpec, initialScale = 0.88f) }
+  val exit = remember(hudFadeSpec, hudScaleSpec) { fadeOut(hudFadeSpec) + scaleOut(hudScaleSpec, targetScale = 0.92f) }
   val tabularStyle = remember { TextStyle(fontFeatureSettings = "tnum") }
 
   Popup(popupPositionProvider = positionProvider, properties = PopupProperties(focusable = false, clippingEnabled = false)) {
@@ -1246,6 +1247,7 @@ private fun MachinedRollerSurface(committedRecipe: CardColorRecipe, liveRecipePr
   val currentOnCancel by rememberUpdatedState(onCancelGesture)
 
   val pressSinkAnim = remember { Animatable(0f) }
+  val releaseSinkSpec = CardNestMotion.fastSpatial<Float>()
   val shader = remember { RuntimeShader(LATHE_STRIP_AGSL) }
   val brush = remember(shader) { ShaderBrush(shader) }
   val stripCache = remember { RollerStripCache() }
@@ -1396,7 +1398,7 @@ private fun MachinedRollerSurface(committedRecipe: CardColorRecipe, liveRecipePr
         completedCleanly = !cancelled
       } finally {
         currentDragState(false)
-        scope.launch { pressSinkAnim.animateTo(0f, CardNestMotion.spatialBouncySpring()) }
+        scope.launch { pressSinkAnim.animateTo(0f, releaseSinkSpec) }
 
         if (!completedCleanly) {
           currentOnCancel()

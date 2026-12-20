@@ -94,6 +94,7 @@ class CardNestHaptics(private val view: View) {
   }
 
   fun segmentTick() {
+    lastDragTickMs = SystemClock.uptimeMillis()
     playOrFallback(lightTickEffect, HapticFeedbackConstants.CLOCK_TICK)
   }
 
@@ -169,6 +170,11 @@ class CardNestHaptics(private val view: View) {
 
       hasAmplitudeControl -> VibrationEffect.createOneShot(6L, (28f + clamped * 60f).roundToInt().coerceIn(1, 255))
 
+      isOplusOneShotFallback -> {
+        val oplusAmp = (OPLUS_TICK_BASE_AMP + clamped * OPLUS_TICK_SPAN_AMP).roundToInt().coerceIn(1, 255)
+        VibrationEffect.createOneShot(4L, oplusAmp)
+      }
+
       else -> null
     }
   }
@@ -185,6 +191,11 @@ class CardNestHaptics(private val view: View) {
         .compose()
 
       hasAmplitudeControl -> VibrationEffect.createOneShot(8L, (40f + clamped * 90f).roundToInt().coerceIn(1, 255))
+
+      isOplusOneShotFallback -> {
+        val oplusAmp = (OPLUS_CLICK_BASE_AMP + clamped * OPLUS_CLICK_SPAN_AMP).roundToInt().coerceIn(1, 255)
+        VibrationEffect.createOneShot(5L, oplusAmp)
+      }
 
       else -> null
     }
@@ -203,6 +214,10 @@ class CardNestHaptics(private val view: View) {
     private const val VELOCITY_SCALE_SPAN = 0.07f
     private const val OPLUS_MIN_DRAG_AMP = 82f
     private const val OPLUS_MAX_DRAG_AMP = 136f
+    private const val OPLUS_TICK_BASE_AMP = 92f
+    private const val OPLUS_TICK_SPAN_AMP = 115f
+    private const val OPLUS_CLICK_BASE_AMP = 100f
+    private const val OPLUS_CLICK_SPAN_AMP = 160f
 
     private fun isOplusColorOsDevice(): Boolean {
       if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) return false

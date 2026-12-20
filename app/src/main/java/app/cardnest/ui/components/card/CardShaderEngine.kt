@@ -569,6 +569,175 @@ half4 main(float2 fragCoord) {
 }
 """
 
+@Language("AGSL")
+private const val FINISH_SPECIMEN_AGSL = CARD_SLAB_COMMON_AGSL + """
+uniform float uMagnify;
+uniform float uShowRim;
+
+float3 evalSpecimenBaseLab(float2 uv, float aspect, float3 o0, float3 o1, float3 o2, float3 o3, float2 tiltShift) {
+  float2 p = float2((uv.x - 0.5) * aspect, uv.y - 0.5);
+  return evalShader(uShaderMode, uv, p, o0, o1, o2, o3, tiltShift);
+}
+
+half4 main(float2 fragCoord) {
+  float2 res = max(uSize, float2(1.0));
+  float2 uv = fragCoord / res;
+  float aspect = res.x / res.y;
+
+  float3 o0 = linearToOklab(srgbToLinear(uColor0));
+  float3 o1 = linearToOklab(srgbToLinear(uColor1));
+  float3 o2 = linearToOklab(srgbToLinear(uColor2));
+  float3 o3 = linearToOklab(srgbToLinear(uColor3));
+
+  float2 tiltShift = uTilt * 0.09;
+  float3 lab = evalSpecimenBaseLab(uv, aspect, o0, o1, o2, o3, tiltShift);
+
+  // 5. Frosted Glass: multi-tap optical diffusion softening the underlying field.
+  if (abs(uFinishMode - 5.0) < 0.5) {
+    float r = mix(0.036, 0.056, uMagnify);
+    float2 oA = float2(r, r * 0.65);
+    float2 oB = float2(-r * 0.85, r * 0.78);
+    float3 b0 = evalSpecimenBaseLab(clamp(uv + oA, float2(0.0), float2(1.0)), aspect, o0, o1, o2, o3, tiltShift);
+    float3 b1 = evalSpecimenBaseLab(clamp(uv - oA, float2(0.0), float2(1.0)), aspect, o0, o1, o2, o3, tiltShift);
+    float3 b2 = evalSpecimenBaseLab(clamp(uv + oB, float2(0.0), float2(1.0)), aspect, o0, o1, o2, o3, tiltShift);
+    float3 b3 = evalSpecimenBaseLab(clamp(uv - oB, float2(0.0), float2(1.0)), aspect, o0, o1, o2, o3, tiltShift);
+    lab = lab * 0.20 + (b0 + b1 + b2 + b3) * 0.20;
+  }
+
+  // 6. Pearl: mother-of-pearl iridescence across the specimen.
+  if (abs(uFinishMode - 6.0) < 0.5) {
+    float span = mix(1.45, 1.75, uMagnify);
+    float theta = (uv.x - 0.5) * span + (uv.y - 0.5) * 1.05 + uTilt.x * 0.72 + uTilt.y * 0.48;
+    float film = theta * 3.6 + uSeed * 1.4;
+    float fresnelBand = 0.5 + 0.5 * cos(theta * 2.1);
+    float2 iridShift = float2(cos(film), sin(film + 0.65)) * (0.032 * (0.55 + 0.45 * fresnelBand));
+    lab.y += iridShift.x;
+    lab.z += iridShift.y;
+    lab.x = clamp(lab.x + fresnelBand * 0.040, 0.04, 0.96);
+  }
+
+  float3 rgb = linearToSrgb(max(oklabToLinear(lab), float3(0.0)));
+  float maxRgb = max(rgb.r, max(rgb.g, rgb.b));
+  float3 albedoTint = mix(float3(1.0), rgb / max(maxRgb, 0.08), 0.44);
+
+  float2 lightCenter = float2(0.30 + uTilt.x * 0.34, 0.26 + uTilt.y * 0.28);
+  float distToLight = length((uv - lightCenter) * float2(1.25, 1.0));
+  float dome = exp(-distToLight * distToLight * 2.1);
+  float softDiffuse = exp(-distToLight * distToLight * 0.55);
+  float micro = hash21(fragCoord + float2(uSeed * 37.0, 11.0)) - 0.5;
+
+  if (abs(uFinishMode - 0.0) < 0.5) {
+    // 0. Anodized: sparse bead-blasted micro-sparkle catching upper-left light.
+    rgb += float3(dome * 0.105);
+    float sparkleScale = mix(0.75, 0.62, uMagnify);
+    float sparkleCell = hash21(floor(fragCoord * sparkleScale) + float2(uSeed * 19.0, 5.0));
+    float sparkle = smoothstep(0.92, 1.0, sparkleCell) * (0.35 + 0.65 * dome) * mix(0.11, 0.068, uLightCard);
+    rgb += albedoTint * sparkle;
+    rgb += float3(micro * (0.040 + 0.022 * uGrain));
+  } else if (abs(uFinishMode - 1.0) < 0.5) {
+    // 1. Satin Matte: broad velvety diffuse glow, near-zero grain or specular hotspot.
+    rgb = mix(rgb, rgb * 0.94 + float3(0.04), 0.10 * uLightCard);
+    rgb += float3(dome * 0.012 + softDiffuse * 0.076);
+    rgb += float3(micro * 0.006);
+  } else if (abs(uFinishMode - 2.0) < 0.5) {
+    // 2. Brushed: pixel-calibrated horizontal striations + anisotropic sheen.
+    rgb += float3(dome * 0.075);
+    float hairA = gnoise(float2(fragCoord.x * 0.032 + uSeed * 5.0, fragCoord.y * 0.32 + uSeed * 17.0));
+    float hairB = gnoise(float2(fragCoord.x * 0.072, fragCoord.y * 0.64));
+    float hair = (hairA * 0.62 + hairB * 0.38 - 0.5);
+    float2 bc = uv - float2(0.5 + uTilt.x * 0.24, 0.5 + uTilt.y * 0.17);
+    float beamCoord = bc.x * 0.85 + bc.y * 0.53;
+    float anisoBeam = exp(-beamCoord * beamCoord * 16.0) * mix(0.115, 0.082, uLightCard)
+      + exp(-(beamCoord - 0.22) * (beamCoord - 0.22) * 34.0) * mix(0.045, 0.032, uLightCard);
+    float hairBoost = mix(0.072, 0.115, uMagnify);
+    rgb += albedoTint * (hair * hairBoost + anisoBeam * (0.85 + hair * 0.55));
+    rgb += float3(micro * 0.006);
+  } else if (abs(uFinishMode - 3.0) < 0.5) {
+    // 3. Sunburst: centered radial watch-dial micro-brushing + butterfly sheen.
+    rgb += float3(dome * 0.068);
+    float2 sp = float2((uv.x - 0.5) * aspect, uv.y - 0.5);
+    float radius = length(sp);
+    float centerSmooth = smoothstep(0.0, 0.11, radius);
+    float angle = (radius > 1e-5) ? atan(sp.y, sp.x) : 0.0;
+    float lightAngle = 0.64 + uTilt.x * 1.15 - uTilt.y * 0.72;
+    float cos2 = cos(2.0 * (angle - lightAngle));
+    float sunBeam = pow(max(0.5 + 0.5 * cos2, 1e-6), 2.4);
+    float sunSub = pow(max(0.5 + 0.5 * cos(2.0 * (angle - lightAngle - 0.36)), 1e-6), 5.2);
+    float sunShadow = pow(max(0.5 - 0.5 * cos2, 1e-6), 1.9);
+    float2 unitDir = sp / max(radius, 0.012);
+    float rayA = gnoise(unitDir * mix(64.0, 44.0, uMagnify) + float2(uSeed * 7.0, 3.0));
+    float rayB = gnoise(unitDir * mix(140.0, 94.0, uMagnify) + float2(11.0, uSeed * 13.0));
+    float radialHair = (rayA * 0.58 + rayB * 0.42 - 0.5) * centerSmooth;
+    rgb *= (1.0 - sunShadow * mix(0.145, 0.075, uLightCard) * centerSmooth);
+    float sunGlow = (sunBeam * mix(0.135, 0.078, uLightCard)
+      + sunSub * mix(0.048, 0.028, uLightCard)
+      + radialHair * (0.068 + sunBeam * 0.055)) * centerSmooth;
+    rgb += mix(float3(1.0), albedoTint, 0.56) * sunGlow;
+    rgb += float3(micro * 0.007);
+  } else if (abs(uFinishMode - 4.0) < 0.5) {
+    // 4. Crystal: deeper optical clarity + curved upper-left clearcoat arc distinct from Satin Matte.
+    rgb *= (1.0 - mix(0.088, 0.045, uLightCard));
+    rgb += float3(dome * 0.095);
+    float2 cc = uv - float2(0.36 + uTilt.x * 0.34, 0.30 + uTilt.y * 0.26);
+    float curve = (uv.x - 0.5) * (uv.x - 0.5) * 0.52 - (uv.y - 0.5) * (uv.y - 0.5) * 0.28;
+    float d1 = cc.x * 0.52 + cc.y * 0.85 + curve;
+    float broadGlare = exp(-d1 * d1 * 18.0) * mix(0.155, 0.115, uLightCard);
+    float crispArc = exp(-(d1 - 0.14) * (d1 - 0.14) * 76.0) * mix(0.115, 0.085, uLightCard);
+    float lowerEdgeGlow = smoothstep(0.62, 1.0, uv.y) * mix(0.052, 0.032, uLightCard);
+    float3 glassRefl = mix(float3(0.95, 0.985, 1.0), albedoTint, 0.20);
+    rgb += glassRefl * (broadGlare + crispArc) + albedoTint * lowerEdgeGlow;
+  } else if (abs(uFinishMode - 5.0) < 0.5) {
+    // 5. Frosted: fine uniform acid-etched silica veil (finer and more uniform than Anodized).
+    rgb += float3(dome * 0.062);
+    float frostCell = hash21(floor(fragCoord * mix(0.98, 0.92, uMagnify)) + float2(uSeed * 29.0, 17.0)) - 0.5;
+    float frostSparkle = smoothstep(0.32, 0.50, frostCell) * (0.30 + 0.70 * dome) * mix(0.056, 0.040, uLightCard);
+    float frostVeil = mix(0.048, 0.026, uLightCard);
+    rgb = mix(rgb, mix(rgb, float3(0.95, 0.975, 1.0), 0.15), mix(0.48, 0.30, uLightCard));
+    rgb += float3(0.94, 0.97, 1.0) * (frostVeil + frostSparkle + frostCell * 0.044);
+    rgb += float3(micro * 0.022);
+  } else if (abs(uFinishMode - 6.0) < 0.5) {
+    // 6. Pearl: luminous mother-of-pearl sheen.
+    rgb += float3(dome * 0.115);
+    rgb += float3(micro * 0.016);
+  } else {
+    // 7. Weave: crisp diagonal twill facets catching tilt light per perpendicular thread.
+    rgb += float3(dome * 0.075);
+    float cellSize = mix(4.8, 5.6, uMagnify);
+    float2 wp = fragCoord / cellSize;
+    float2 rotWp = float2(wp.x * 0.7071 - wp.y * 0.7071, wp.x * 0.7071 + wp.y * 0.7071);
+    float2 cell = floor(rotWp);
+    float2 local = fract(rotWp);
+    float checker = mod(cell.x + cell.y, 2.0);
+    float warpCurve = sin(local.x * 3.14159265);
+    float weftCurve = sin(local.y * 3.14159265);
+    float strand = mix(warpCurve, weftCurve, checker);
+    float tiltFacet = mix(0.5 + uTilt.x * 0.55, 0.5 - uTilt.x * 0.55, checker);
+    float weaveAmp = mix(0.068, 0.092, uMagnify);
+    float weaveShade = (strand - 0.56) * weaveAmp + (tiltFacet - 0.5) * strand * 0.068;
+    rgb += albedoTint * weaveShade;
+    rgb += float3(micro * 0.008);
+  }
+
+  float2 centered = (uv - 0.5) * 2.0;
+  rgb = clamp(rgb, 0.0, 1.0) * (1.0 - dot(centered, centered) * 0.042);
+
+  float rimGlow = 0.0;
+  if (uShowRim > 0.5) {
+    float boxSdf = sdRoundedBox(fragCoord - res * 0.5, res * 0.5, min(uCornerRadius, min(res.x, res.y) * 0.5));
+    float edgeDist = max(0.0, -boxSdf);
+    float rimMask = 1.0 - smoothstep(0.0, 2.0, edgeDist);
+    float2 rimDir = safeNormalize(uv - float2(0.5), float2(-0.7071, -0.7071));
+    float2 lightDir2 = safeNormalize(lightCenter - float2(0.5), float2(-0.7071, -0.7071));
+    float rimAlign = clamp(dot(rimDir, lightDir2) * 0.5 + 0.5, 0.0, 1.0);
+    rimGlow = rimMask * (0.032 + pow(max(1e-6, rimAlign), 2.2) * 0.16);
+  }
+
+  float3 linearSlab = applyDarkSlabShoulder(srgbToLinear(clamp(rgb, 0.0, 1.0)));
+  float3 srgb = clamp(linearToSrgb(linearSlab) + float3(rimGlow), 0.0, 1.0);
+  return half4(half3(srgb), 1.0);
+}
+"""
+
 @Stable
 internal class CardShaderState(
   val spec: CardSurfaceSpec,
@@ -778,6 +947,38 @@ fun Modifier.cardShaderSurface(spec: CardSurfaceSpec, tiltProvider: () -> Offset
     cornerRadius = cornerRadius,
     liveColorsProvider = liveColorsProvider,
   )
+}
+
+@Composable
+fun Modifier.finishSpecimenSurface(spec: CardSurfaceSpec, tiltProvider: () -> Offset, cornerRadius: Dp = 16.dp, magnify: Float = 1f, showRim: Boolean = false): Modifier {
+  val shader = remember { RuntimeShader(FINISH_SPECIMEN_AGSL) }
+  val brush = remember(shader) { ShaderBrush(shader) }
+
+  return drawBehind {
+    if (size.width <= 0f || size.height <= 0f) return@drawBehind
+    val tilt = tiltProvider()
+    applyStaticSpecimenUniforms(shader, spec, size.width, size.height, cornerRadius.toPx(), tilt)
+    shader.setFloatUniform("uMagnify", magnify)
+    shader.setFloatUniform("uShowRim", if (showRim) 1f else 0f)
+    drawRect(brush = brush)
+  }
+}
+
+private fun applyStaticSpecimenUniforms(shader: RuntimeShader, spec: CardSurfaceSpec, widthPx: Float, heightPx: Float, cornerRadiusPx: Float, tilt: Offset) {
+  shader.setFloatUniform("uSize", widthPx, heightPx)
+  shader.setFloatUniform("uTilt", tilt.x, tilt.y)
+  shader.setFloatUniform("uTime", 0f)
+  shader.setFloatUniform("uSeed", spec.seed)
+  shader.setFloatUniform("uGrain", spec.grain)
+  shader.setFloatUniform("uCornerRadius", cornerRadiusPx)
+  shader.setFloatUniform("uColorCount", spec.colorCount.toFloat())
+  shader.setFloatUniform("uShaderMode", shaderModeIndex(spec.shader))
+  shader.setFloatUniform("uFinishMode", finishModeIndex(spec.finish))
+  shader.setFloatUniform("uLightCard", if (spec.useDarkInk) 1f else 0f)
+  shader.setFloatUniform("uColor0", spec.color0.red, spec.color0.green, spec.color0.blue)
+  shader.setFloatUniform("uColor1", spec.color1.red, spec.color1.green, spec.color1.blue)
+  shader.setFloatUniform("uColor2", spec.color2.red, spec.color2.green, spec.color2.blue)
+  shader.setFloatUniform("uColor3", spec.color3.red, spec.color3.green, spec.color3.blue)
 }
 
 private fun shaderModeIndex(shader: CardShader): Float = when (shader) {
