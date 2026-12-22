@@ -1,0 +1,24 @@
+# Design Direction
+
+Card Studio is being built first specifically to discover and crystallize CardNest's visual language, material physics, motion, and haptics on real OLED hardware. Once settled, that craft carries across Vault Lock, Wallet, Detail, Editor, and Settings.
+
+## Taste & References
+
+- `ui-feed.dev`: Material honesty, coherent single light source, physical depth.
+- `mkdir.directory`: Typographic discipline, crisp hairlines, subtraction over clutter.
+- `kshv.me`: Quiet dark restraint paired with deliberate tactile craft.
+- `gradii.kshv.me`: Organic shader gradients and intuitive palette mixing.
+
+Aim for Apple-level curation: make it hard to create an ugly card, and let restraint serve calm clarity. Prefer native Material 3 Expressive chrome where standard Android controls fit, and build bespoke tactile instruments where the interaction deserves it. Let the active card color its ambient surroundings subtly while keeping utility screens (like Settings) quiet and un-ornamented.
+
+## Settled Card Choices
+
+- **Custom slabs**: Cards render via Compose + AGSL shaders with real 3D slab depth and tilt-responsive lighting. Finishes act as physical surfaces reacting to light, not flat graphic overlays.
+- **Clean front face**: Omit EMV chip and cardholder name on the front (cardholder lives on the back and Detail screen); keep notes off the card face entirely.
+- **Stable digit slots**: Card numbers, expiry, CVV, and PIN use tabular numerals in fixed-width slots so masking/unmasking animates only the hidden characters without shifting trailing digits.
+- **Hardware haptics**: Use `CardNestHaptics` (not stock `HapticFeedbackType.TextHandleMove`) and feel-test on the Oppo Find X9. ColorOS hides `VibratorInfo` primitives and amplitude control, so `CardNestHaptics.kt` routes short `createOneShot` pulses to O-Haptics micro-ticks.
+
+## Open Design Areas
+
+- Wallet overlapping stack ergonomics, Detail checkout layout, and Vault Lock / Welcome screens.
+- Confirming or revisiting `Sora` as the physical card-face typeface (`Host Grotesk` is settled for app UI chrome).

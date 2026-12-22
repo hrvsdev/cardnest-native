@@ -1,43 +1,61 @@
-# Roadmap & Feature Index
+# Roadmap
 
-High-level progress tracker for CardNest v2. Each feature links to its focused spec and checklist in `docs/features/`.
-
-Status legend: `Not Started` | `Early Draft` | `Spec Ready` | `In Progress` | `Done`
+Product north star for CardNest v2. Remove a feature's bullets once it ships so this stays short and accurate.
 
 ---
 
-## Foundation
+## Now: Card Studio
 
-| Milestone | Status | Doc / Reference |
-| :--- | :--- | :--- |
-| Clean-slate `v2` branch | Done | Commit `53fe4f4` |
-| Agent & contributor guide | Done | `AGENTS.md` |
-| Architecture & tech stack | Done | `docs/ARCHITECTURE.md` |
-| Security & `.cardnest` crypto spec | Done | `docs/SECURITY.md` |
-| Living code style guide | Done | `docs/CODE_STYLE.md` |
-| Visual design system & card aesthetics | Early Draft | `docs/design/DESIGN_SYSTEM.md` (rough initiator; mobile designer UX TBD, heavy iteration expected) |
-| Fresh Gradle & Android project scaffold | Done | `app/build.gradle.kts` |
-| Modern minimal app icon redesign | Not Started | Temporary placeholder icon used in initial scaffold |
+- **Presets expansion & selector redesign**: Grow well past the current set to cover wide hues, metals, and multi-color mixes; rethink the Presets tab browsing and light customization flow from scratch.
+- **App-wide text & numeral transitions**: Replace clunky text swaps across the app (shader/finish/preset titles, masked-to-revealed card digits, CVV/PIN reveals, action labels) with fluid, calm transitions without bounce or clipping.
+- **Multi-color stop bar**: Support intentional multi-color card combinations cleanly inside the Colors workspace.
 
 ---
 
-## Phase 1: Core Offline Vault (`v2.0`, zero `INTERNET` permission)
+## Next: Phase 1 Core Offline Vault (`v2.0`, zero `INTERNET` permission)
 
-| # | Feature | Status | Spec |
-| :--- | :--- | :--- | :--- |
-| 1 | Vault Lock & Session | In Progress | `docs/features/vault-lock.md` (security & lifecycle done; UI & motion polish scheduled with Wallet Stack) |
-| 2 | Card Wallet (Home) | Spec Ready | `docs/features/card-wallet.md` |
-| 3 | Card Detail & Checkout UX | Spec Ready | `docs/features/card-detail.md` |
-| 4 | Card Editor (Add & Edit) | Spec Ready | `docs/features/card-editor.md` |
-| 5 | Backup & Multi-Device Transfer (`.cardnest`) | Spec Ready | `docs/features/backup-transfer.md` |
-| 6 | Settings & App Controls | Spec Ready | `docs/features/settings.md` |
+Screens will use Navigation 3 (`androidx.navigation3`).
+
+### Card Wallet (Home)
+- Root screen with no bottom tab bar; overlapping physical card stack with masked numbers by default.
+- Recency sort by `max(usedAt, modifiedAt)` with no favorites/pinning.
+- Smart auto-hiding type filter chips (`All`, `Credit`, `Debit`, `Prepaid`) when the wallet has multiple types and enough cards.
+- On-demand search (across issuer, nickname, cardholder, network, number, notes) from a bottom floating toolbar (`Search`, `Lock`, `Settings`) plus a `+` action.
+- Subtle expiry notice within 60 days (no loud warning badges on card faces) and a clean empty state offering Add Card and Import Backup.
+
+### Card Detail & Checkout
+- Shared-element entry from Wallet opening unmasked on the front face for fast checkout.
+- Interactive 3D flip; CVV and PIN stay hidden on the back until tapped and auto-hide after 15 seconds or on flip.
+- Action-only quick-copy bar below the card (Copy Number, Expiry, 1-tap CVV without flipping) with no duplicated field rows, updating `usedAt` and attaching `EXTRA_IS_SENSITIVE`.
+- Supplemental section only for details omitted from the front: expiry alert, Cardholder Name copy row, and Notes.
+- Edit action plus overflow menu (`Customize Appearance`, `Delete Card` recording a tombstone for merge safety).
+
+### Card Editor (Add & Edit)
+- Live card preview that auto-flips to the back when focusing CVV or PIN, with a handoff to Card Studio for appearance customization.
+- BIN auto-detection (manual network override supported), smart `MM/YY` input, non-blocking Luhn warning, auto-filled most-common cardholder name on Add, and discard confirmation when dirty.
+
+### Backup & Multi-Device Transfer (`.cardnest`)
+- Export: length-first passphrase (12+ chars, confirmation field, optional offline EFF wordlist generator) with both Quick Share (`FileProvider` temp cache cleaned up afterward) and SAF file save (`ACTION_CREATE_DOCUMENT`).
+- Import: accessible from Welcome, Empty Wallet, Settings, or opening a `.cardnest` file directly (if locked, prompt unlock first and resume import automatically).
+- Decrypt and show a diff preview (`+new`, `updated`, `removed`, `unchanged`) with Merge (default, deterministic `VaultMerger` honoring tombstones) or Replace Local Vault.
+
+### Settings, Lock Polish & Icon
+- Settings groups: Appearance (theme, Material You dynamic color, Home masking), Security (auto-lock grace `Immediate`/`30s`/`1m`/`5m` plus instant screen-off lock, live `FLAG_SECURE`, foreground clipboard auto-clear), Backup status + biometric-gated Delete All Cards, About (version + external GitHub link).
+- Elevate Vault Lock, Welcome, Device Security Gate, and Key Invalidated recovery screens to the visual craft bar set by Card Studio.
+- Replace the placeholder launcher icon with a minimal modern icon.
 
 ---
 
-## Phase 2: Future Add-Ons (Post-`v2.0`)
+## Pre-Launch (`v2.0`)
 
-| Feature | Status | Notes |
-| :--- | :--- | :--- |
-| Google Drive `appDataFolder` backup/sync | Planned | Plugs into Phase 1 `BackupCodec` + `VaultMerger` |
-| Popular Indian card brand-inspired artworks | Planned | Plugs into sealed `CardAppearance` type (e.g. HDFC, ICICI, SBI, Axis, Amex, OneCard variants) |
-| Offline Card Scan (NFC EMV tap-to-read / OCR) | Planned | Tap contactless card to auto-fill number & expiry offline |
+- Remove temporary debug vault-gate and `FLAG_SECURE` bypasses in `MainActivity`.
+- Replace `LegacyV1Cleaner` (which currently deletes v1 data at startup) with a one-time importer reading `cards_data.json` and `auth_data.json`, supporting PIN, password, biometric, and unencrypted v1 vaults, and deleting v1 data only after a verified import. Signed-in v1 users keep newer cards only in Firebase (and sign-out clears local cards), so ship a small v1 update that copies Firebase cards locally first. Until this is done, do not install a v2 release build over v1.
+
+---
+
+## Later: Phase 2
+
+- Google Drive `appDataFolder` backup/sync reusing the exact `.cardnest` encrypted format.
+- Popular Indian card brand-inspired artworks (plugging into sealed `CardAppearance`).
+- Offline card scan (NFC EMV tap-to-read or local OCR).
+- Play Store release (closed testing or public listing, including signing and listing setup).
