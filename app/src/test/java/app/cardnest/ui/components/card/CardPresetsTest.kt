@@ -60,11 +60,13 @@ class CardPresetsTest {
 
   @Test
   fun presetLibraryCoversAllCollectionsShadersAndFinishes() {
-    assertTrue(CardPresets.all.size >= 30)
+    assertEquals(58, CardPresets.all.size)
+    assertEquals(CardPresets.all.size, CardPresets.deckOrder.size)
+    assertEquals("obsidian", CardPresets.all.first().id)
     assertEquals(CardPresets.all.size, CardPresets.all.map { it.id }.distinct().size)
 
     PresetCollection.entries.forEach { collection ->
-      assertTrue(CardPresets.byCollection(collection).isNotEmpty())
+      assertTrue(CardPresets.byCollection(collection).size >= 5)
     }
 
     CardShader.entries.forEach { shader ->
@@ -74,6 +76,15 @@ class CardPresetsTest {
     CardFinish.entries.forEach { finish ->
       assertTrue(CardPresets.all.any { it.finish == finish })
     }
+  }
+
+  @Test
+  fun deckOrderHasSingleLightToDarkCrossing() {
+    val lightFlags = CardPresets.deckOrder.map { CardPresets.fromPreset(it).useDarkInk }
+    val crossings = lightFlags.zipWithNext().count { (a, b) -> a != b }
+    assertTrue("Expected deck to start with light cards", lightFlags.first())
+    assertFalse("Expected deck to end with dark cards", lightFlags.last())
+    assertEquals("Expected exactly one light-to-dark crossing across deckOrder", 1, crossings)
   }
 
   @Test

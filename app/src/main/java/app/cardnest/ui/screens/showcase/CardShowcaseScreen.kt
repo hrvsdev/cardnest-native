@@ -136,7 +136,6 @@ import app.cardnest.ui.components.card.CardPresets
 import app.cardnest.ui.components.card.CardSurfaceSpec
 import app.cardnest.ui.components.card.MoodPadInstrument
 import app.cardnest.ui.components.card.PaymentCard
-import app.cardnest.ui.components.card.PresetCollection
 import app.cardnest.ui.components.card.finishSpecimenSurface
 import app.cardnest.ui.motion.AnimatedMorphIcon
 import app.cardnest.ui.motion.CardNestHaptics
@@ -225,9 +224,6 @@ fun CardShowcaseScreen(onLockNow: () -> Unit) {
   val initialPreset = remember { CardPresets.all.first() }
 
   var activePresetId by remember { mutableStateOf<String?>(initialPreset.id) }
-  var selectedCollection by remember { mutableStateOf<PresetCollection?>(null) }
-  var isTintOpen by remember { mutableStateOf(false) }
-  var isGalleryOpen by remember { mutableStateOf(false) }
   var activeShader by remember { mutableStateOf(initialPreset.shader) }
   var activeFinish by remember { mutableStateOf(initialPreset.finish) }
   var activeRecipe by remember { mutableStateOf(CardColorRecipe.fromColors(initialPreset.colors, initialPreset.shader)) }
@@ -247,6 +243,10 @@ fun CardShowcaseScreen(onLockNow: () -> Unit) {
   val tiltState = rememberTiltOffset(enabled = true)
 
   val activeColors = remember(activeRecipe) { activeRecipe.evaluateColors() }
+  val isPresetEdited = remember(activePresetId, activeShader, activeFinish, activeSeed, activeRecipe) {
+    val preset = activePresetId?.let { CardPresets.byId(it) } ?: return@remember false
+    !activeRecipe.isAtOrigin || activeShader != preset.shader || activeFinish != preset.finish || abs(activeSeed - preset.seed) > 0.01f
+  }
   val activeTitle = remember(activePresetId, activeShader, activeFinish, activeRecipe) {
     val preset = activePresetId?.let { CardPresets.byId(it) }
     when {
@@ -429,14 +429,14 @@ fun CardShowcaseScreen(onLockNow: () -> Unit) {
 
     StudioDock(
       activeTab = activeTab,
-      selectedCollection = selectedCollection,
       activePresetId = activePresetId,
-      isTintOpen = isTintOpen,
+      isPresetEdited = isPresetEdited,
       activeShader = activeShader,
       activeFinish = activeFinish,
       activeRecipe = activeRecipe,
       activeSeed = activeSeed,
       surfaceSpec = surfaceSpec,
+      tiltProvider = { tiltState.value },
       atmosphere = atmosphere,
       haptics = haptics,
       onSelectTab = {
@@ -444,18 +444,18 @@ fun CardShowcaseScreen(onLockNow: () -> Unit) {
         liveDragColorsState.value = null
         activeTab = it
       },
-      onSelectCollection = { selectedCollection = it },
-      onToggleTint = {
-        liveDragColorsState.value = null
-        isTintOpen = !isTintOpen
-      },
-      onOpenGallery = {
-        liveDragColorsState.value = null
-        isGalleryOpen = true
-      },
       onSelectPreset = { preset ->
         liveDragColorsState.value = null
         activePresetId = preset.id
+        activeShader = preset.shader
+        activeFinish = preset.finish
+        activeRecipe = CardColorRecipe.fromColors(preset.colors, preset.shader, fallbackHue = activeRecipe.coordinates.hue)
+        activeSeed = preset.seed
+        activeGrain = preset.grain
+      },
+      onResetPreset = {
+        val preset = activePresetId?.let { CardPresets.byId(it) } ?: return@StudioDock
+        liveDragColorsState.value = null
         activeShader = preset.shader
         activeFinish = preset.finish
         activeRecipe = CardColorRecipe.fromColors(preset.colors, preset.shader, fallbackHue = activeRecipe.coordinates.hue)
@@ -488,32 +488,6 @@ fun CardShowcaseScreen(onLockNow: () -> Unit) {
       onCancelGesture = {
         liveDragColorsState.value = null
       },
-    )
-  }
-
-  if (isGalleryOpen) {
-    PresetGallerySheet(
-      selectedPresetId = activePresetId,
-      dockSurface = atmosphere.dockSurface.value,
-      tonalContainer = atmosphere.tonalContainer.value,
-      onTonalContainer = atmosphere.onTonalContainer.value,
-      activeContainer = atmosphere.activeContainer.value,
-      onActiveContainer = atmosphere.onActiveContainer.value,
-      onStage = atmosphere.onStage.value,
-      onStageMuted = atmosphere.onStageMuted.value,
-      finishLabel = { it.label() },
-      shaderLabel = { it.label() },
-      onSelectPreset = { preset ->
-        liveDragColorsState.value = null
-        activePresetId = preset.id
-        selectedCollection = preset.collection
-        activeShader = preset.shader
-        activeFinish = preset.finish
-        activeRecipe = CardColorRecipe.fromColors(preset.colors, preset.shader, fallbackHue = activeRecipe.coordinates.hue)
-        activeSeed = preset.seed
-        activeGrain = preset.grain
-      },
-      onDismiss = { isGalleryOpen = false },
     )
   }
 }
@@ -857,12 +831,12 @@ private fun HeroActionCluster(isMasked: Boolean, isFlipped: Boolean, shuffleRota
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun StudioDock(activeTab: StudioTab, selectedCollection: PresetCollection?, activePresetId: String?, isTintOpen: Boolean, activeShader: CardShader, activeFinish: CardFinish, activeRecipe: CardColorRecipe, activeSeed: Float, surfaceSpec: CardSurfaceSpec, atmosphere: AnimatedAtmosphere, haptics: CardNestHaptics, onSelectTab: (StudioTab) -> Unit, onSelectCollection: (PresetCollection?) -> Unit, onToggleTint: () -> Unit, onOpenGallery: () -> Unit, onSelectPreset: (CardPreset) -> Unit, onSelectShader: (CardShader) -> Unit, onSelectFinish: (CardFinish) -> Unit, onLiveRecipeChange: (CardColorRecipe) -> Unit, onCommitRecipe: (CardColorRecipe, Boolean) -> Unit, onCancelGesture: () -> Unit) {
+private fun StudioDock(activeTab: StudioTab, activePresetId: String?, isPresetEdited: Boolean, activeShader: CardShader, activeFinish: CardFinish, activeRecipe: CardColorRecipe, activeSeed: Float, surfaceSpec: CardSurfaceSpec, tiltProvider: () -> Offset, atmosphere: AnimatedAtmosphere, haptics: CardNestHaptics, onSelectTab: (StudioTab) -> Unit, onSelectPreset: (CardPreset) -> Unit, onResetPreset: () -> Unit, onSelectShader: (CardShader) -> Unit, onSelectFinish: (CardFinish) -> Unit, onLiveRecipeChange: (CardColorRecipe) -> Unit, onCommitRecipe: (CardColorRecipe, Boolean) -> Unit, onCancelGesture: () -> Unit) {
   val dockShape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)
   val stageHeight by animateDpAsState(
     targetValue = when (activeTab) {
-      StudioTab.PRESETS -> 174.dp
       StudioTab.COLORS -> 304.dp
+      StudioTab.PRESETS -> 166.dp
       StudioTab.SHADER, StudioTab.FINISH -> 160.dp
     },
     animationSpec = CardNestMotion.defaultSpatial<Dp>(),
@@ -892,23 +866,17 @@ private fun StudioDock(activeTab: StudioTab, selectedCollection: PresetCollectio
       AnimatedContent(activeTab, Modifier.fillMaxWidth().height(stageHeight), tabTransition, label = "studioDockStage") { tab ->
         when (tab) {
           StudioTab.PRESETS -> PresetStudioStage(
-            selectedCollection = selectedCollection,
             selectedPresetId = activePresetId,
-            isTintOpen = isTintOpen,
-            recipe = activeRecipe,
-            tonalContainer = atmosphere.tonalContainer.value,
-            onTonalContainer = atmosphere.onTonalContainer.value,
-            activeContainer = atmosphere.activeContainer.value,
-            onActiveContainer = atmosphere.onActiveContainer.value,
+            isEdited = isPresetEdited,
+            useDarkInk = surfaceSpec.useDarkInk,
+            dockSurface = atmosphere.dockSurface.value,
+            stageGlow = atmosphere.stageGlow.value,
             onStage = atmosphere.onStage.value,
             onStageMuted = atmosphere.onStageMuted.value,
-            onSelectCollection = onSelectCollection,
+            tiltProvider = tiltProvider,
+            haptics = haptics,
             onSelectPreset = onSelectPreset,
-            onToggleTint = onToggleTint,
-            onOpenGallery = onOpenGallery,
-            onLiveRecipeChange = onLiveRecipeChange,
-            onCommitRecipe = onCommitRecipe,
-            onCancelGesture = onCancelGesture,
+            onResetPreset = onResetPreset,
           )
 
           StudioTab.SHADER -> ShaderVisualRail(
@@ -1400,7 +1368,7 @@ private fun <T> CalibratedSpecimenRuler(items: List<T>, selectedItem: T, specime
   }
 }
 
-private fun deriveThemedSelectionAccent(glow: Color, useDarkInk: Boolean): Color {
+internal fun deriveThemedSelectionAccent(glow: Color, useDarkInk: Boolean): Color {
   val ok = CardColorRecipe.packedArgbToOklch(glow.toArgb().toLong() and 0xFFFFFFFFL)
   val targetL = if (useDarkInk) 0.52f else 0.80f
   val desiredC = when {
