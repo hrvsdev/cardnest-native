@@ -108,4 +108,21 @@ class CardSlab3DTest {
       }
     }
   }
+
+  @Test
+  fun rimLightCatchesOnlyTheEdgeThatSwingsTowardTheViewer() {
+    val outline = CardRimLight.buildOutline(960f, 605f, 66f)
+    fun brightest(degrees: Float, onEdge: (Float, Float) -> Boolean): Float {
+      val a = Math.toRadians(degrees.toDouble())
+      return outline.points.indices.filter { onEdge(outline.normals[it * 2], outline.normals[it * 2 + 1]) }.maxOf {
+        CardRimLight.glint(outline.points[it].x, outline.points[it].y, outline.normals[it * 2], outline.normals[it * 2 + 1], 960f, false, 1f, 0f, kotlin.math.cos(a).toFloat(), kotlin.math.sin(a).toFloat(), 20f)
+      }
+    }
+    val left = brightest(38f) { x, _ -> x < -0.99f }
+    val right = brightest(38f) { x, _ -> x > 0.99f }
+    val bottom = brightest(38f) { _, y -> y > 0.99f }
+    assertTrue("near edge lights up: $left", left > 0.35f)
+    assertTrue("far and lower edges stay dark: $right $bottom", right < 0.02f && bottom < 0.05f)
+    assertTrue("the light grows with the turn", brightest(8f) { x, _ -> x < -0.99f } < left * 0.5f)
+  }
 }

@@ -6,6 +6,7 @@ import androidx.compose.ui.graphics.toArgb
 import app.cardnest.domain.model.CardAppearance
 import app.cardnest.domain.model.CardFinish
 import app.cardnest.domain.model.CardShader
+import kotlin.math.abs
 import kotlin.math.pow
 
 enum class PresetCollection(val label: String) {
@@ -60,8 +61,9 @@ data class CardSurfaceSpec(
 
 object CardPresets {
   // Ordered as one continuous hue and lightness journey (single light-to-dark crossing after Brushed Champagne).
+  // Exactly 8 curated presets per family (64 total) for clean 2x4 horizontal family sheets.
   val deckOrder: List<CardPreset> = listOf(
-    // LIGHT (9)
+    // LIGHT (8)
     CardPreset(
       id = "porcelain_pearl",
       name = "Porcelain Pearl",
@@ -71,16 +73,6 @@ object CardPresets {
       colors = listOf(0xFFECEAE6, 0xFFCFCCC4, 0xFFFAF9F7),
       seed = 0.19f,
       grain = 0.16f,
-    ),
-    CardPreset(
-      id = "alabaster_glass",
-      name = "Alabaster Glass",
-      collection = PresetCollection.LIGHT,
-      shader = CardShader.FLUID,
-      finish = CardFinish.LIQUID_GLASS,
-      colors = listOf(0xFFEAE7E0, 0xFFCFC8BA, 0xFFF9F7F2),
-      seed = 1.8f,
-      grain = 0.10f,
     ),
     CardPreset(
       id = "sandstone",
@@ -215,14 +207,14 @@ object CardPresets {
       grain = 0.26f,
     ),
     CardPreset(
-      id = "nordic_steel",
-      name = "Nordic Steel",
+      id = "gunmetal_sunburst",
+      name = "Gunmetal Sunburst",
       collection = PresetCollection.METALS,
       shader = CardShader.METALLIC,
-      finish = CardFinish.BRUSHED_METAL,
-      colors = listOf(0xFF162230, 0xFF364D68, 0xFF93AEC8),
-      seed = 0.72f,
-      grain = 0.22f,
+      finish = CardFinish.SUNBURST,
+      colors = listOf(0xFF181D26, 0xFF3B4352, 0xFF8A95A8),
+      seed = 0.58f,
+      grain = 0.20f,
     ),
     CardPreset(
       id = "obsidian",
@@ -235,7 +227,7 @@ object CardPresets {
       grain = 0.28f,
     ),
 
-    // NEUTRALS (5)
+    // NEUTRALS (8)
     CardPreset(
       id = "carbon_noir",
       name = "Carbon Noir",
@@ -245,6 +237,16 @@ object CardPresets {
       colors = listOf(0xFF0C0E12, 0xFF1E222B, 0xFF566073),
       seed = 0.88f,
       grain = 0.16f,
+    ),
+    CardPreset(
+      id = "obsidian_glass",
+      name = "Obsidian Glass",
+      collection = PresetCollection.NEUTRALS,
+      shader = CardShader.FLUID,
+      finish = CardFinish.LIQUID_GLASS,
+      colors = listOf(0xFF090A0D, 0xFF1A1D24, 0xFF424857, 0xFF838C9E),
+      seed = 2.4f,
+      grain = 0.12f,
     ),
     CardPreset(
       id = "soot_satin",
@@ -267,6 +269,26 @@ object CardPresets {
       grain = 0.18f,
     ),
     CardPreset(
+      id = "smoked_quartz",
+      name = "Smoked Quartz",
+      collection = PresetCollection.NEUTRALS,
+      shader = CardShader.HORIZON,
+      finish = CardFinish.FROSTED_GLASS,
+      colors = listOf(0xFF25262B, 0xFF4D5059, 0xFF8F939E),
+      seed = 1.92f,
+      grain = 0.16f,
+    ),
+    CardPreset(
+      id = "cinder_pearl",
+      name = "Cinder Pearl",
+      collection = PresetCollection.NEUTRALS,
+      shader = CardShader.ORBS,
+      finish = CardFinish.FROSTED_PEARL,
+      colors = listOf(0xFF23252C, 0xFF4B4F5C, 0xFF9399AB),
+      seed = 3.15f,
+      grain = 0.16f,
+    ),
+    CardPreset(
       id = "warm_stone",
       name = "Warm Stone",
       collection = PresetCollection.NEUTRALS,
@@ -287,7 +309,7 @@ object CardPresets {
       grain = 0.16f,
     ),
 
-    // BLUES (7)
+    // BLUES (8)
     CardPreset(
       id = "iris_denim",
       name = "Iris Denim",
@@ -358,8 +380,18 @@ object CardPresets {
       seed = 2.2f,
       grain = 0.10f,
     ),
+    CardPreset(
+      id = "cerulean_pearl",
+      name = "Cerulean Pearl",
+      collection = PresetCollection.BLUES,
+      shader = CardShader.ORBS,
+      finish = CardFinish.FROSTED_PEARL,
+      colors = listOf(0xFF0F2647, 0xFF215A9E, 0xFF5CA3E6, 0xFFB3DBFF),
+      seed = 4.1f,
+      grain = 0.14f,
+    ),
 
-    // GREENS (7)
+    // GREENS (8)
     CardPreset(
       id = "petrol_frosted",
       name = "Petrol Frost",
@@ -430,8 +462,18 @@ object CardPresets {
       seed = 0.68f,
       grain = 0.20f,
     ),
+    CardPreset(
+      id = "cypress_frosted",
+      name = "Cypress Frost",
+      collection = PresetCollection.GREENS,
+      shader = CardShader.HORIZON,
+      finish = CardFinish.FROSTED_GLASS,
+      colors = listOf(0xFF142921, 0xFF2E5948, 0xFF6C9E88),
+      seed = 2.75f,
+      grain = 0.16f,
+    ),
 
-    // WARM (7)
+    // WARM (8)
     CardPreset(
       id = "solar_gold",
       name = "Solar Gold",
@@ -502,8 +544,18 @@ object CardPresets {
       seed = 2.6f,
       grain = 0.16f,
     ),
+    CardPreset(
+      id = "mahogany_grain",
+      name = "Mahogany Grain",
+      collection = PresetCollection.WARM,
+      shader = CardShader.METALLIC,
+      finish = CardFinish.ANODIZED_GRAIN,
+      colors = listOf(0xFF210F0B, 0xFF57291E, 0xFFA65E46),
+      seed = 1.38f,
+      grain = 0.22f,
+    ),
 
-    // PURPLES (7)
+    // PURPLES (8)
     CardPreset(
       id = "dusty_rose",
       name = "Dusty Rose",
@@ -573,6 +625,16 @@ object CardPresets {
       colors = listOf(0xFF23234D, 0xFF4A4D9E, 0xFF8C92E3),
       seed = 2.95f,
       grain = 0.16f,
+    ),
+    CardPreset(
+      id = "wisteria_dusk",
+      name = "Wisteria Dusk",
+      collection = PresetCollection.PURPLES,
+      shader = CardShader.MESH,
+      finish = CardFinish.SATIN_MATTE,
+      colors = listOf(0xFF261D38, 0xFF59467A, 0xFFA18BC7),
+      seed = 1.52f,
+      grain = 0.18f,
     ),
 
     // MIXES (8: true multi-hue combinations)
@@ -782,97 +844,72 @@ object CardPresets {
       (relativeLuminance(c2) * 0.20f)
   }
 
+  // Lightness is fixed per role, so a button stands out equally on every card. The card only supplies hue and how colorful
+  // the room may be: its body colors the dock and buttons, its accent colors the active pill.
   private fun deriveAtmosphere(c0: Color, c1: Color, accent: Color, isLightCard: Boolean): CardAtmosphere {
-    val deepInk = Color(0xFF0A0C12)
-    val warmSlate = Color(0xFF12151C)
-    val crispWhite = Color(0xFFF6F7FA)
     val calmHue = lerp(c1, accent, 0.35f)
+    val body = RoomPigment.strongest(isLightCard, toOklch(c1) to 1f, toOklch(c0) to 0.7f, toOklch(accent) to 0.55f)
+    val glow = RoomPigment.strongest(isLightCard, toOklch(accent) to 1f, toOklch(c1) to 0.8f, toOklch(c0) to 0.6f)
 
     return if (isLightCard) {
-      val stageTop = lerp(c0, crispWhite, 0.22f)
-      val stageBottom = lerp(calmHue, Color(0xFF9EA5B2), 0.30f)
-      val dockSurface = lerp(c0, crispWhite, 0.80f)
-      val tonalContainer = deriveLightTonalContainer(c0, c1, accent, dockSurface, crispWhite)
-      val activeContainer = lerp(calmHue, deepInk, 0.78f)
+      val stageTopL = toOklch(lerp(c0, Color(0xFFF6F3ED), 0.18f)).l.coerceIn(0.925f, 0.955f)
 
       CardAtmosphere(
-        stageTop = stageTop,
-        stageBottom = stageBottom,
-        stageGlow = lerp(accent, crispWhite, 0.45f),
-        dockSurface = dockSurface,
-        tonalContainer = tonalContainer,
-        onTonalContainer = lerp(calmHue, deepInk, 0.86f),
-        activeContainer = activeContainer,
-        onActiveContainer = lerp(c0, crispWhite, 0.90f),
-        onStage = lerp(calmHue, deepInk, 0.88f),
-        onStageMuted = lerp(calmHue, deepInk, 0.62f),
+        stageTop = body.pale(stageTopL, 0.005f, 0.017f),
+        stageBottom = body.pale(0.880f, 0.008f, 0.038f),
+        stageGlow = lerp(accent, Color(0xFFF3EFE8), 0.45f),
+        dockSurface = body.pale(0.957f, 0.004f, 0.012f),
+        tonalContainer = body.pale(0.862f, 0.009f, 0.045f),
+        onTonalContainer = body.deep(0.270f, 0.012f, 0.040f),
+        activeContainer = glow.deep(0.335f, 0.014f, 0.075f),
+        onActiveContainer = glow.pale(0.975f, 0.006f, 0f),
+        onStage = body.deep(0.240f, 0.012f, 0.030f),
+        onStageMuted = body.deep(0.470f, 0.012f, 0.038f),
       )
     } else {
-      val stageTop = lerp(calmHue, deepInk, 0.74f)
-      val stageBottom = lerp(c0, deepInk, 0.88f)
-      val dockSurface = lerp(calmHue, warmSlate, 0.78f)
-      val tonalContainer = deriveDarkTonalContainer(calmHue, dockSurface, crispWhite)
-      val activeContainer = lerp(lerp(accent, crispWhite, 0.56f), Color(0xFFD8DEE9), 0.26f)
+      val deepInk = Color(0xFF0A0C12)
+      val dockL = toOklch(lerp(calmHue, Color(0xFF12151C), 0.78f)).l.coerceIn(0.235f, 0.250f)
 
       CardAtmosphere(
-        stageTop = stageTop,
-        stageBottom = stageBottom,
+        stageTop = lerp(calmHue, deepInk, 0.74f),
+        stageBottom = lerp(c0, deepInk, 0.88f),
         stageGlow = lerp(accent, calmHue, 0.35f),
-        dockSurface = dockSurface,
-        tonalContainer = tonalContainer,
-        onTonalContainer = lerp(accent, crispWhite, 0.78f),
-        activeContainer = activeContainer,
-        onActiveContainer = lerp(c0, deepInk, 0.82f),
-        onStage = crispWhite,
-        onStageMuted = lerp(accent, crispWhite, 0.65f).copy(alpha = 0.72f),
+        dockSurface = body.deep(dockL, 0.008f, 0.024f),
+        tonalContainer = body.deep(0.350f, 0.012f, 0.048f),
+        onTonalContainer = body.pale(0.935f, 0.006f, 0.016f),
+        activeContainer = glow.pale(0.865f, 0.010f, 0.058f),
+        onActiveContainer = glow.deep(0.215f, 0.012f, 0.030f),
+        onStage = body.pale(0.975f, 0.004f, 0f),
+        onStageMuted = body.pale(0.765f, 0.010f, 0.026f),
       )
     }
   }
 
-  private fun deriveLightTonalContainer(c0: Color, c1: Color, accent: Color, dockSurface: Color, crispWhite: Color): Color {
-    val alpha = 0.78f
-    val baseRgb = lerp(c1, crispWhite, 0.64f)
-    val baseComposited = lerp(dockSurface, baseRgb, alpha)
-    val dockOk = toOklch(dockSurface)
-    val baseCompOk = toOklch(baseComposited)
-    val minDeltaL = 0.028f
-    val deltaL = dockOk.l - baseCompOk.l
+  // One hue of the card, spent on room colors at chosen lightnesses. Vividness is 0 for a neutral card and 1 for a rich one.
+  private class RoomPigment(private val hue: Float, private val vividness: Float) {
+    fun pale(lightness: Float, baseChroma: Float, extraChroma: Float): Color = tone(lightness, baseChroma + extraChroma * vividness, hue)
 
-    if (deltaL >= minDeltaL) {
-      return baseRgb.copy(alpha = alpha)
+    // Deep yellow turns to mud and deep red turns to brown, so dark tones hold back the first and cool the second.
+    fun deep(lightness: Float, baseChroma: Float, extraChroma: Float): Color {
+      val mud = (1f - abs(hue - 100f) / 45f).coerceIn(0f, 1f)
+      val rust = (1f - abs(hue - 22f) / 16f).coerceIn(0f, 1f)
+      return tone(lightness, (baseChroma + extraChroma * vividness) * (1f - 0.5f * mud), hue - 14f * rust)
     }
 
-    val blend = ((minDeltaL - deltaL) / minDeltaL).coerceIn(0f, 1f)
-    val anchor = listOf(toOklch(c0), toOklch(c1), toOklch(accent)).maxBy { it.c }
-    val targetCompL = (dockOk.l - 0.050f).coerceAtLeast(0f)
-    val targetRgbL = ((targetCompL - (1f - alpha) * dockOk.l) / alpha).coerceIn(0.68f, 0.96f)
-    val baseOk = toOklch(baseRgb)
-    val fallbackHue = if (anchor.c > 0.012f) anchor.h else baseOk.h
-    val anchorMaxChroma = CardColorRecipe.maxChromaInSrgb(anchor.l, anchor.h)
-    val anchorFill = if (anchorMaxChroma > 1e-4f) (anchor.c / anchorMaxChroma).coerceIn(0f, 1f) else 0f
-    val gamutCap = CardColorRecipe.maxChromaInSrgb(targetRgbL, fallbackHue) * 0.85f
-    val desiredChroma = minOf(maxOf(anchor.c * 0.65f, 0.042f * anchorFill), 0.044f, gamutCap)
-    val fallbackChroma = maxOf(baseOk.c, desiredChroma).coerceAtMost(gamutCap)
-    val fallbackRgb = Color(CardColorRecipe.oklchToPackedArgb(targetRgbL, fallbackChroma, fallbackHue))
-
-    return lerp(baseRgb, fallbackRgb, blend).copy(alpha = alpha)
-  }
-
-  private fun deriveDarkTonalContainer(calmHue: Color, dockSurface: Color, crispWhite: Color): Color {
-    val alpha = 0.24f
-    val baseRgb = lerp(calmHue, crispWhite, 0.14f)
-    val baseComposited = lerp(dockSurface, baseRgb, alpha)
-    val dockOk = toOklch(dockSurface)
-    val baseCompOk = toOklch(baseComposited)
-    val minDeltaL = 0.036f
-    val deltaL = baseCompOk.l - dockOk.l
-
-    if (deltaL >= minDeltaL) {
-      return baseRgb.copy(alpha = alpha)
+    private fun tone(lightness: Float, chroma: Float, hueDeg: Float): Color {
+      val hue = (hueDeg + 360f) % 360f
+      return Color(CardColorRecipe.oklchToPackedArgb(lightness, minOf(chroma, CardColorRecipe.maxChromaInSrgb(lightness, hue)), hue))
     }
 
-    val blend = ((minDeltaL - deltaL) / minDeltaL).coerceIn(0f, 1f)
-    return lerp(calmHue, crispWhite, 0.14f + 0.24f * blend).copy(alpha = alpha)
+    companion object {
+      private const val NEUTRAL_CHROMA = 0.008f
+
+      fun strongest(isLightCard: Boolean, vararg weighted: Pair<Oklch, Float>): RoomPigment {
+        val source = weighted.maxBy { (color, weight) -> color.c * weight }.first
+        val hue = if (source.c >= NEUTRAL_CHROMA) source.h else if (isLightCard) 75f else 265f
+        return RoomPigment(hue, vividness = ((source.c - 0.012f) / 0.098f).coerceIn(0f, 1f))
+      }
+    }
   }
 
   private fun toOklch(color: Color): Oklch = CardColorRecipe.packedArgbToOklch(color.toArgb().toLong() and 0xFFFFFFFFL)

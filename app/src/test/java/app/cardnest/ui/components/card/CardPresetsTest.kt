@@ -1,7 +1,6 @@
 package app.cardnest.ui.components.card
 
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
 import app.cardnest.domain.model.CardAppearance
 import app.cardnest.domain.model.CardFinish
@@ -60,13 +59,13 @@ class CardPresetsTest {
 
   @Test
   fun presetLibraryCoversAllCollectionsShadersAndFinishes() {
-    assertEquals(58, CardPresets.all.size)
+    assertEquals(64, CardPresets.all.size)
     assertEquals(CardPresets.all.size, CardPresets.deckOrder.size)
     assertEquals("obsidian", CardPresets.all.first().id)
     assertEquals(CardPresets.all.size, CardPresets.all.map { it.id }.distinct().size)
 
     PresetCollection.entries.forEach { collection ->
-      assertTrue(CardPresets.byCollection(collection).size >= 5)
+      assertEquals("Expected exactly 8 presets in $collection for clean 2x4 family pages", 8, CardPresets.byCollection(collection).size)
     }
 
     CardShader.entries.forEach { shader ->
@@ -98,52 +97,51 @@ class CardPresetsTest {
   }
 
   @Test
-  fun tonalContainerPreservesChromaticTintAndContrastAcrossPresetsAndCustomExtremes() {
-    val lavender = CardPresets.fromPreset(CardPresets.byId("lavender_pearl")).atmosphere
-    val lavenderComp = compositeOver(lavender.tonalContainer, lavender.dockSurface)
-    val lavenderChroma = CardColorRecipe.packedArgbToOklch(lavenderComp.toArgb().toLong() and 0xFFFFFFFFL).c
-    assertEquals(0.78f, lavender.tonalContainer.alpha, 0.005f)
-    assertTrue("Expected Lavender Pearl pill to stay visibly lilac, not gray", lavenderChroma >= 0.020f)
-    assertTrue("Expected Lavender Pearl contrast over dock", contrastRatio(lavenderComp, lavender.dockSurface) >= 1.14f)
-
-    val sapphireAtMaxDepth = CardColorRecipe.fromColors(CardPresets.byId("sapphire_wave").colors, CardShader.HORIZON)
-      .withCoordinates(depth = 1f)
-      .evaluateComposeColors()
-    val customLightBlue = CardPresets.atmosphereForColors(sapphireAtMaxDepth)
-    val customBlueComp = compositeOver(customLightBlue.tonalContainer, customLightBlue.dockSurface)
-    val customBlueChroma = CardColorRecipe.packedArgbToOklch(customBlueComp.toArgb().toLong() and 0xFFFFFFFFL).c
-    assertEquals(0.78f, customLightBlue.tonalContainer.alpha, 0.005f)
-    assertTrue("Expected custom pastel blue pill to stay tinted, not gray", customBlueChroma >= 0.018f)
-    assertTrue("Expected custom pastel blue separation over dock", contrastRatio(customBlueComp, customLightBlue.dockSurface) >= 1.10f)
-
-    val extremeLight = CardPresets.atmosphereForColors(listOf(Color(0xFFFDFDFF), Color(0xFFF8F7FC), Color(0xFFFFFFFF)))
-    val extremeLightComp = compositeOver(extremeLight.tonalContainer, extremeLight.dockSurface)
-    assertEquals(0.78f, extremeLight.tonalContainer.alpha, 0.005f)
-    assertTrue("Expected clean separation on near-white card", contrastRatio(extremeLightComp, extremeLight.dockSurface) >= 1.12f)
-
-    val extremeDark = CardPresets.atmosphereForColors(listOf(Color(0xFF050507), Color(0xFF0A0A0E), Color(0xFF101016)))
-    val extremeDarkComp = compositeOver(extremeDark.tonalContainer, extremeDark.dockSurface)
-    assertEquals(0.24f, extremeDark.tonalContainer.alpha, 0.005f)
-    assertTrue("Expected clean separation on near-black card", contrastRatio(extremeDarkComp, extremeDark.dockSurface) >= 1.07f)
-
-    CardPresets.all.forEach { preset ->
+  fun roomControlsStayReadableOnEveryPresetAndEdit() {
+    val extremes = listOf(
+      listOf(Color(0xFFFDFDFF), Color(0xFFF8F7FC), Color(0xFFFFFFFF)),
+      listOf(Color(0xFF050507), Color(0xFF0A0A0E), Color(0xFF101016)),
+    )
+    val rooms = extremes + CardPresets.all.flatMap { preset ->
       val recipe = CardColorRecipe.fromColors(preset.colors, preset.shader)
-      val checks = listOf(
+      listOf(
         preset.colors.map { Color(it) },
         recipe.withCoordinates(depth = 1f).evaluateComposeColors(),
         recipe.withCoordinates(depth = 1f, pigment = 0f).evaluateComposeColors(),
         recipe.withCoordinates(depth = 0f, pigment = 0f).evaluateComposeColors(),
       )
+    }
 
-      checks.forEach { colors ->
-        val at = CardPresets.atmosphereForColors(colors)
-        val comp = compositeOver(at.tonalContainer, at.dockSurface)
-        assertTrue("Expected readable separation for ${preset.id}", contrastRatio(comp, at.dockSurface) >= 1.08f)
-      }
+    rooms.forEach { colors ->
+      val at = CardPresets.atmosphereForColors(colors)
+      assertContrast(1.30f, at.tonalContainer, at.dockSurface, "button on dock", colors)
+      assertContrast(1.18f, at.tonalContainer, at.stageTop, "button on stage", colors)
+      assertContrast(8f, at.onTonalContainer, at.tonalContainer, "button text", colors)
+      assertContrast(8f, at.onActiveContainer, at.activeContainer, "active text", colors)
+      assertContrast(8f, at.activeContainer, at.dockSurface, "active pill on dock", colors)
+      assertContrast(4.5f, at.onStageMuted, at.dockSurface, "muted text on dock", colors)
+      assertContrast(4.5f, at.onStageMuted, at.stageTop, "muted text on stage", colors)
     }
   }
 
-  private fun compositeOver(foreground: Color, background: Color): Color = lerp(background, foreground.copy(alpha = 1f), foreground.alpha)
+  @Test
+  fun roomColorsComeFromTheCard() {
+    fun chroma(color: Color) = CardColorRecipe.packedArgbToOklch(color.toArgb().toLong() and 0xFFFFFFFFL).c
+    fun hue(color: Color) = CardColorRecipe.packedArgbToOklch(color.toArgb().toLong() and 0xFFFFFFFFL).h
+
+    val lavender = CardPresets.fromPreset(CardPresets.byId("lavender_pearl")).atmosphere
+    assertTrue("Expected lilac buttons, not gray", chroma(lavender.tonalContainer) >= 0.035f)
+
+    // A two-tone card keeps both: body color on the buttons, accent on the active pill.
+    val navyApricot = CardPresets.fromPreset(CardPresets.all.first { it.name == "Navy & Apricot" }).atmosphere
+    assertTrue("Expected navy buttons, was ${hue(navyApricot.tonalContainer)}", hue(navyApricot.tonalContainer) in 240f..285f)
+    assertTrue("Expected an apricot pill, was ${hue(navyApricot.activeContainer)}", hue(navyApricot.activeContainer) in 30f..75f)
+  }
+
+  private fun assertContrast(minimum: Float, a: Color, b: Color, role: String, card: List<Color>) {
+    val ratio = contrastRatio(a, b)
+    assertTrue("$role is $ratio on $card", ratio >= minimum)
+  }
 
   private fun contrastRatio(a: Color, b: Color): Float {
     val la = CardPresets.relativeLuminance(a)

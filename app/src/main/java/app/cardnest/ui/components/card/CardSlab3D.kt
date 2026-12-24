@@ -1,5 +1,6 @@
 package app.cardnest.ui.components.card
 
+import android.graphics.Canvas as AndroidCanvas
 import android.graphics.Matrix as AndroidMatrix
 import android.graphics.Paint as AndroidPaint
 import android.graphics.Path as AndroidPath
@@ -22,8 +23,10 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.max
+import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlin.math.sqrt
 import org.intellij.lang.annotations.Language
 
 // Authentic metal credit card proportion (~0.8mm / 85.6mm ≈ 0.93% of card width -> ~3.0dp on mobile).
@@ -31,8 +34,12 @@ internal val CARD_SLAB_THICKNESS: Dp = 3.0.dp
 internal const val CARD_CAMERA_DISTANCE_FACTOR = 15f
 internal const val ANDROID_CAMERA_UNIT_PX = 72f
 
-// High corner resolution (48 segments per 90° arc) guarantees silky curves even at 4x macro zoom at 75°+.
-private const val CORNER_SEGMENTS = 48
+// 20 segments keep a 22dp corner within a tenth of a pixel of a true arc. The hull is rebuilt every flip frame, so more only costs time.
+private const val CORNER_SEGMENTS = 20
+
+// The face's own silhouette sits 1px inside its bounds. The slab behind it starts a little further in, so it shows only
+// where its thickness really turns into view and never as an outline on all four sides.
+private const val SLAB_INSET_PX = 1.5f
 
 internal data class SlabPose(
   val rotationXDeg: Float,
@@ -487,10 +494,13 @@ half4 main(float2 fragCoord) {
     specBoost = keyCore * 0.44 + fillGlint * 0.16 + topRimCatch * 0.12;
   } else if (uLightCard > 0.5) {
     float isMatte = step(0.5, uFinishKind);
+    // The lower wall faces the lit table, so it glows in the card's own colour instead of going gray.
+    float foot = smoothstep(0.88, 0.98, uv.y);
     float baseL = mix(clamp(lab.x * 0.88, 0.56, 0.86), clamp(lab.x * 0.86, 0.52, 0.82), isMatte);
-    float darkDip = mix(0.24, 0.09, isMatte) * darkHorizon;
+    baseL = mix(baseL, clamp(lab.x * 1.01, 0.60, 0.97), foot);
+    float darkDip = mix(0.24, 0.09, isMatte) * darkHorizon * (1.0 - foot);
     float lightLift = mix(0.22, 0.08, isMatte) * keyGlint + mix(0.14, 0.04, isMatte) * fillGlint + mix(0.12, 0.04, isMatte) * topRimCatch;
-    outLab.x = clamp(baseL - darkDip + lightLift + fineBrush * (1.0 - isMatte), 0.34, 0.98);
+    outLab.x = clamp(baseL - darkDip + lightLift + fineBrush * (1.0 - isMatte), 0.56, 0.98);
     outLab.yz = lab.yz * mix(1.12, 1.02, isMatte);
     specRgb = linearToSrgb(max(oklabToLinear(float3(0.99, lab.yz * 0.22)), float3(0.0)));
     specBoost = mix(keyCore * 0.42 + fillGlint * 0.14 + topRimCatch * 0.10, keyCore * 0.08, isMatte);
@@ -525,16 +535,10 @@ private class SlabRenderCache {
   val matrix: AndroidMatrix = AndroidMatrix()
   val matrixValues: FloatArray = FloatArray(9)
   val nativeHullPath: AndroidPath = AndroidPath()
-  val nativeActiveRimPath: AndroidPath = AndroidPath()
   val edgeShader: RuntimeShader = RuntimeShader(CARD_SLAB_EDGE_AGSL)
   val edgePaint: AndroidPaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
     style = AndroidPaint.Style.FILL
     shader = edgeShader
-  }
-  val chamferPaint: AndroidPaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
-    style = AndroidPaint.Style.STROKE
-    strokeJoin = AndroidPaint.Join.ROUND
-    strokeCap = AndroidPaint.Cap.ROUND
   }
 }
 
@@ -568,7 +572,7 @@ internal fun calibrateAndroidCameraDistancePx(cacheNode: RenderNode, matrix: And
 }
 
 @Composable
-internal fun CardSlabEdgeLayer(cornerRadius: Dp, thickness: Dp, isShowingBack: Boolean, surfaceSpec: CardSurfaceSpec, poseProvider: () -> SlabPose, tiltProvider: () -> Offset, liveColorsProvider: (() -> List<Color>?)?, modifier: Modifier = Modifier) {
+internal fun CardSlabEdgeLayer(cornerRadius: Dp, thickness: Dp, surfaceSpec: CardSurfaceSpec, poseProvider: () -> SlabPose, tiltProvider: () -> Offset, liveColorsProvider: (() -> List<Color>?)?, modifier: Modifier = Modifier) {
   val cache = remember { SlabRenderCache() }
 
   Canvas(modifier.fillMaxSize()) {
@@ -581,9 +585,9 @@ internal fun CardSlabEdgeLayer(cornerRadius: Dp, thickness: Dp, isShowingBack: B
 
     if (cache.size != size || cache.points.isEmpty()) {
       val pts = CardSlabProjection.buildPerimeter(
-        width = size.width,
-        height = size.height,
-        cornerRadius = cornerRadius.toPx(),
+        width = size.width - SLAB_INSET_PX * 2f,
+        height = size.height - SLAB_INSET_PX * 2f,
+        cornerRadius = cornerRadius.toPx() - SLAB_INSET_PX,
       )
       val cx = size.width * 0.5f
       val cy = size.height * 0.5f
@@ -656,15 +660,6 @@ internal fun CardSlabEdgeLayer(cornerRadius: Dp, thickness: Dp, isShowingBack: B
     }
     nativeHull.close()
 
-    val nativeActiveRim = cache.nativeActiveRimPath
-    val act = if (isShowingBack) cache.backPts else cache.frontPts
-    nativeActiveRim.rewind()
-    nativeActiveRim.moveTo(act[0], act[1])
-    for (i in 1 until cache.points.size) {
-      nativeActiveRim.lineTo(act[i * 2], act[i * 2 + 1])
-    }
-    nativeActiveRim.close()
-
     val live = liveColorsProvider?.invoke()?.takeIf { it.isNotEmpty() }
     val c0 = live?.getOrNull(0) ?: surfaceSpec.color0
     val c1 = live?.getOrElse(1) { c0 } ?: surfaceSpec.color1
@@ -692,23 +687,202 @@ internal fun CardSlabEdgeLayer(cornerRadius: Dp, thickness: Dp, isShowingBack: B
     shader.setFloatUniform("uColor2", c2.red, c2.green, c2.blue)
     shader.setFloatUniform("uColor3", c3.red, c3.green, c3.blue)
 
+    // The phone's own tilt moves a resting card by a few degrees, so the wall eases in rather than switching on.
+    val exposure = smoothstep01((abs(pose.rotationXDeg) + flatY - 0.5f) / 7.5f)
+    if (exposure <= 0.005f) return@Canvas
+
     cache.edgePaint.shader = shader
-    val isMatte = finishKind == 1f
-    val chamferAlpha = when {
-      finishKind > 1.5f -> 0x70
-      surfaceSpec.useDarkInk -> if (isMatte) 0x24 else 0x58
-      else -> if (isMatte) 0x22 else 0x4C
-    }
-    cache.chamferPaint.strokeWidth = 1.6.dp.toPx()
-    cache.chamferPaint.color = (chamferAlpha shl 24) or 0x00FFFFFF
+    cache.edgePaint.alpha = (exposure * 255f).roundToInt().coerceIn(0, 255)
 
     drawIntoCanvas { canvas ->
-      val nc = canvas.nativeCanvas
-      nc.drawPath(nativeHull, cache.edgePaint)
-      nc.save()
-      nc.clipPath(nativeHull)
-      nc.drawPath(nativeActiveRim, cache.chamferPaint)
-      nc.restore()
+      canvas.nativeCanvas.drawPath(nativeHull, cache.edgePaint)
+    }
+  }
+}
+
+private fun smoothstep01(x: Float): Float {
+  val t = x.coerceIn(0f, 1f)
+  return t * t * (3f - 2f * t)
+}
+
+// Light on the card's bevelled edge. The bevel is a real surface here: each point has a direction it faces, turns with the
+// card, and is bright only while it mirrors a fixed lamp up and to the left. So a turning card lights the edge that swings
+// toward you, strongest near the lamp, and the light travels off it again. The other edges stay dark.
+internal object CardRimLight {
+  const val CORNER_STEPS = 8
+  const val SIDE_STEPS = 10
+
+  // Lamp position relative to the card's centre, in card widths. +Y is down and -Z is toward the viewer.
+  private const val LAMP_X = -0.40f
+  private const val LAMP_Y = -0.62f
+  private const val LAMP_Z = -1.45f
+  private const val BEVEL = 0.70710677f
+
+  class Outline(val points: List<PerimeterPoint>, val normals: FloatArray)
+
+  // Straight sides get their own points, or the light could not fade along them.
+  fun buildOutline(width: Float, height: Float, cornerRadius: Float): Outline {
+    val hw = width * 0.5f
+    val hh = height * 0.5f
+    val r = cornerRadius.coerceIn(0f, minOf(hw, hh))
+    val points = ArrayList<PerimeterPoint>()
+    val normals = ArrayList<Float>()
+    val centers = arrayOf(floatArrayOf(hw - r, -hh + r), floatArrayOf(hw - r, hh - r), floatArrayOf(-hw + r, hh - r), floatArrayOf(-hw + r, -hh + r))
+
+    for (c in 0..3) {
+      val start = (c - 1) * PI.toFloat() * 0.5f
+      for (i in 0..CORNER_STEPS) {
+        val a = start + PI.toFloat() * 0.5f * i / CORNER_STEPS
+        points.add(PerimeterPoint(centers[c][0] + cos(a) * r, centers[c][1] + sin(a) * r))
+        normals.add(cos(a))
+        normals.add(sin(a))
+      }
+      val end = start + PI.toFloat() * 0.5f
+      val nx = cos(end)
+      val ny = sin(end)
+      val from = points.last()
+      val next = centers[(c + 1) % 4]
+      val to = PerimeterPoint(next[0] + nx * r, next[1] + ny * r)
+      for (i in 1 until SIDE_STEPS) {
+        val t = i.toFloat() / SIDE_STEPS
+        points.add(PerimeterPoint(from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t))
+        normals.add(nx)
+        normals.add(ny)
+      }
+    }
+    return Outline(points, normals.toFloatArray())
+  }
+
+  // How brightly the bevel at one point mirrors the lamp, 0..1.
+  fun glint(x: Float, y: Float, normalX: Float, normalY: Float, width: Float, isBack: Boolean, cosX: Float, sinX: Float, cosY: Float, sinY: Float, sharpness: Float): Float {
+    val faceZ = if (isBack) BEVEL else -BEVEL
+    val bx = normalX * BEVEL
+    val by = normalY * BEVEL
+    val nx = bx * cosY - faceZ * sinY
+    val nz1 = bx * sinY + faceZ * cosY
+    val ny = by * cosX - nz1 * sinX
+    val nz = by * sinX + nz1 * cosX
+
+    val px = x * cosY
+    val pz1 = x * sinY
+    val py = y * cosX - pz1 * sinX
+    val pz = y * sinX + pz1 * cosX
+
+    var lx = LAMP_X * width - px
+    var ly = LAMP_Y * width - py
+    var lz = LAMP_Z * width - pz
+    val lInv = 1f / max(sqrt(lx * lx + ly * ly + lz * lz), 1e-4f)
+    lx *= lInv
+    ly *= lInv
+    lz = lz * lInv - 1f
+    val hInv = 1f / max(sqrt(lx * lx + ly * ly + lz * lz), 1e-4f)
+    val facing = (nx * lx + ny * ly + nz * lz) * hInv
+    return if (facing <= 0f) 0f else facing.pow(sharpness)
+  }
+}
+
+private class RimLightCache {
+  var size: Size = Size.Zero
+  var outline: CardRimLight.Outline? = null
+  var rows: List<PerimeterPoint> = emptyList()
+  var localPts: FloatArray = FloatArray(0)
+  var centerPts: FloatArray = FloatArray(0)
+  var frontPts: FloatArray = FloatArray(0)
+  var backPts: FloatArray = FloatArray(0)
+  var colors: IntArray = IntArray(0)
+  var indices: ShortArray = ShortArray(0)
+  var distancePx: Float = 0f
+  val node: RenderNode = RenderNode("CardRimLightProbe")
+  val matrix: AndroidMatrix = AndroidMatrix()
+  val matrixValues: FloatArray = FloatArray(9)
+  val paint: AndroidPaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG)
+}
+
+// Drawn over the faces as a thin band that is clear at both sides, so it needs no antialiasing of its own.
+@Composable
+internal fun CardRimLightLayer(cornerRadius: Dp, thickness: Dp, isShowingBack: () -> Boolean, finish: CardFinish, poseProvider: () -> SlabPose, modifier: Modifier = Modifier) {
+  val cache = remember { RimLightCache() }
+
+  Canvas(modifier.fillMaxSize()) {
+    if (size.width <= 0f || size.height <= 0f) return@Canvas
+
+    val pose = poseProvider()
+    val normY = ((pose.rotationYDeg % 180f) + 180f) % 180f
+    val turn = abs(pose.rotationXDeg) + minOf(normY, 180f - normY)
+    // The resting face already draws its own quiet rim. This takes over from nothing as the card turns.
+    val exposure = smoothstep01((turn - 0.5f) / 22f)
+    if (exposure <= 0.004f) return@Canvas
+
+    if (cache.size != size) {
+      val insets = floatArrayOf(0.5f, 0.5.dp.toPx() + 1f, 1.5.dp.toPx() + 1f)
+      val rows = ArrayList<PerimeterPoint>()
+      for (inset in insets) {
+        rows.addAll(CardRimLight.buildOutline(size.width - inset * 2f, size.height - inset * 2f, cornerRadius.toPx() - inset).points)
+      }
+      cache.outline = CardRimLight.buildOutline(size.width, size.height, cornerRadius.toPx())
+      cache.rows = rows
+      cache.localPts = FloatArray(rows.size * 2) { if (it % 2 == 0) size.width * 0.5f + rows[it / 2].x else size.height * 0.5f + rows[it / 2].y }
+      cache.centerPts = FloatArray(rows.size * 2)
+      cache.frontPts = FloatArray(rows.size * 2)
+      cache.backPts = FloatArray(rows.size * 2)
+      cache.colors = IntArray(rows.size)
+      val n = rows.size / 3
+      cache.indices = ShortArray(n * 12)
+      var k = 0
+      for (row in 0..1) {
+        for (i in 0 until n) {
+          val a = row * n + i
+          val b = row * n + (i + 1) % n
+          for (v in intArrayOf(a, b, a + n, b, b + n, a + n)) cache.indices[k++] = v.toShort()
+        }
+      }
+      cache.distancePx = calibrateAndroidCameraDistancePx(cache.node, cache.matrix, cache.matrixValues, size.width, size.height, pose.cameraDistance)
+      cache.size = size
+    }
+
+    val outline = cache.outline ?: return@Canvas
+    val node = cache.node
+    node.setPosition(0, 0, size.width.roundToInt().coerceAtLeast(1), size.height.roundToInt().coerceAtLeast(1))
+    node.pivotX = size.width * 0.5f
+    node.pivotY = size.height * 0.5f
+    node.cameraDistance = pose.cameraDistance
+    node.rotationX = pose.rotationXDeg
+    node.rotationY = pose.rotationYDeg
+    node.scaleX = pose.scale
+    node.scaleY = pose.scale
+    node.getMatrix(cache.matrix)
+    cache.matrix.mapPoints(cache.centerPts, cache.localPts)
+    CardSlabProjection.computeSymmetric3DPerimeters(cache.rows, cache.centerPts, cache.frontPts, cache.backPts, thickness.toPx() * 0.5f, pose, cache.distancePx)
+
+    val sharpness: Float
+    val strength: Float
+    when (finish) {
+      CardFinish.SATIN_MATTE -> { sharpness = 9f; strength = 0.30f }
+      CardFinish.FROSTED_GLASS -> { sharpness = 12f; strength = 0.62f }
+      CardFinish.LIQUID_GLASS -> { sharpness = 26f; strength = 1f }
+      else -> { sharpness = 20f; strength = 0.85f }
+    }
+
+    val rx = pose.rotationXDeg * (PI.toFloat() / 180f)
+    val ry = pose.rotationYDeg * (PI.toFloat() / 180f)
+    val cosX = cos(rx)
+    val sinX = sin(rx)
+    val cosY = cos(ry)
+    val sinY = sin(ry)
+    val isBack = isShowingBack()
+    val n = outline.points.size
+    for (i in 0 until n) {
+      val point = outline.points[i]
+      val glint = CardRimLight.glint(point.x, point.y, outline.normals[i * 2], outline.normals[i * 2 + 1], size.width, isBack, cosX, sinX, cosY, sinY, sharpness)
+      val alpha = (glint * strength * exposure * 255f).roundToInt().coerceIn(0, 255)
+      cache.colors[i] = 0x00FFFFFF
+      cache.colors[n + i] = (alpha shl 24) or 0x00FFFFFF
+      cache.colors[n * 2 + i] = 0x00FFFFFF
+    }
+
+    val verts = if (isBack) cache.backPts else cache.frontPts
+    drawIntoCanvas { canvas ->
+      canvas.nativeCanvas.drawVertices(AndroidCanvas.VertexMode.TRIANGLES, verts.size, verts, 0, null, 0, cache.colors, 0, cache.indices, 0, cache.indices.size, cache.paint)
     }
   }
 }

@@ -41,6 +41,7 @@ class MainActivity : FragmentActivity() {
 
     applyFlagSecure(container.preferencesRepository.preferences.value.flagSecureEnabled)
     enableEdgeToEdge()
+    requestFastestRefreshRate()
 
     setContent {
       val preferences by container.preferencesRepository.preferences.collectAsStateWithLifecycle()
@@ -77,6 +78,17 @@ class MainActivity : FragmentActivity() {
         }
       }
     }
+  }
+
+  // Left alone, the system runs the app at 90 Hz even on a 120 Hz screen.
+  private fun requestFastestRefreshRate() {
+    val screen = display ?: return
+    val current = screen.mode
+    val fastest = screen.supportedModes
+      .filter { it.physicalWidth == current.physicalWidth && it.physicalHeight == current.physicalHeight }
+      .maxByOrNull { it.refreshRate }
+      ?: return
+    window.attributes = window.attributes.apply { preferredDisplayModeId = fastest.modeId }
   }
 
   private fun applyFlagSecure(enabled: Boolean) {

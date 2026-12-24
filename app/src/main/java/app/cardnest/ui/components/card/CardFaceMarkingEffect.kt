@@ -19,6 +19,7 @@ private const val CARD_UNIFIED_FACE_AGSL = CARD_SLAB_COMMON_AGSL + """
 uniform shader content;
 uniform float uDensity;
 uniform float uShowStripe;
+uniform float uPrintAmount;
 
 float3 applyMagneticStripe(float3 slabSrgb, SlabSample slab, float2 uv, float2 res) {
   float stripeTop = 0.098;
@@ -133,124 +134,147 @@ half4 main(float2 fragCoord) {
     slabSrgb = applyMagneticStripe(slabSrgb, slab, uv, res);
   }
 
-  half4 src = content.eval(fragCoord);
-  float cov = float(src.a);
-  // Premultiplied RGB selects marking mode: white (tone >= 0.5) = primary text/numerals,
-  // black (tone < 0.5) = network mark sharing the text's engraved material at calibrated local contrast.
-  float tone = (cov > 0.002) ? clamp(float(src.r) / cov, 0.0, 1.0) : 1.0;
+  float printAmt = clamp(uPrintAmount, 0.0, 1.0);
 
-  // Continuous 3D height field H = 1.0 on card slab, H = 0.0 inside laser-cut marking.
-  // Central differences compute the true surface normal across the 1-pixel cut edge.
-  float eps = max(1.0, 0.45 * uDensity);
-  float aL = float(content.eval(fragCoord - float2(eps, 0.0)).a);
-  float aR = float(content.eval(fragCoord + float2(eps, 0.0)).a);
-  float aU = float(content.eval(fragCoord - float2(0.0, eps)).a);
-  float aD = float(content.eval(fragCoord + float2(0.0, eps)).a);
+  float3 combined = slabSrgb;
+  if (printAmt > 0.001) {
+    half4 src = content.eval(fragCoord);
+    float cov = float(src.a);
+    // Premultiplied RGB selects marking mode: white (tone >= 0.5) = primary text/numerals,
+    // black (tone < 0.5) = network mark sharing the text's engraved material at calibrated local contrast.
+    float tone = (cov > 0.002) ? clamp(float(src.r) / cov, 0.0, 1.0) : 1.0;
 
-  float gx = (aL - aR) * 0.5; // dH/dx since H = 1 - a
-  float gy = (aU - aD) * 0.5; // dH/dy since H = 1 - a
-  float gradMag = length(float2(gx, gy));
+    // Continuous 3D height field H = 1.0 on card slab, H = 0.0 inside laser-cut marking.
+    // Central differences compute the true surface normal across the 1-pixel cut edge.
+    float eps = max(1.0, 0.45 * uDensity);
+    float aL = float(content.eval(fragCoord - float2(eps, 0.0)).a);
+    float aR = float(content.eval(fragCoord + float2(eps, 0.0)).a);
+    float aU = float(content.eval(fragCoord - float2(0.0, eps)).a);
+    float aD = float(content.eval(fragCoord + float2(0.0, eps)).a);
 
-  // Real 3D studio light vector driven live by phone tilt
-  float3 lightDir = normalize(float3(-0.22 + uTilt.x * 0.65, -0.52 + uTilt.y * 0.55, 0.82));
-  float3 halfVec = normalize(lightDir + float3(0.0, 0.0, 1.0));
+    float gx = (aL - aR) * 0.5; // dH/dx since H = 1 - a
+    float gy = (aU - aD) * 0.5; // dH/dy since H = 1 - a
+    float gradMag = length(float2(gx, gy));
 
-  float3 darkResult = slabSrgb;
-  if (uLightCard < 0.999) {
-    // 3D normal on the machined groove edge (flat (0,0,1) everywhere away from cut edges)
-    float3 grooveN = normalize(float3(-gx * 2.1, -gy * 2.1, 1.0));
-    float flatNdotL = max(lightDir.z, 0.001);
-    float relDiffuse = max(dot(grooveN, lightDir), 0.0) / flatNdotL;
-    float edgeMask = smoothstep(0.05, 0.42, gradMag);
+    // Real 3D studio light vector driven live by phone tilt
+    float3 lightDir = normalize(float3(-0.22 + uTilt.x * 0.65, -0.52 + uTilt.y * 0.55, 0.82));
+    float3 halfVec = normalize(lightDir + float3(0.0, 0.0, 1.0));
 
-    // Subtle specular gleam on the lower machined lip where the dark slab tilts toward light
-    float rimSpec = pow(max(dot(grooveN, halfVec), 0.0), 26.0) * edgeMask;
+    float3 darkResult = slabSrgb;
+    if (uLightCard < 0.999) {
+      // 3D normal on the machined groove edge (flat (0,0,1) everywhere away from cut edges)
+      float3 grooveN = normalize(float3(-gx * 2.1, -gy * 2.1, 1.0));
+      float flatNdotL = max(lightDir.z, 0.001);
+      float relDiffuse = max(dot(grooveN, lightDir), 0.0) / flatNdotL;
+      float edgeMask = smoothstep(0.05, 0.42, gradMag);
 
-    // Bend the dark slab's own lighting right at the microscopic laser cut lip:
-    // top lip shadows down into the cut (recessed cue); bottom lip catches a hairline specular gleam.
-    float3 shadedDarkSlab = slabSrgb * mix(1.0, clamp(relDiffuse, 0.58, 1.12), edgeMask * 0.82)
-      + float3(rimSpec * 0.24) * (1.0 - cov);
+      // Subtle specular gleam on the lower machined lip where the dark slab tilts toward light
+      float rimSpec = pow(max(dot(grooveN, halfVec), 0.0), 26.0) * edgeMask;
 
-    if (cov > 0.002) {
-      // Exposed micro-blasted satin titanium/silver floor inside the laser-cut channel:
-      // crisp high contrast, zero 2012 3-band bevel stripes, synced to slab beam & brush grain.
-      float broadLobe = exp(-5.5 * slab.beamCoord * slab.beamCoord);
-      float3 metalBase = mix(float3(0.80, 0.83, 0.88), max(uColor2, float3(0.55)), 0.08);
-      float3 floorLit = metalBase * (0.94 + 0.08 * slab.dome + 0.09 * broadLobe)
-        + float3(slab.brush * 0.032 + slab.grain * 0.024);
+      // Bend the dark slab's own lighting right at the microscopic laser cut lip:
+      // top lip shadows down into the cut (recessed cue); bottom lip catches a hairline specular gleam.
+      float3 shadedDarkSlab = slabSrgb * mix(1.0, clamp(relDiffuse, 0.58, 1.12), edgeMask * 0.82)
+        + float3(rimSpec * 0.24) * (1.0 - cov);
 
-      // Whisper-quiet upper groove self-shadowing strictly at the cut boundary (never a black bar)
-      float floorShade = mix(1.0, clamp(relDiffuse, 0.80, 1.06), edgeMask * 0.70);
-      float3 darkInk = clamp(floorLit * floorShade, 0.0, 1.0);
+      if (cov > 0.002) {
+        // Exposed micro-blasted satin titanium/silver floor inside the laser-cut channel:
+        // crisp high contrast, zero 2012 3-band bevel stripes, synced to slab beam & brush grain.
+        float broadLobe = exp(-5.5 * slab.beamCoord * slab.beamCoord);
+        float3 metalBase = mix(float3(0.80, 0.83, 0.88), max(uColor2, float3(0.55)), 0.08);
+        float3 floorLit = metalBase * (0.94 + 0.08 * slab.dome + 0.09 * broadLobe)
+          + float3(slab.brush * 0.032 + slab.grain * 0.024);
+
+        // Whisper-quiet upper groove self-shadowing strictly at the cut boundary (never a black bar)
+        float floorShade = mix(1.0, clamp(relDiffuse, 0.80, 1.06), edgeMask * 0.70);
+        float3 darkInk = clamp(floorLit * floorShade, 0.0, 1.0);
+        if (tone < 0.5) {
+          darkInk = networkFloor(slabSrgb, darkInk);
+        }
+
+        darkResult = mix(shadedDarkSlab, darkInk, cov);
+      } else {
+        darkResult = shadedDarkSlab;
+      }
+    }
+
+    float3 lightResult = slabSrgb;
+    if (uLightCard > 0.001 && cov > 0.002) {
+      // Restored grounded Light Engraved look (zero whitish outer halo, sculpted mineral charcoal)
+      float stepPx = max(1.0, 0.50 * uDensity);
+      float aUp = float(content.eval(fragCoord - float2(0.0, stepPx)).a);
+      float aDown = float(content.eval(fragCoord + float2(0.0, stepPx)).a);
+      float aLeft = float(content.eval(fragCoord - float2(stepPx * 0.8, 0.0)).a);
+      float aRight = float(content.eval(fragCoord + float2(stepPx * 0.8, 0.0)).a);
+
+      float rawTop = clamp((cov - aUp) * 1.75, 0.0, 1.0);
+      float rawBot = clamp((cov - aDown) * 1.65, 0.0, 1.0);
+      float rawLeft = clamp((cov - aLeft) * 1.10, 0.0, 1.0);
+      float rawRight = clamp((cov - aRight) * 1.10, 0.0, 1.0);
+
+      // Attenuate overlapping walls on thin strokes so contactless arcs and expiry stay clean
+      float topWall = max(0.0, rawTop - rawBot * 0.60);
+      float botWall = max(0.0, rawBot - rawTop * 0.60);
+      float leftWall = max(0.0, rawLeft - rawRight * 0.60);
+
+      float2 c = uv - float2(0.46 + uTilt.x * 0.42, 0.38 + uTilt.y * 0.30);
+      float dPrimary = c.x * 0.78 + c.y * 0.62;
+      float dSecondary = c.x * 0.42 - c.y * 0.90 + 0.16;
+      float floorSheen = clamp(
+        exp(-dPrimary * dPrimary * 7.5) * 0.55 +
+        exp(-(dPrimary - 0.05) * (dPrimary - 0.05) * 44.0) * 0.45 +
+        exp(-dSecondary * dSecondary * 14.0) * 0.35,
+        0.0,
+        1.0
+      );
+
+      float3 lightFloor = mix(float3(0.15, 0.17, 0.23), float3(0.32, 0.36, 0.46), floorSheen) + float3(slab.grain * 0.035);
+      float3 textCarved = lightFloor * (1.0 - clamp(topWall * 0.58 + leftWall * 0.22, 0.0, 0.72));
+      textCarved = mix(textCarved, float3(0.50, 0.55, 0.66), botWall * 0.40);
+
+      float3 lightInk = clamp(textCarved, 0.0, 1.0);
       if (tone < 0.5) {
-        darkInk = networkFloor(slabSrgb, darkInk);
+        lightInk = networkFloor(slabSrgb, lightInk);
       }
 
-      darkResult = mix(shadedDarkSlab, darkInk, cov);
-    } else {
-      darkResult = shadedDarkSlab;
-    }
-  }
-
-  float3 lightResult = slabSrgb;
-  if (uLightCard > 0.001 && cov > 0.002) {
-    // Restored grounded Light Engraved look (zero whitish outer halo, sculpted mineral charcoal)
-    float stepPx = max(1.0, 0.50 * uDensity);
-    float aUp = float(content.eval(fragCoord - float2(0.0, stepPx)).a);
-    float aDown = float(content.eval(fragCoord + float2(0.0, stepPx)).a);
-    float aLeft = float(content.eval(fragCoord - float2(stepPx * 0.8, 0.0)).a);
-    float aRight = float(content.eval(fragCoord + float2(stepPx * 0.8, 0.0)).a);
-
-    float rawTop = clamp((cov - aUp) * 1.75, 0.0, 1.0);
-    float rawBot = clamp((cov - aDown) * 1.65, 0.0, 1.0);
-    float rawLeft = clamp((cov - aLeft) * 1.10, 0.0, 1.0);
-    float rawRight = clamp((cov - aRight) * 1.10, 0.0, 1.0);
-
-    // Attenuate overlapping walls on thin strokes so contactless arcs and expiry stay clean
-    float topWall = max(0.0, rawTop - rawBot * 0.60);
-    float botWall = max(0.0, rawBot - rawTop * 0.60);
-    float leftWall = max(0.0, rawLeft - rawRight * 0.60);
-
-    float2 c = uv - float2(0.46 + uTilt.x * 0.42, 0.38 + uTilt.y * 0.30);
-    float dPrimary = c.x * 0.78 + c.y * 0.62;
-    float dSecondary = c.x * 0.42 - c.y * 0.90 + 0.16;
-    float floorSheen = clamp(
-      exp(-dPrimary * dPrimary * 7.5) * 0.55 +
-      exp(-(dPrimary - 0.05) * (dPrimary - 0.05) * 44.0) * 0.45 +
-      exp(-dSecondary * dSecondary * 14.0) * 0.35,
-      0.0,
-      1.0
-    );
-
-    float3 lightFloor = mix(float3(0.15, 0.17, 0.23), float3(0.32, 0.36, 0.46), floorSheen) + float3(slab.grain * 0.035);
-    float3 textCarved = lightFloor * (1.0 - clamp(topWall * 0.58 + leftWall * 0.22, 0.0, 0.72));
-    textCarved = mix(textCarved, float3(0.50, 0.55, 0.66), botWall * 0.40);
-
-    float3 lightInk = clamp(textCarved, 0.0, 1.0);
-    if (tone < 0.5) {
-      lightInk = networkFloor(slabSrgb, lightInk);
+      lightResult = mix(slabSrgb, lightInk, cov);
     }
 
-    lightResult = mix(slabSrgb, lightInk, cov);
-  }
-
-  float3 combined = mix(darkResult, lightResult, uLightCard);
-  if (slab.crystalCoat > 0.001 && cov > 0.002) {
-    combined += float3(slab.crystalCoat * 0.22 * cov);
+    float3 engraved = mix(darkResult, lightResult, uLightCard);
+    if (slab.crystalCoat > 0.001 && cov > 0.002) {
+      engraved += float3(slab.crystalCoat * 0.22 * cov);
+    }
+    combined = mix(slabSrgb, engraved, printAmt);
   }
 
   float3 finalSrgb = clamp(combined + float3(slab.rimGlow), 0.0, 1.0);
-  return half4(half3(finalSrgb), 1.0);
+  if (uRecessAlpha > 0.001) {
+    finalSrgb = mix(finalSrgb, uRecessColor, clamp(uRecessAlpha, 0.0, 1.0));
+  }
+  if (uBackShade > 0.001) {
+    finalSrgb *= (1.0 - clamp(uBackShade, 0.0, 1.0));
+  }
+  return half4(half3(finalSrgb * slab.coverage), half(slab.coverage));
 }
 """
 
 @Composable
-internal fun Modifier.cardUnifiedFaceSurface(state: CardShaderState, tiltProvider: () -> Offset, showStripe: Boolean = false, cornerRadius: Dp = 24.dp, liveColorsProvider: (() -> List<Color>?)? = null): Modifier {
+internal fun Modifier.cardUnifiedFaceSurface(
+  state: CardShaderState,
+  tiltProvider: () -> Offset,
+  showStripe: Boolean = false,
+  cornerRadius: Dp = 24.dp,
+  liveColorsProvider: (() -> List<Color>?)? = null,
+  pxScaleProvider: () -> Float = { 1f },
+  printAmountProvider: () -> Float = { 1f },
+  isVisibleProvider: () -> Boolean = { true },
+  driftAmountProvider: () -> Float = { 1f },
+): Modifier {
   val density = LocalDensity.current.density
   val shader = remember { RuntimeShader(CARD_UNIFIED_FACE_AGSL) }
 
   return graphicsLayer {
-    if (size.width <= 0f || size.height <= 0f) return@graphicsLayer
+    // A hidden face reads nothing that moves, so it does not redo this work every frame.
+    if (size.width <= 0f || size.height <= 0f || !isVisibleProvider()) return@graphicsLayer
 
     state.applyCommonUniforms(
       shader = shader,
@@ -259,11 +283,75 @@ internal fun Modifier.cardUnifiedFaceSurface(state: CardShaderState, tiltProvide
       cornerRadiusPx = cornerRadius.toPx(),
       tilt = tiltProvider(),
       liveColors = liveColorsProvider?.invoke(),
+      pxScale = pxScaleProvider(),
+      driftAmount = driftAmountProvider(),
     )
 
     shader.setFloatUniform("uDensity", density)
     shader.setFloatUniform("uShowStripe", if (showStripe) 1f else 0f)
+    shader.setFloatUniform("uPrintAmount", printAmountProvider().coerceIn(0f, 1f))
 
     renderEffect = RenderEffect.createRuntimeShaderEffect(shader, "content").asComposeRenderEffect()
   }
+}
+
+// Shared like staticSurfaceShader: each RenderEffect keeps its own copy of the uniforms.
+// A card with nothing to engrave right now draws the plain surface instead, which is far cheaper. Both come from the same
+// slab code, so changing over does not show. The content must hide itself while the amount is 0.
+private val staticFaceShader by lazy(LazyThreadSafetyMode.NONE) { RuntimeShader(CARD_UNIFIED_FACE_AGSL) }
+
+@Composable
+internal fun Modifier.staticCardUnifiedFaceSurface(
+  spec: CardSurfaceSpec,
+  tiltProvider: () -> Offset,
+  cornerRadius: Dp = 11.5.dp,
+  pxScaleProvider: () -> Float = { 1f },
+  printAmountProvider: () -> Float = { 1f },
+  recessAlphaProvider: () -> Float = { 0f },
+  recessColorProvider: () -> Color = { Color.Black },
+  backShadeProvider: () -> Float = { 0f },
+): Modifier {
+  val density = LocalDensity.current.density
+  val shader = staticFaceShader
+
+  return graphicsLayer {
+    if (size.width <= 0f || size.height <= 0f) return@graphicsLayer
+
+    val printAmount = printAmountProvider().coerceIn(0f, 1f)
+    if (printAmount <= 0.001f) {
+      renderEffect = null
+      return@graphicsLayer
+    }
+
+    val recessAlpha = recessAlphaProvider()
+    applyStaticCardSlabUniforms(
+      shader = shader,
+      spec = spec,
+      widthPx = size.width,
+      heightPx = size.height,
+      cornerRadiusPx = cornerRadius.toPx(),
+      tilt = tiltProvider(),
+      pxScale = pxScaleProvider(),
+      recessAlpha = recessAlpha,
+      recessColor = if (recessAlpha > 0f) recessColorProvider() else Color.Black,
+      backShade = backShadeProvider(),
+    )
+
+    shader.setFloatUniform("uDensity", density * 0.55f)
+    shader.setFloatUniform("uShowStripe", 0f)
+    shader.setFloatUniform("uPrintAmount", printAmount)
+
+    renderEffect = RenderEffect.createRuntimeShaderEffect(shader, "content").asComposeRenderEffect()
+  }.then(
+    Modifier.staticCardShaderSurface(
+      spec = spec,
+      tiltProvider = tiltProvider,
+      cornerRadius = cornerRadius,
+      pxScaleProvider = pxScaleProvider,
+      recessAlphaProvider = recessAlphaProvider,
+      recessColorProvider = recessColorProvider,
+      backShadeProvider = backShadeProvider,
+      isVisibleProvider = { printAmountProvider() <= 0.001f },
+    ),
+  )
 }

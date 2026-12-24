@@ -16,6 +16,10 @@ Aim for Apple-level curation: make it hard to create an ugly card, and let restr
 - **Custom slabs**: Cards render via Compose + AGSL shaders with real 3D slab depth and tilt-responsive lighting. Finishes act as physical surfaces reacting to light, not flat graphic overlays.
 - **Clean front face**: Omit EMV chip and cardholder name on the front (cardholder lives on the back and Detail screen); keep notes off the card face entirely.
 - **Stable digit slots**: Card numbers, expiry, CVV, and PIN use tabular numerals in fixed-width slots so masking/unmasking animates only the hidden characters without shifting trailing digits.
+- **No outlines**: Never mark a selected card or stack with a border or rim. Show selection through size, spread, and position.
+- **Preset strip and grid**: Swiping up opens the strip into a page of eight. The thumbnail fades to a trace that marks where the hero will land.
+- **Hold-to-Fold**: Holding the strip, grid, or rail folds every family into a stack. The pointed stack grows upward from the shared baseline while its back cards swing across; the others keep their resting shape.
+- **Light cards**: One soft shadow that ends before the buttons, plus a faint sheen on the lower edge.
 - **Hardware haptics**: Use `CardNestHaptics` (not stock `HapticFeedbackType.TextHandleMove`) and feel-test on the Oppo Find X9. ColorOS hides `VibratorInfo` primitives and amplitude control, so `CardNestHaptics.kt` routes short `createOneShot` pulses to O-Haptics micro-ticks.
 
 ## Open Design Areas

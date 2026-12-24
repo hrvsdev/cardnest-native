@@ -1,11 +1,11 @@
 package app.cardnest.ui.components.card
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -37,18 +36,19 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.lerp as lerpOffset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
@@ -60,6 +60,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
@@ -82,10 +83,12 @@ import kotlinx.coroutines.launch
 
 private const val CARD_ASPECT_RATIO = 1.586f
 private const val SECRET_AUTO_HIDE_MS = 15_000L
+private const val BACK_FACE_BUILD_DELAY_MS = 450L
+
 private val CARD_CORNER_RADIUS = 22.dp
 
 @Composable
-fun PaymentCard(card: CardRecord, isMasked: Boolean, isFlipped: Boolean, modifier: Modifier = Modifier, surfaceSpec: CardSurfaceSpec = remember(card.appearance) { CardPresets.resolve(card.appearance) }, tiltProvider: () -> Offset = { Offset.Zero }, liveColorsProvider: (() -> List<Color>?)? = null, snapToken: Int = 0, animateSurface: Boolean = true, onFlipToggle: (() -> Unit)? = null) {
+fun PaymentCard(card: CardRecord, isMasked: Boolean, isFlipped: Boolean, modifier: Modifier = Modifier, surfaceSpec: CardSurfaceSpec = remember(card.appearance) { CardPresets.resolve(card.appearance) }, tiltProvider: () -> Offset = { Offset.Zero }, liveColorsProvider: (() -> List<Color>?)? = null, snapToken: Int = 0, animateSurface: Boolean = true, pxScaleProvider: () -> Float = { 1f }, dockProgressProvider: () -> Float = { 0f }, dockTiltProvider: () -> Offset = { Offset.Zero }, flipAngle: Animatable<Float, AnimationVector1D> = remember { Animatable(if (isFlipped) 180f else 0f) }, onFlipToggle: (() -> Unit)? = null) {
   val density = LocalDensity.current.density
   val haptics = LocalHapticFeedback.current
   val cardHaptics = rememberCardNestHaptics()
@@ -93,7 +96,6 @@ fun PaymentCard(card: CardRecord, isMasked: Boolean, isFlipped: Boolean, modifie
   val currentOnFlipToggle by rememberUpdatedState(onFlipToggle)
   val currentIsFlipped by rememberUpdatedState(isFlipped)
 
-  val flipAngle = remember { Animatable(if (isFlipped) 180f else 0f) }
   val dragTiltX = remember { Animatable(0f) }
   val dragTiltY = remember { Animatable(0f) }
   var isDragging by remember { mutableStateOf(false) }
@@ -117,6 +119,15 @@ fun PaymentCard(card: CardRecord, isMasked: Boolean, isFlipped: Boolean, modifie
     derivedStateOf {
       val normalized = ((flipAngle.value % 360f) + 360f) % 360f
       normalized in 90f..270f
+    }
+  }
+
+  // The back is built shortly after the card appears and then kept, so turning the card never builds a face halfway round.
+  var isBackBuilt by remember { mutableStateOf(isFlipped) }
+  LaunchedEffect(isFlipped) {
+    if (!isBackBuilt) {
+      if (!isFlipped) delay(BACK_FACE_BUILD_DELAY_MS)
+      isBackBuilt = true
     }
   }
 
@@ -144,23 +155,14 @@ fun PaymentCard(card: CardRecord, isMasked: Boolean, isFlipped: Boolean, modifie
     }
   }
 
-  val cardShape = RoundedCornerShape(CARD_CORNER_RADIUS)
-
-  val rimHighlight = Brush.linearGradient(
-    colors = listOf(
-      Color.White.copy(alpha = if (surfaceSpec.useDarkInk) 0.36f else 0.16f),
-      Color.White.copy(alpha = 0.04f),
-      Color.Black.copy(alpha = if (surfaceSpec.useDarkInk) 0.08f else 0.18f),
-    ),
-  )
-
   val combinedTiltProvider: () -> Offset = {
     val sensor = tiltProvider()
     val flipRad = (flipAngle.value / 180f) * PI.toFloat()
-    Offset(
+    val freeTilt = Offset(
       x = (sensor.x + dragTiltX.value + sin(flipRad) * 0.42f).coerceIn(-1.2f, 1.2f),
       y = (sensor.y + dragTiltY.value).coerceIn(-1.2f, 1.2f),
     )
+    lerpOffset(freeTilt, dockTiltProvider(), dockProgressProvider())
   }
 
   val flipClickModifier = if (onFlipToggle != null) {
@@ -179,6 +181,7 @@ fun PaymentCard(card: CardRecord, isMasked: Boolean, isFlipped: Boolean, modifie
       detectDragGestures(
         onDragStart = {
           isDragging = true
+          isBackBuilt = true
           dragStartAngle = flipAngle.value
           dragAccumX = 0f
           dragAccumY = 0f
@@ -237,8 +240,6 @@ fun PaymentCard(card: CardRecord, isMasked: Boolean, isFlipped: Boolean, modifie
     Modifier
   }
 
-  val shadowAmbient = Color.Black.copy(alpha = if (surfaceSpec.useDarkInk) 0.20f else 0.48f)
-  val shadowSpot = Color.Black.copy(alpha = if (surfaceSpec.useDarkInk) 0.28f else 0.60f)
   val thicknessPx = with(LocalDensity.current) { CARD_SLAB_THICKNESS.toPx() }
 
   val poseProvider: () -> SlabPose = {
@@ -248,9 +249,10 @@ fun PaymentCard(card: CardRecord, isMasked: Boolean, isFlipped: Boolean, modifie
     val midFlipDip = 1f - 0.05f * abs(sin(swingRad))
     val restWeight = (1f - abs(sin(swingRad))).coerceIn(0f, 1f)
 
+    val free = 1f - dockProgressProvider()
     SlabPose(
-      rotationXDeg = -(tilt.y * 4.8f) - (dragTiltY.value * 11.5f),
-      rotationYDeg = flip + (tilt.x * 5.2f * restWeight),
+      rotationXDeg = (-(tilt.y * 4.8f) - (dragTiltY.value * 11.5f)) * free,
+      rotationYDeg = flip + (tilt.x * 5.2f * restWeight * free),
       scale = midFlipDip,
       cameraDistance = CARD_CAMERA_DISTANCE_FACTOR * density,
     )
@@ -262,27 +264,21 @@ fun PaymentCard(card: CardRecord, isMasked: Boolean, isFlipped: Boolean, modifie
     .then(gestureModifier)
     .then(flipClickModifier)
 
-  val shadowLayerModifier = Modifier
-    .fillMaxSize()
-    .graphicsLayer {
-      val pose = poseProvider()
-      val backmostZ = if (isShowingBack) -thicknessPx * 0.5f else thicknessPx * 0.5f
-      val shadowTransform = CardSlabProjection.computeFaceTransform(backmostZ, pose)
-
-      rotationX = pose.rotationXDeg
-      rotationY = pose.rotationYDeg
-      scaleX = shadowTransform.scale
-      scaleY = shadowTransform.scale
-      translationX = shadowTransform.translationX
-      translationY = shadowTransform.translationY
-      cameraDistance = pose.cameraDistance
-    }
-    .shadow(22.dp, cardShape, clip = false, ambientColor = shadowAmbient, spotColor = shadowSpot)
+  val shaderState = rememberCardShaderState(
+    spec = surfaceSpec,
+    animateTime = animateSurface,
+    morphTransitions = true,
+    snapToken = snapToken,
+  )
 
   val activeFaceModifier = Modifier
     .fillMaxSize()
     .graphicsLayer {
       val pose = poseProvider()
+      // Draw the face flat into its own texture, then turn the texture. Run through a steep perspective, the face shader
+      // needs a huge work area: the renderer stalls for up to 200ms and leaves the face out near edge-on.
+      compositingStrategy = CompositingStrategy.Offscreen
+
       val activeFaceZ = if (isShowingBack) thicknessPx * 0.5f else -thicknessPx * 0.5f
       val faceTransform = CardSlabProjection.computeFaceTransform(activeFaceZ, pose)
 
@@ -294,18 +290,16 @@ fun PaymentCard(card: CardRecord, isMasked: Boolean, isFlipped: Boolean, modifie
       translationY = faceTransform.translationY
       cameraDistance = pose.cameraDistance
     }
-    .clip(cardShape)
 
-  val shaderState = rememberCardShaderState(
-    spec = surfaceSpec,
-    animateTime = animateSurface,
-    morphTransitions = true,
-    snapToken = snapToken,
-  )
-
-  val faceShellModifier = Modifier
+  // The hidden face stays recorded but is transparent and parked far away, so it costs no GPU time and takes no touches.
+  fun faceShellModifier(isBack: Boolean) = Modifier
     .fillMaxSize()
-    .graphicsLayer { rotationY = if (isShowingBack) 180f else 0f }
+    .graphicsLayer {
+      val isHidden = isShowingBack != isBack
+      alpha = if (isHidden) 0f else 1f
+      translationX = if (isHidden) -size.width * 20f else 0f
+      rotationY = if (isBack) 180f else 0f
+    }
 
   val unifiedFrontModifier = Modifier
     .fillMaxSize()
@@ -315,6 +309,9 @@ fun PaymentCard(card: CardRecord, isMasked: Boolean, isFlipped: Boolean, modifie
       showStripe = false,
       cornerRadius = CARD_CORNER_RADIUS,
       liveColorsProvider = liveColorsProvider,
+      isVisibleProvider = { !isShowingBack },
+      pxScaleProvider = pxScaleProvider,
+      driftAmountProvider = { 1f - dockProgressProvider() },
     )
 
   val unifiedBackModifier = Modifier
@@ -325,34 +322,35 @@ fun PaymentCard(card: CardRecord, isMasked: Boolean, isFlipped: Boolean, modifie
       showStripe = true,
       cornerRadius = CARD_CORNER_RADIUS,
       liveColorsProvider = liveColorsProvider,
+      isVisibleProvider = { isShowingBack },
+      pxScaleProvider = pxScaleProvider,
+      driftAmountProvider = { 1f - dockProgressProvider() },
     )
 
   Box(outerCardModifier) {
-    // 1. Cast shadow sits strictly underneath the back-most slab plane so it never muddies the 3D edge.
-    Box(shadowLayerModifier)
-
-    // 2. True perspective-projected 3D machined edge wall connecting front and back perimeters.
+    // 1. True perspective-projected 3D machined edge wall connecting front and back perimeters.
     CardSlabEdgeLayer(
       cornerRadius = CARD_CORNER_RADIUS,
       thickness = CARD_SLAB_THICKNESS,
-      isShowingBack = isShowingBack,
       surfaceSpec = surfaceSpec,
       poseProvider = poseProvider,
       tiltProvider = combinedTiltProvider,
-      liveColorsProvider = liveColorsProvider,
+      liveColorsProvider = { liveColorsProvider?.invoke() ?: shaderState.currentColors() },
     )
 
-    // 3. Active front or back card face locked seamlessly onto its exact Z-offset plane.
+    // 2. Front and back faces locked seamlessly onto the active Z-offset plane.
     Box(activeFaceModifier) {
-      Box(faceShellModifier) {
-        if (!isShowingBack) {
-          Box(unifiedFrontModifier) {
-            CardFrontFace(
-              card = card,
-              isMasked = isMasked,
-            )
-          }
-        } else {
+      Box(faceShellModifier(isBack = false)) {
+        Box(unifiedFrontModifier) {
+          CardFrontFace(
+            card = card,
+            isMasked = isMasked,
+          )
+        }
+      }
+
+      if (isBackBuilt) {
+        Box(faceShellModifier(isBack = true)) {
           Box(unifiedBackModifier) {
             key(card.id) {
               CardBackFace(
@@ -371,25 +369,46 @@ fun PaymentCard(card: CardRecord, isMasked: Boolean, isFlipped: Boolean, modifie
             }
           }
         }
-
-        // Fade out the thin 2D rim stroke as the card rotates into 3D so the face flows seamlessly
-        // into the extruded edge wall with zero whitish double-card seam.
-        Box(
-          Modifier
-            .fillMaxSize()
-            .graphicsLayer {
-              val swing = abs(sin((flipAngle.value / 180f) * PI.toFloat()))
-              alpha = (1f - swing * 1.4f).coerceIn(0f, 1f)
-            }
-            .border(0.75.dp, rimHighlight, cardShape),
-        )
       }
     }
+
+    // 3. Lamp light on whichever bevelled edge turns toward it.
+    CardRimLightLayer(
+      cornerRadius = CARD_CORNER_RADIUS,
+      thickness = CARD_SLAB_THICKNESS,
+      isShowingBack = { isShowingBack },
+      finish = surfaceSpec.finish,
+      poseProvider = poseProvider,
+    )
+  }
+}
+
+/**
+ * The front face at thumbnail size: laid out at the full card's width and scaled only when drawn. Type measured at a
+ * smaller size rounds differently, which doubles the text while the hero crossfades into its gallery slot.
+ */
+@Composable
+internal fun CardFrontFaceThumbnail(card: CardRecord, isMasked: Boolean, referenceWidth: Dp) {
+  Box(
+    Modifier.layout { measurable, constraints ->
+      val refWidth = referenceWidth.roundToPx()
+      val scale = constraints.maxWidth / refWidth.toFloat()
+      val placeable = measurable.measure(Constraints.fixed(refWidth, (constraints.maxHeight / scale).roundToInt()))
+      layout(constraints.maxWidth, constraints.maxHeight) {
+        placeable.placeWithLayer(0, 0) {
+          scaleX = scale
+          scaleY = scale
+          transformOrigin = TransformOrigin(0f, 0f)
+        }
+      }
+    },
+  ) {
+    CardFrontFace(card = card, isMasked = isMasked)
   }
 }
 
 @Composable
-private fun CardFrontFace(card: CardRecord, isMasked: Boolean) {
+internal fun CardFrontFace(card: CardRecord, isMasked: Boolean) {
   val markPrimary = Color.White
   val markContactless = Color.White.copy(alpha = 0.86f)
   val markSecondary = Color.White.copy(alpha = 0.80f)
@@ -492,7 +511,7 @@ private fun FixedSlotCardNumber(rawNumber: String, network: CardNetwork, isMaske
     val totalGapPx = groupGapPx * (groups.size - 1).coerceAtLeast(0)
 
     val fontSize = remember(totalDigits, maxWidthPx) {
-      val candidates = listOf(21.sp, 19.5.sp, 18.sp, 16.5.sp, 15.sp)
+      val candidates = listOf(21f, 19.5f, 18f, 16.5f, 15f).map { it.sp }
       candidates.firstOrNull { size ->
         val sampleWidth = textMeasurer.measure(
           text = "8",

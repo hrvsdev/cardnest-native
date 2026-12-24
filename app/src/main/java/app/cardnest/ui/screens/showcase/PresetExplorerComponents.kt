@@ -1,14 +1,20 @@
 package app.cardnest.ui.screens.showcase
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.SpringSpec
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -18,35 +24,47 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.systemGestureExclusion
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateSetOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.input.pointer.util.addPointerInputChange
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalViewConfiguration
@@ -54,28 +72,41 @@ import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import app.cardnest.domain.model.CardRecord
 import app.cardnest.ui.components.card.CardColorRecipe
+import app.cardnest.ui.components.card.CardFrontFaceThumbnail
 import app.cardnest.ui.components.card.CardPreset
 import app.cardnest.ui.components.card.CardPresets
+import app.cardnest.ui.components.card.CardSurfaceSpec
 import app.cardnest.ui.components.card.PresetCollection
-import app.cardnest.ui.components.card.finishSpecimenSurface
+import app.cardnest.ui.components.card.staticCardUnifiedFaceSurface
 import app.cardnest.ui.motion.CardNestHaptics
 import app.cardnest.ui.theme.CardFonts
 import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.roundToInt
 import kotlin.math.sign
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 internal data class FamilySpan(
@@ -84,6 +115,7 @@ internal data class FamilySpan(
   val endIdx: Int,
 ) {
   val count: Int get() = endIdx - startIdx + 1
+  val centerIdx: Float get() = (startIdx + endIdx) * 0.5f
 }
 
 internal data class StackedCardPose(
@@ -101,30 +133,199 @@ internal data class StackedCardPose(
   val visible: Boolean,
 )
 
+internal data class ExpandedGridGeometry(
+  val cardWidthDp: Float,
+  val cardHeightDp: Float,
+  val gapDp: Float,
+  val pagePitchDp: Float,
+  val upperHeightDp: Float,
+) {
+  val gridHeightDp: Float get() = cardHeightDp * 4f + gapDp * 3f
+
+  fun slotCenterXDp(localIdx: Int): Float {
+    val col = localIdx % 2
+    val halfPitch = (cardWidthDp + gapDp) * 0.5f
+    return if (col == 0) -halfPitch else halfPitch
+  }
+
+  fun slotCenterYFromBottomDp(localIdx: Int): Float {
+    val row = (localIdx / 2).coerceIn(0, 3)
+    val gridCenterY = upperHeightDp * 0.5f
+    val row0CenterY = gridCenterY + gridHeightDp * 0.5f - cardHeightDp * 0.5f
+    return row0CenterY - row * (cardHeightDp + gapDp)
+  }
+
+  companion object {
+    const val CARD_ASPECT_RATIO = 1.586f
+    const val HORIZONTAL_MARGIN_DP = 20f
+    const val EQUAL_GAP_DP = 14f
+    const val VERTICAL_PADDING_DP = 24f
+
+    fun compute(stageWidthDp: Float, expandedUpperHeightDp: Float): ExpandedGridGeometry {
+      val widthDrivenCardW = ((stageWidthDp - HORIZONTAL_MARGIN_DP * 2f - EQUAL_GAP_DP) * 0.5f).coerceAtLeast(110f)
+      val maxRowHeight = ((expandedUpperHeightDp - VERTICAL_PADDING_DP - EQUAL_GAP_DP * 3f) / 4f).coerceAtLeast(68f)
+      val heightDrivenCardW = maxRowHeight * CARD_ASPECT_RATIO
+      val cardW = minOf(widthDrivenCardW, heightDrivenCardW)
+      val cardH = cardW / CARD_ASPECT_RATIO
+      val pagePitch = (stageWidthDp - 16f).coerceAtLeast(cardW * 2f + EQUAL_GAP_DP + 20f)
+      return ExpandedGridGeometry(
+        cardWidthDp = cardW,
+        cardHeightDp = cardH,
+        gapDp = EQUAL_GAP_DP,
+        pagePitchDp = pagePitch,
+        upperHeightDp = expandedUpperHeightDp,
+      )
+    }
+  }
+}
+
+internal data class GalleryCardPose(
+  val xDp: Float,
+  val yFromBottomDp: Float,
+  val rotationDeg: Float,
+  val scale: Float,
+  val zIndex: Float,
+  val focusProx: Float,
+  val foldAmount: Float,
+  val recessAlphaFactor: Float,
+  val familyIdx: Int,
+  val sideSign: Float,
+  val stackDepth: Int,
+  val backCardShade: Float,
+  val alpha: Float,
+  val visible: Boolean,
+  // 0 = whole, 1 = paled to a trace, while the hero is on its way to it.
+  val fade: Float = 0f,
+  val shadow: Float = 1f,
+)
+
+internal class PresetStageBoundsHolder {
+  var centerX: Float = 0f
+  var bottomY: Float = 0f
+  var widthPx: Float = 0f
+  var stageTopInRootY: Float = 0f
+
+  var hasBounds: Boolean = false
+
+  var heroRest: HandoverPose = HandoverPose(0f, 0f, 0f)
+  var dockTopInRootY: Float = 0f
+
+  fun slotPose(geometry: ExpandedGridGeometry, localIdx: Int, density: Float, dirSign: Float): HandoverPose = HandoverPose(
+    centerX = centerX + geometry.slotCenterXDp(localIdx) * density * dirSign,
+    centerY = bottomY - geometry.slotCenterYFromBottomDp(localIdx) * density,
+    width = geometry.cardWidthDp * density,
+  )
+
+  fun heroPose(motion: OpenMotion, slot: HandoverPose, density: Float, p: Float): HandoverPose = when (motion) {
+    OpenMotion.SEAT -> OpeningMath.seatHero(heroRest, OpeningMath.seatTray(centerX, bottomY - StackedDeckMath.COMPACT_ANCHOR_Y_FROM_BOTTOM_DP * density, slot, p), p)
+    OpenMotion.COVER -> heroRest
+  }
+
+  // The selected thumbnail's own path, where it differs from its neighbours'.
+  fun thumbnailPose(motion: OpenMotion, open: GalleryCardPose, compact: StackedCardPose, geometry: ExpandedGridGeometry, localIdx: Int, density: Float, dirSign: Float, p: Float): GalleryCardPose {
+    if (motion == OpenMotion.COVER || !hasBounds || p <= 0.0005f || p >= 0.9995f) return open
+    val fade = OpeningMath.thumbnailFade(motion, p)
+    val shadow = OpeningMath.thumbnailShadow(p)
+    val slot = slotPose(geometry, localIdx, density, dirSign)
+    val strip = HandoverPose(
+      centerX = centerX + compact.xDp * density * dirSign,
+      centerY = bottomY - (StackedDeckMath.COMPACT_ANCHOR_Y_FROM_BOTTOM_DP - compact.yDp) * density,
+      width = compact.scale * StackedDeckMath.BASE_CARD_WIDTH_DP * density,
+    )
+    val at = if (p >= OpeningMath.SEAT_AT) {
+      heroPose(motion, slot, density, p)
+    } else {
+      OpeningMath.seatTray(strip.centerX, strip.centerY, slot, p).copy(width = OpeningMath.seatTrayWidth(strip.width, slot.width, p))
+    }
+    return atPose(open, at, geometry, density, dirSign).copy(fade = fade, shadow = shadow)
+  }
+
+  private fun atPose(open: GalleryCardPose, at: HandoverPose, geometry: ExpandedGridGeometry, density: Float, dirSign: Float): GalleryCardPose = open.copy(
+    xDp = (at.centerX - centerX) / density * dirSign,
+    yFromBottomDp = (bottomY - at.centerY) / density,
+    scale = at.width / (geometry.cardWidthDp * density),
+    rotationDeg = 0f,
+    focusProx = 1f,
+    recessAlphaFactor = 0f,
+    alpha = 1f,
+    visible = true,
+  )
+}
+
 internal object StackedDeckMath {
-  // ISO 7810 ID-1 (1.585:1) physical card ratios scaled for visual parity with Finish medallions on 411dp phones.
+  // The rising dock covers the hero, which sinks back a little on the way.
+  fun coveredHeroScale(p: Float): Float = 1f - 0.06f * smoothstep(p)
+
+  // One tilt formula for a card in the strip, in the grid, and between them.
+  fun cardTilt(phoneTilt: Offset, localIdx: Int, focusProx: Float, p: Float, onVisiblePage: Boolean): Offset {
+    val compactWeight = 0.32f + 0.36f * focusProx
+    val expandedWeight = if (onVisiblePage) 0.45f else 0f
+    val weight = lerpF(compactWeight, expandedWeight, p)
+    val slotX = (localIdx % 2 - 0.5f) * 0.12f * p
+    val slotY = (localIdx / 2 - 1.5f) * 0.045f * p
+    return Offset(
+      x = (slotX + phoneTilt.x * weight).coerceIn(-0.85f, 0.85f),
+      y = (-0.10f * focusProx * (1f - p) + slotY + phoneTilt.y * weight).coerceIn(-0.85f, 0.85f),
+    )
+  }
+
+  // A selected face and its name label share one line of the card, so they trade places without overlapping.
+  fun printAlpha(selection: Float): Float = smoothstep((selection - 0.22f) / 0.78f)
+
+  fun nameAlpha(selection: Float): Float = 1f - smoothstep(selection / 0.55f)
+
+  // Compact deck geometry (preserved cleanly from committed 57115d0).
   const val BASE_CARD_WIDTH_DP = 84f
   const val BASE_CARD_HEIGHT_DP = 53f
-  const val OPEN_STEP_DP = 106f // 12dp breathing gap between 104dp focused card and 84dp neighbor
-  const val FIRST_DECK_STEP_DP = 108f // 17dp front gap / ~12dp fanned clearance from focused card
-  const val FOLDED_DECK_STEP_DP = 92f // Keeps 2nd adjacent folded deck peeking ~44.5dp on 411dp screens
-  const val UNFOLD_WINDOW = 1.0f // Neighboring families stay 100% folded at rest on boundary cards
-  const val DEAL_FULL_RADIUS = 2.1f // Internal gaps within 2.1 cards of focus are fully open
-  const val DEAL_TAPER_SPAN = 1.0f // Outer off-screen gaps taper closed so 9-card families deal calmly without whipping outer decks
-  const val FOCUS_SCALE = 104f / BASE_CARD_WIDTH_DP // 84x53 -> 104x65.6 dp centered
-  const val FOLDED_FRONT_SCALE = 78f / BASE_CARD_WIDTH_DP // 84x53 -> 78x49.2 dp folded deck front
+  const val COMPACT_ANCHOR_Y_FROM_BOTTOM_DP = 47f
+  const val OPEN_STEP_DP = 106f
+  const val FIRST_DECK_STEP_DP = 111f
+  const val FOLDED_DECK_STEP_DP = 97f
+  const val UNFOLD_WINDOW = 1.0f
+  const val DEAL_FULL_RADIUS = 2.1f
+  const val DEAL_TAPER_SPAN = 1.0f
+  const val FOCUS_SCALE = 104f / BASE_CARD_WIDTH_DP
+  const val FOLDED_FRONT_SCALE = 78f / BASE_CARD_WIDTH_DP
 
-  // Uniform finger travel per preset on the rail (no extra force at group boundaries), with a subtle visual tick gap.
+  // Hold-to-fold family scrubber constants (smooth 1:1 hard-clamped scrubbing across 0..7 with all 64 ticks preserved).
+  const val HOLD_FOLD_DELAY_MS = 240L
+  const val HOLD_FOLD_DECK_STEP_DP = 88f
+  const val OVERVIEW_DECK_SCALE = 0.87f
+  const val OVERVIEW_DECK_GROWTH = 0.06f
+  const val DECK_GROWTH = 0.08f
+
+  // How far the back cards of a resting grid deck stick out above the front one.
+  const val OVERVIEW_DECK_PEEK_DP = 8.3f
+  const val OVERVIEW_ROW_STRETCH_DP = 2.8f
+  const val OVERVIEW_DECK_DROP_DP = 4f
+
+  const val HOLD_FOLD_RAIL_STEP_DP = 44f
+  const val HOLD_FOLD_VISUAL_PITCH_DP = 78f
+
+  // Continuous 64-tick ruler rail constants.
   const val RAIL_DRAG_STEP_DP = 16.5f
+  const val RAIL_EXPANDED_FAMILY_STEP_DP = 54f
   const val RAIL_PRESET_STEP_DP = 16f
-  const val RAIL_FAMILY_EXTRA_DP = 5f
   const val RAIL_FLICK_DEADZONE_DP_PER_SEC = 340f
   const val RAIL_FLICK_GAIN = 0.095f
   const val RAIL_FLICK_MAX_PRESETS = 10f
   const val LABEL_PITCH_DP = 106f
   const val LABEL_FADE_START_DP = 128f
   const val LABEL_FADE_END_DP = 176f
+  const val HOLD_FOLD_LABEL_FADE_START_DP = 152f
+  const val HOLD_FOLD_LABEL_FADE_END_DP = 198f
   const val LABEL_HIT_MAX_DIST_DP = 48f
+  const val EXPAND_VERTICAL_SLOPE = 1.7f
+
+  // Expanded Presets dock chrome budget below the card grid (4dp gap + 58dp rail + 8dp column pad).
+  const val STAGE_RAIL_AND_CHROME_DP = 70f
+
+  private fun smoothstep(x: Float): Float {
+    val t = x.coerceIn(0f, 1f)
+    return t * t * (3f - 2f * t)
+  }
+
+  private fun lerpF(a: Float, b: Float, t: Float): Float = a + (b - a) * t
 
   fun computeFamilySpans(presets: List<CardPreset>): List<FamilySpan> {
     if (presets.isEmpty()) return emptyList()
@@ -139,97 +340,232 @@ internal object StackedDeckMath {
     return spans
   }
 
-  fun familyOpenness(span: FamilySpan, u: Float): Float {
-    val dist = when {
+  fun familyIndexForPreset(spans: List<FamilySpan>, presetIdx: Int): Int {
+    for (f in spans.indices) {
+      if (presetIdx in spans[f].startIdx..spans[f].endIdx) return f
+    }
+    return 0
+  }
+
+  // Directly derives the centered rail label coordinate from continuous scrollIndex (zero lagging spring!):
+  // - Dead-centered on `f` for every preset inside family `f`.
+  // - Smoothly slides `f -> f + 1` only across the single 1-preset boundary between families.
+  fun compactLabelPositionForScroll(spans: List<FamilySpan>, u: Float): Float {
+    if (spans.isEmpty()) return 0f
+    if (u <= spans.first().endIdx) return 0f
+    if (u >= spans.last().startIdx) return spans.lastIndex.toFloat()
+    for (f in spans.indices) {
+      val s = spans[f]
+      if (u <= s.endIdx) return f.toFloat()
+      if (f < spans.lastIndex) {
+        val nextStart = spans[f + 1].startIdx
+        if (u < nextStart) {
+          val t = ((u - s.endIdx) / (nextStart - s.endIdx).toFloat()).coerceIn(0f, 1f)
+          return f + smoothstep(t)
+        }
+      }
+    }
+    return spans.lastIndex.toFloat()
+  }
+
+  // Family labels rest centered, so a fast swipe would make them jump a whole label at each family edge. In travel they
+  // glide evenly instead, passing each family's middle exactly under the needle.
+  fun travelLabelPosition(spans: List<FamilySpan>, u: Float): Float {
+    if (spans.isEmpty()) return 0f
+    if (u <= spans.first().centerIdx) return 0f
+    if (u >= spans.last().centerIdx) return spans.lastIndex.toFloat()
+    val lo = spans.indexOfLast { it.centerIdx <= u }.coerceIn(0, spans.lastIndex - 1)
+    return lo + (u - spans[lo].centerIdx) / (spans[lo + 1].centerIdx - spans[lo].centerIdx)
+  }
+
+  // Browsing rests the needle on the family's own tall mark. Its middle falls between two ticks, which looks like a miss.
+  fun continuousPresetIndexForFamilyPage(spans: List<FamilySpan>, familyPos: Float, selectedIdx: Int): Float {
+    if (spans.isEmpty()) return 0f
+    val clamped = familyPos.coerceIn(0f, spans.lastIndex.toFloat())
+    val lo = floor(clamped).toInt().coerceIn(0, spans.lastIndex)
+    val hi = (lo + 1).coerceAtMost(spans.lastIndex)
+    val t = clamped - lo
+    val loTarget = if (selectedIdx in spans[lo].startIdx..spans[lo].endIdx) selectedIdx.toFloat() else spans[lo].startIdx.toFloat()
+    val hiTarget = if (selectedIdx in spans[hi].startIdx..spans[hi].endIdx) selectedIdx.toFloat() else spans[hi].startIdx.toFloat()
+    return loTarget + (hiTarget - loTarget) * t
+  }
+
+  fun shouldCaptureVerticalExpand(totalDx: Float, dyFromStart: Float, touchSlop: Float): Boolean =
+    dyFromStart <= -touchSlop && abs(dyFromStart) >= totalDx * EXPAND_VERTICAL_SLOPE
+
+  fun shouldCaptureVerticalCollapse(totalDx: Float, dyFromStart: Float, touchSlop: Float): Boolean =
+    dyFromStart >= touchSlop && abs(dyFromStart) >= totalDx * EXPAND_VERTICAL_SLOPE
+
+  fun projectRailFlickDeltaPresets(vxDpPerSec: Float, dirSign: Float, heldStill: Boolean): Float {
+    if (heldStill) return 0f
+    val speed = abs(vxDpPerSec)
+    if (speed <= RAIL_FLICK_DEADZONE_DP_PER_SEC) return 0f
+    val excess = speed - RAIL_FLICK_DEADZONE_DP_PER_SEC
+    val rawPresets = (excess / RAIL_DRAG_STEP_DP) * RAIL_FLICK_GAIN
+    return -sign(vxDpPerSec * dirSign) * rawPresets.coerceAtMost(RAIL_FLICK_MAX_PRESETS)
+  }
+
+  fun projectExpandedRailFlickDeltaFamilies(vxDpPerSec: Float, dirSign: Float, heldStill: Boolean): Float {
+    if (heldStill) return 0f
+    val speed = abs(vxDpPerSec)
+    if (speed <= RAIL_FLICK_DEADZONE_DP_PER_SEC) return 0f
+    val excess = speed - RAIL_FLICK_DEADZONE_DP_PER_SEC
+    val rawFamilies = (excess / RAIL_EXPANDED_FAMILY_STEP_DP) * 0.14f
+    return -sign(vxDpPerSec * dirSign) * rawFamilies.coerceAtMost(4f)
+  }
+
+  // Stable, side-independent card depth around a family's representative front card so Hold-to-Fold stacks NEVER swap front cards or flash z-index when passing center!
+  fun foldedStackDepth(span: FamilySpan, frontIdx: Int, cardIdx: Int): Int {
+    val clampedFront = frontIdx.coerceIn(span.startIdx, span.endIdx)
+    if (cardIdx == clampedFront) return 0
+    val targetDist = abs(cardIdx - clampedFront)
+    var rank = 1
+    for (c in span.startIdx..span.endIdx) {
+      if (c == clampedFront || c == cardIdx) continue
+      val d = abs(c - clampedFront)
+      if (d < targetDist || (d == targetDist && c > clampedFront && cardIdx < clampedFront)) {
+        rank++
+      }
+    }
+    return rank
+  }
+
+  fun opennessForFamily(span: FamilySpan, u: Float): Float {
+    val distToFamily = when {
       u < span.startIdx -> span.startIdx - u
       u > span.endIdx -> u - span.endIdx
       else -> 0f
     }
-    val raw = (1f - dist / UNFOLD_WINDOW).coerceIn(0f, 1f)
-    return raw * raw * (3f - 2f * raw)
+    return smoothstep(1f - (distToFamily / UNFOLD_WINDOW).coerceIn(0f, 1f))
   }
 
-  fun familyIndexForPreset(spans: List<FamilySpan>, presetIdx: Int): Int {
-    if (spans.isEmpty()) return 0
-    return spans.indexOfFirst { presetIdx in it.startIdx..it.endIdx }.coerceAtLeast(0)
+  fun defaultFamilyFronts(spans: List<FamilySpan>, selectedIdx: Int): IntArray {
+    if (spans.isEmpty()) return IntArray(0)
+    val selFam = familyIndexForPreset(spans, selectedIdx)
+    return IntArray(spans.size) { f ->
+      when {
+        f < selFam -> spans[f].endIdx
+        f > selFam -> spans[f].startIdx
+        else -> selectedIdx.coerceIn(spans[f].startIdx, spans[f].endIdx)
+      }
+    }
   }
 
-  fun projectRailFlickDeltaPresets(vxDpPerSec: Float, dirSign: Float, heldStill: Boolean): Float {
-    if (heldStill) return 0f
-    val absVx = abs(vxDpPerSec)
-    if (absVx <= RAIL_FLICK_DEADZONE_DP_PER_SEC) return 0f
-    val excessVx = sign(vxDpPerSec) * (absVx - RAIL_FLICK_DEADZONE_DP_PER_SEC)
-    return (-(excessVx * dirSign) / RAIL_DRAG_STEP_DP * RAIL_FLICK_GAIN)
-      .coerceIn(-RAIL_FLICK_MAX_PRESETS, RAIL_FLICK_MAX_PRESETS)
+  // A resting deck fans away from the needle. It opens toward the opposite side, so its back cards swing across from
+  // whichever side it comes in. The side is only chosen while the deck is still closed, so it never flips half open.
+  fun chooseOpenSides(openSides: FloatArray, foldedFamilyPos: Float) {
+    for (f in openSides.indices) {
+      val distance = f - foldedFamilyPos
+      if (abs(distance) >= 1f) openSides[f] = -sign(distance)
+    }
   }
 
-  fun computeCardPoses(presets: List<CardPreset>, spans: List<FamilySpan>, u: Float, travelSuppression: Float = 0f): Array<StackedCardPose> {
+  fun computeCardPoses(
+    presets: List<CardPreset>,
+    spans: List<FamilySpan>,
+    u: Float,
+    travelSuppression: Float = 0f,
+    foldAllProgress: Float = 0f,
+    foldedFamilyAnchor: Float = 0f,
+    familyFrontIndices: IntArray? = null,
+    openSides: FloatArray? = null,
+  ): Array<StackedCardPose> {
     val n = presets.size
-    if (n == 0) return emptyArray()
-    val focusGain = (1f - travelSuppression).coerceIn(0f, 1f)
-
-    val familyIdxOf = IntArray(n)
-    val openOfFamily = FloatArray(spans.size)
-    val rightOfFocusFamily = BooleanArray(spans.size)
-    spans.forEachIndexed { fIdx, span ->
-      openOfFamily[fIdx] = familyOpenness(span, u)
-      rightOfFocusFamily[fIdx] = span.startIdx.toFloat() >= u
-      for (i in span.startIdx..span.endIdx) {
-        familyIdxOf[i] = fIdx
-      }
-    }
-
-    // Left-to-right gap accumulator with capped off-screen dealing window so crossing into a 7-9 card family
-    // calmly deals the visible slots without whipping outer decks sideways at 7-8x finger speed.
-    val rawX = FloatArray(n)
-    rawX[0] = 0f
-    for (i in 1 until n) {
-      val fPrev = familyIdxOf[i - 1]
-      val fCurr = familyIdxOf[i]
-      val stepDp = if (fPrev != fCurr) {
-        val anyOpen = maxOf(openOfFamily[fPrev], openOfFamily[fCurr])
-        FOLDED_DECK_STEP_DP + (FIRST_DECK_STEP_DP - FOLDED_DECK_STEP_DP) * anyOpen
-      } else {
-        val familyO = openOfFamily[fCurr]
-        val gapCenter = i - 0.5f
-        val distFromU = abs(gapCenter - u)
-        val localRaw = (1f - ((distFromU - DEAL_FULL_RADIUS) / DEAL_TAPER_SPAN)).coerceIn(0f, 1f)
-        val localWindow = localRaw * localRaw * (3f - 2f * localRaw)
-        OPEN_STEP_DP * familyO * localWindow
-      }
-      rawX[i] = rawX[i - 1] + stepDp
-    }
+    if (n == 0 || spans.isEmpty()) return emptyArray()
 
     val clampedU = u.coerceIn(0f, (n - 1).toFloat())
+    val foldAll = foldAllProgress.coerceIn(0f, 1f)
+    val resolvedFronts = if (familyFrontIndices != null && familyFrontIndices.size == spans.size) {
+      familyFrontIndices
+    } else {
+      defaultFamilyFronts(spans, clampedU.roundToInt().coerceIn(0, n - 1))
+    }
+
+    val openness = FloatArray(spans.size) { f ->
+      opennessForFamily(spans[f], clampedU) * (1f - foldAll)
+    }
+
+    val rawX = FloatArray(n)
+    var cursor = 0f
+    for (i in 0 until n) {
+      if (i > 0) {
+        val prevFam = familyIndexForPreset(spans, i - 1)
+        val curFam = familyIndexForPreset(spans, i)
+        if (prevFam == curFam) {
+          val o = openness[curFam]
+          val distToSpanEnd = minOf(abs(clampedU - i), abs(clampedU - (i - 1)))
+          val localDeal = if (o > 0.001f) {
+            1f - smoothstep(((distToSpanEnd - DEAL_FULL_RADIUS) / DEAL_TAPER_SPAN).coerceIn(0f, 1f))
+          } else {
+            0f
+          }
+          cursor += OPEN_STEP_DP * o * localDeal
+        } else {
+          val a = openness[prevFam]
+          val b = openness[curFam]
+          val boundaryStep = FOLDED_DECK_STEP_DP +
+            (FIRST_DECK_STEP_DP - FOLDED_DECK_STEP_DP) * minOf(1f, a + b) -
+            (FIRST_DECK_STEP_DP - OPEN_STEP_DP) * minOf(a, b)
+          cursor += boundaryStep
+        }
+      }
+      rawX[i] = cursor
+    }
+
     val lo = floor(clampedU).toInt().coerceIn(0, n - 1)
     val hi = (lo + 1).coerceAtMost(n - 1)
     val frac = clampedU - lo
-    val anchorX = rawX[lo] + (rawX[hi] - rawX[lo]) * frac
+    val normalAnchorX = rawX[lo] + (rawX[hi] - rawX[lo]) * frac + (u - clampedU) * OPEN_STEP_DP
+
+    val clampedFam = foldedFamilyAnchor.coerceIn(0f, spans.lastIndex.toFloat())
+    val famLo = floor(clampedFam).toInt().coerceIn(0, spans.lastIndex)
+    val famHi = (famLo + 1).coerceAtMost(spans.lastIndex)
+    val famFrac = clampedFam - famLo
+    val loFront = resolvedFronts[famLo].coerceIn(spans[famLo].startIdx, spans[famLo].endIdx)
+    val hiFront = resolvedFronts[famHi].coerceIn(spans[famHi].startIdx, spans[famHi].endIdx)
+    val foldedAnchorX = rawX[loFront] +
+      (rawX[hiFront] - rawX[loFront]) * famFrac +
+      (foldedFamilyAnchor - clampedFam) * FOLDED_DECK_STEP_DP
+    val anchorX = lerpF(normalAnchorX, foldedAnchorX, foldAll)
+
+    val focusGain = (1f - travelSuppression.coerceIn(0f, 1f)) * (1f - foldAll)
+    val normalCenterFam = familyIndexForPreset(spans, clampedU.roundToInt().coerceIn(0, n - 1)).toFloat()
+    val centerFamFloat = lerpF(normalCenterFam, foldedFamilyAnchor, foldAll)
 
     return Array(n) { i ->
-      val fIdx = familyIdxOf[i]
+      val fIdx = familyIndexForPreset(spans, i)
       val span = spans[fIdx]
-      val o = openOfFamily[fIdx]
+      val o = openness[fIdx]
       val foldAmount = 1f - o
-      val rightOfFocus = rightOfFocusFamily[fIdx]
-      val sideSign = if (rightOfFocus) 1f else -1f
-      val depth = if (rightOfFocus) (i - span.startIdx) else (span.endIdx - i)
+      val distFromU = abs(i - u)
+      val focusProx = smoothstep(1f - distFromU.coerceIn(0f, 1f)) * focusGain
+
+      val normalSideSign = if (span.endIdx < clampedU) -1f else 1f
+      // Smooth continuous fan sign across center during Hold-to-Fold so stacks never snap/invert mid-crossing.
+      val foldedSideSign = ((fIdx - foldedFamilyAnchor) * 1.15f).coerceIn(-1f, 1f)
+      val sideSign = lerpF(normalSideSign, foldedSideSign, foldAll)
+
+      // One persistent, side-independent front card per family eliminates every front-card swap across fold/unfold/release.
+      val frontIdx = resolvedFronts[fIdx].coerceIn(span.startIdx, span.endIdx)
+      val depth = foldedStackDepth(span, frontIdx, i)
       val clampedDepth = depth.coerceAtMost(2)
 
-      val distFromU = abs(i - u)
-      val rawFocus = (1f - distFromU / 0.80f).coerceIn(0f, 1f)
-      // Suppress focus pop/lift during high-speed travel or multi-card flights so skipped cards never strobe through center.
-      val focusProx = rawFocus * rawFocus * (3f - 2f * rawFocus) * focusGain
+      val foldedCenterProx = if (foldAll > 0.001f) {
+        smoothstep(1f - abs(fIdx - foldedFamilyAnchor).coerceIn(0f, 1f)) * foldAll
+      } else {
+        0f
+      }
 
-      // Asymmetric 3-card fan breaks collinearity so compact dark stacks immediately read as physical card decks.
+      val openSide = openSides?.get(fIdx) ?: 1f
+      // The deck under the needle spreads its cards. All others keep their resting shape.
       val fanOffsetX = when (clampedDepth) {
-        1 -> 4.5f * sideSign * foldAmount
-        2 -> -3.8f * sideSign * foldAmount
+        1 -> (4.5f * sideSign + 6.5f * openSide * foldedCenterProx) * foldAmount
+        2 -> (-3.8f * sideSign - 5.6f * openSide * foldedCenterProx) * foldAmount
         else -> 0f
       }
       val fanRotationDeg = when (clampedDepth) {
-        1 -> 6.5f * sideSign * foldAmount
-        2 -> -5.8f * sideSign * foldAmount
+        1 -> (6.5f * sideSign + 6.5f * openSide * foldedCenterProx) * foldAmount
+        2 -> (-5.8f * sideSign - 6f * openSide * foldedCenterProx) * foldAmount
         else -> 0f
       }
       val fanY = when (clampedDepth) {
@@ -240,7 +576,8 @@ internal object StackedDeckMath {
 
       val xDp = rawX[i] - anchorX + fanOffsetX
       val openY = 3.0f - 6.5f * focusProx
-      val yDp = openY * o + fanY * foldAmount
+      // The pointed deck grows upward, so its front card stays on the same line as the others.
+      val yDp = openY * o + fanY * foldAmount - BASE_CARD_HEIGHT_DP * 0.5f * (FOLDED_FRONT_SCALE + (1f - FOLDED_FRONT_SCALE) * o) * DECK_GROWTH * foldedCenterProx
 
       val baseCardScale = FOLDED_FRONT_SCALE + (1f - FOLDED_FRONT_SCALE) * o
       val layerScaleFactor = when (clampedDepth) {
@@ -248,17 +585,18 @@ internal object StackedDeckMath {
         2 -> 1f - 0.11f * foldAmount
         else -> 1f
       }
-      val scale = baseCardScale * layerScaleFactor + focusProx * (FOCUS_SCALE - baseCardScale)
+      val scale = (baseCardScale * layerScaleFactor + focusProx * (FOCUS_SCALE - baseCardScale)) *
+        (1f + DECK_GROWTH * foldedCenterProx)
       val backShade = when (clampedDepth) {
         1 -> 0.12f * foldAmount
         2 -> 0.22f * foldAmount
         else -> 0f
       }
 
+      val distFam = abs(fIdx - centerFamFloat)
       val z = when {
         focusProx > 0.01f -> 100f + focusProx * 20f
-        o > 0.5f -> 50f - distFromU * 0.5f
-        else -> 40f - depth * 4f
+        else -> 80f - distFam * 12f - depth.toFloat()
       }
 
       val isHiddenDeepInDeck = o < 0.02f && depth > 2
@@ -270,7 +608,7 @@ internal object StackedDeckMath {
         rotationDeg = fanRotationDeg,
         scale = scale,
         zIndex = z,
-        focusProx = focusProx,
+        focusProx = maxOf(focusProx, foldedCenterProx * (if (clampedDepth == 0) 0.85f else 0f)),
         foldAmount = foldAmount,
         familyIdx = fIdx,
         sideSign = sideSign,
@@ -281,18 +619,232 @@ internal object StackedDeckMath {
     }
   }
 
-  fun computeRailPositionsDp(presets: List<CardPreset>): FloatArray {
-    if (presets.isEmpty()) return FloatArray(0)
-    val pos = FloatArray(presets.size)
-    var cursor = 0f
-    for (i in presets.indices) {
-      if (i > 0) {
-        val extra = if (presets[i].collection != presets[i - 1].collection) RAIL_FAMILY_EXTRA_DP else 0f
-        cursor += RAIL_PRESET_STEP_DP + extra
-      }
-      pos[i] = cursor
+  // Zero-fade solid-body morph between Compact Decks (p=0) and Full-Height 2x4 Family Pages (p=1):
+  // - Cards lift (yT=p), then deal horizontally (xT=ss((p-0.25)/0.70)), then grow (sT=ss((p-0.40)/0.60)) at alpha=1f throughout!
+  // - Selected family: offscreen cards deal in solidly from their true offscreen strip positions ((presetIdx - selectedIdx) * OPEN_STEP_DP) with zero fade-from-nowhere.
+  // - Unselected family collapse (e.g., Blues -> Metals): all 8 Blue cards fold solidly back into their compact deck at alpha=1f (back cards tuck behind depth 0..2), while Metals glides in rigidly from 1.35 * pagePitchDp!
+  fun computeGalleryPoseForCard(
+    presetIdx: Int,
+    compactPose: StackedCardPose,
+    span: FamilySpan,
+    geometry: ExpandedGridGeometry,
+    expandedPagePos: Float,
+    expandProgress: Float,
+    selectedIdx: Int,
+    selectedFamilyIdx: Int,
+    familyFrontIdx: Int = span.startIdx,
+    timing: DealTiming = OpeningMath.deal(OpenMotion.COVER),
+  ): GalleryCardPose {
+    val p = expandProgress.coerceIn(0f, 1f)
+    val fIdx = compactPose.familyIdx
+    val compactToNativeScale = BASE_CARD_WIDTH_DP / geometry.cardWidthDp
+    val compactScale = compactPose.scale * compactToNativeScale
+    val compactYFromBottom = COMPACT_ANCHOR_Y_FROM_BOTTOM_DP - compactPose.yDp
+    val compactRecess = 1f - compactPose.focusProx
+
+    if (p <= 0.0005f) {
+      return GalleryCardPose(
+        xDp = compactPose.xDp,
+        yFromBottomDp = compactYFromBottom,
+        rotationDeg = compactPose.rotationDeg,
+        scale = compactScale,
+        zIndex = compactPose.zIndex,
+        focusProx = compactPose.focusProx,
+        foldAmount = compactPose.foldAmount,
+        recessAlphaFactor = compactRecess,
+        familyIdx = fIdx,
+        sideSign = compactPose.sideSign,
+        stackDepth = compactPose.stackDepth,
+        backCardShade = compactPose.backCardShade,
+        alpha = 1f,
+        visible = compactPose.visible,
+      )
     }
-    return pos
+
+    val localIdx = (presetIdx - span.startIdx).coerceIn(0, 7)
+    val row = localIdx / 2
+    val dFamily = fIdx - expandedPagePos
+    val absD = abs(dFamily)
+    val slotX = geometry.slotCenterXDp(localIdx)
+    val targetX = slotX + dFamily * geometry.pagePitchDp
+    val targetY = geometry.slotCenterYFromBottomDp(localIdx)
+    val isSelectedCard = presetIdx == selectedIdx
+
+    if (p >= 0.9995f) {
+      // At settled expanded view, native-resolution grid cells render every card (including the selected card's engraving).
+      val onScreen = absD <= 1.2f && abs(targetX) < geometry.pagePitchDp * 0.95f
+      return GalleryCardPose(
+        xDp = targetX,
+        yFromBottomDp = targetY,
+        rotationDeg = 0f,
+        scale = 1f,
+        zIndex = 60f + row * 2f - absD * 12f,
+        focusProx = if (isSelectedCard) 1f else 0.35f,
+        foldAmount = 0f,
+        recessAlphaFactor = 0f,
+        familyIdx = fIdx,
+        sideSign = 1f,
+        stackDepth = 0,
+        backCardShade = 0f,
+        alpha = 1f,
+        visible = onScreen,
+      )
+    }
+
+    val activeMorphFamily = expandedPagePos.roundToInt()
+    val isActiveFamily = fIdx == activeMorphFamily
+    val exitT = smoothstep((p / 0.62f).coerceIn(0f, 1f))
+    val xT = OpeningMath.ramp(timing.xFrom, timing.xTo, p)
+    val sT = OpeningMath.ramp(timing.growFrom, timing.growTo, p)
+
+    if (!isActiveFamily) {
+      // Phase 1 (p <= 0.65): rigid compact strip slides cleanly offscreen by 1.35 * pagePitchDp (533dp clears even far-edge decks with zero pop and zero empty gap!).
+      if (p <= 0.65f) {
+        val sideDir = if (dFamily >= 0f) 1f else -1f
+        val xDp = compactPose.xDp + sideDir * 1.35f * geometry.pagePitchDp * exitT
+        val stillOnScreen = compactPose.visible && abs(xDp) < geometry.pagePitchDp * 0.90f
+        return GalleryCardPose(
+          xDp = xDp,
+          yFromBottomDp = compactYFromBottom,
+          rotationDeg = compactPose.rotationDeg,
+          scale = compactScale,
+          zIndex = compactPose.zIndex,
+          focusProx = compactPose.focusProx,
+          foldAmount = compactPose.foldAmount,
+          recessAlphaFactor = compactRecess,
+          familyIdx = fIdx,
+          sideSign = compactPose.sideSign,
+          stackDepth = compactPose.stackDepth,
+          backCardShade = compactPose.backCardShade,
+          alpha = 1f,
+          visible = stillOnScreen,
+        )
+      }
+
+      // Phase 2 (p > 0.55): already offscreen, resolve cleanly into adjacent 2x4 pages ready for horizontal swipe.
+      val onScreen = absD <= 1.2f && abs(targetX) < geometry.pagePitchDp * 0.95f
+      return GalleryCardPose(
+        xDp = targetX,
+        yFromBottomDp = targetY,
+        rotationDeg = 0f,
+        scale = 1f,
+        zIndex = 40f + row * 2f,
+        focusProx = 0.25f,
+        foldAmount = 0f,
+        recessAlphaFactor = 0f,
+        familyIdx = fIdx,
+        sideSign = 1f,
+        stackDepth = 0,
+        backCardShade = 0f,
+        alpha = 1f,
+        visible = onScreen,
+      )
+    }
+
+    // Active family: all 8 cards, the selected one included, lift from the strip and deal into their slots.
+    val isMorphingSelectedFamily = fIdx == selectedFamilyIdx
+
+    val startX = if (isMorphingSelectedFamily) {
+      if (compactPose.visible) compactPose.xDp else (presetIdx - selectedIdx) * OPEN_STEP_DP
+    } else {
+      // Unselected family (e.g. Blues collapsing back into its compact folded deck on the right): all 8 cards converge cleanly into its deck!
+      compactPose.xDp.coerceIn(-330f, 330f)
+    }
+
+    val xDp = lerpF(startX, targetX, xT)
+    val yFromBottom = lerpF(compactYFromBottom, targetY, p)
+    val rotDeg = lerpF(compactPose.rotationDeg, 0f, xT)
+    val scale = lerpF(compactScale, 1f, sT)
+    val morphZ = if (!isMorphingSelectedFamily && p < 0.5f) {
+      val rawDepth = foldedStackDepth(span, familyFrontIdx, presetIdx)
+      60f - rawDepth
+    } else {
+      60f + row * 4f
+    }
+
+    val onScreen = abs(xDp) < geometry.pagePitchDp * 1.15f
+
+    return GalleryCardPose(
+      xDp = xDp,
+      yFromBottomDp = yFromBottom,
+      rotationDeg = rotDeg,
+      scale = scale,
+      zIndex = lerpF(compactPose.zIndex, morphZ, xT),
+      focusProx = lerpF(compactPose.focusProx, if (isSelectedCard) 1f else 0.35f, p),
+      foldAmount = lerpF(compactPose.foldAmount, 0f, xT),
+      recessAlphaFactor = lerpF(compactRecess, 0f, xT),
+      familyIdx = fIdx,
+      sideSign = compactPose.sideSign,
+      stackDepth = compactPose.stackDepth,
+      backCardShade = lerpF(compactPose.backCardShade, 0f, xT),
+      alpha = 1f,
+      visible = onScreen,
+    )
+  }
+
+  // Hold-to-Fold on the open grid. There are as many families as slots, so the page folds into one deck and the other
+  // families slide in beside it, each to its own slot in reading order. q runs from the open page (0) to all decks (1).
+  // Back cards stick out above a deck, which makes the space between rows look tighter than between columns. So decks do not
+  // sit in the page's slots: rows spread a little and columns move in until both gaps look the same.
+  private fun overviewRowPitchDp(geometry: ExpandedGridGeometry): Float = geometry.cardHeightDp + geometry.gapDp + OVERVIEW_ROW_STRETCH_DP
+
+  private fun overviewDeckXDp(family: Int, geometry: ExpandedGridGeometry): Float {
+    val gap = overviewRowPitchDp(geometry) - geometry.cardHeightDp * OVERVIEW_DECK_SCALE - OVERVIEW_DECK_PEEK_DP
+    return (geometry.cardWidthDp * OVERVIEW_DECK_SCALE + gap) * (family % 2 - 0.5f)
+  }
+
+  private fun overviewDeckYDp(family: Int, geometry: ExpandedGridGeometry): Float =
+    geometry.upperHeightDp * 0.5f - OVERVIEW_DECK_DROP_DP + overviewRowPitchDp(geometry) * (1.5f - family / 2)
+
+  fun computeOverviewPose(open: GalleryCardPose, span: FamilySpan, geometry: ExpandedGridGeometry, openFamily: Int, q: Float, presetIdx: Int, familyFrontIdx: Int, liftOf: (layer: Int) -> Float): GalleryCardPose {
+    if (q <= 0.0005f) return open
+    val family = open.familyIdx
+    val depth = foldedStackDepth(span, familyFrontIdx, presetIdx)
+    val layer = depth.coerceAtMost(2)
+    // Resting decks keep one fixed shape. The one you point at grows a little, and its back cards
+    // swing across behind the front one to open wider on the other side, like the small decks.
+    val lift = liftOf(0)
+    val spread = if (layer == 0) lift else liftOf(layer)
+    val isOpenFamily = family == openFamily
+    val side = if (family % 2 == 0) -1f else 1f
+    val deckScale = (OVERVIEW_DECK_SCALE + OVERVIEW_DECK_GROWTH * lift) * (1f - 0.05f * layer)
+    val deckX = overviewDeckXDp(family, geometry) + side * when (layer) { 1 -> 5f - 13f * spread; 2 -> -4.5f + 11.5f * spread; else -> 0f }
+    val deckY = overviewDeckYDp(family, geometry) + when (layer) { 1 -> 7f + 1.5f * spread; 2 -> 10f + 1.5f * spread; else -> 0f } +
+      // It grows upward, so its front card stays on the same line as its neighbour's.
+      geometry.cardHeightDp * 0.5f * OVERVIEW_DECK_GROWTH * lift
+    val deckRotation = side * when (layer) { 1 -> 4.5f - 11f * spread; 2 -> -4f + 10f * spread; else -> 0f }
+    val fromX = if (isOpenFamily) open.xDp else deckX + (if (family > openFamily) 1f else -1f) * geometry.pagePitchDp * 1.1f
+
+    return open.copy(
+      xDp = lerpF(fromX, deckX, q),
+      yFromBottomDp = if (isOpenFamily) lerpF(open.yFromBottomDp, deckY, q) else deckY,
+      rotationDeg = if (isOpenFamily) deckRotation * q else deckRotation,
+      scale = if (isOpenFamily) lerpF(1f, deckScale, q) else deckScale,
+      stackDepth = layer,
+      backCardShade = 0.09f * layer * q,
+      visible = depth <= 2 || (isOpenFamily && q < 0.985f),
+    )
+  }
+
+  // Columns run 0..1 and rows 0..3 across the centres of the slots.
+  fun overviewPointAt(xDp: Float, yFromBottomDp: Float, geometry: ExpandedGridGeometry): Offset {
+    val left = overviewDeckXDp(0, geometry)
+    val top = overviewDeckYDp(0, geometry)
+    return Offset(
+      x = ((xDp - left) / (overviewDeckXDp(1, geometry) - left)).coerceIn(0f, 1f),
+      y = ((top - yFromBottomDp) / (top - overviewDeckYDp(2, geometry))).coerceIn(0f, 3f),
+    )
+  }
+
+  // The deck already pointed at keeps a little extra room, so a finger resting on a border does not flicker between two.
+  fun familyAtPoint(point: Offset, familyCount: Int, current: Int = -1): Int {
+    if (current >= 0 && abs(point.x - current % 2) < 0.58f && abs(point.y - current / 2) < 0.58f) return current
+    return (point.y.roundToInt() * 2 + point.x.roundToInt()).coerceIn(0, familyCount - 1)
+  }
+
+  fun computeRailPositionsDp(presets: List<CardPreset>): FloatArray {
+    // Evenly spaced, so every tick the needle rests on has the same room on both sides. Family marks stand out by height.
+    return FloatArray(presets.size) { it * RAIL_PRESET_STEP_DP }
   }
 
   fun railDpForContinuousIndex(railPosDp: FloatArray, u: Float): Float {
@@ -319,17 +871,40 @@ internal object StackedDeckMath {
     return railPosDp.lastIndex.toFloat()
   }
 
-  // Smooth label coordinates driven by a dedicated spring-smoothed family index (zero boundary velocity spike).
-  fun computeFamilyLabelX(spans: List<FamilySpan>, smoothedFamilyIdx: Float): FloatArray {
+  fun computeFamilyLabelX(spans: List<FamilySpan>, smoothedFamilyIdx: Float, pitchDp: Float = LABEL_PITCH_DP): FloatArray {
     if (spans.isEmpty()) return FloatArray(0)
     return FloatArray(spans.size) { f ->
-      (f - smoothedFamilyIdx) * LABEL_PITCH_DP
+      (f - smoothedFamilyIdx) * pitchDp
     }
   }
 }
 
 @Composable
-fun PresetStudioStage(selectedPresetId: String?, isEdited: Boolean, useDarkInk: Boolean, dockSurface: Color, stageGlow: Color, onStage: Color, onStageMuted: Color, tiltProvider: () -> Offset, haptics: CardNestHaptics, onSelectPreset: (CardPreset) -> Unit, onResetPreset: () -> Unit) {
+internal fun PresetStudioStage(
+  demoCard: CardRecord,
+  isMasked: Boolean,
+  selectedPresetId: String?,
+  selectedSpec: CardSurfaceSpec,
+  isEdited: Boolean,
+  expandProgressProvider: () -> Float,
+  expandedStageHeightDp: Float,
+  expandedPagePos: Animatable<Float, AnimationVector1D>,
+  stageBoundsHolder: PresetStageBoundsHolder,
+  openMotionProvider: () -> OpenMotion,
+  lightMixProvider: () -> Float,
+  dockSurfaceProvider: () -> Color,
+  stageGlowProvider: () -> Color,
+  onStageProvider: () -> Color,
+  onStageMutedProvider: () -> Color,
+  tiltProvider: () -> Offset,
+  haptics: CardNestHaptics,
+  onGestureActiveChange: (Boolean) -> Unit,
+  onExpandDragDeltaPx: (Float) -> Unit,
+  onExpandDragEndPx: (Float) -> Unit,
+  onCollapseExpand: () -> Unit,
+  onSelectPreset: (CardPreset) -> Unit,
+  onResetPreset: () -> Unit,
+) {
   val presets = CardPresets.deckOrder
   val spans = remember(presets) { StackedDeckMath.computeFamilySpans(presets) }
   val railPosDp = remember(presets) { StackedDeckMath.computeRailPositionsDp(presets) }
@@ -344,21 +919,172 @@ fun PresetStudioStage(selectedPresetId: String?, isEdited: Boolean, useDarkInk: 
   val selectedIdx = remember(selectedPresetId, presets) {
     presets.indexOfFirst { it.id == selectedPresetId }.coerceAtLeast(0)
   }
+  val selectedFamilyIdx = remember(selectedIdx, spans) {
+    StackedDeckMath.familyIndexForPreset(spans, selectedIdx)
+  }
+
+  val lastUsedInFamily = remember(spans) { IntArray(spans.size) { spans[it].startIdx } }
+  LaunchedEffect(selectedIdx, selectedFamilyIdx) {
+    if (selectedFamilyIdx in lastUsedInFamily.indices) {
+      lastUsedInFamily[selectedFamilyIdx] = selectedIdx
+    }
+  }
+
+  val isExpanded by remember { derivedStateOf { expandProgressProvider() >= 0.5f } }
+  val showsPrintedCells by remember { derivedStateOf { expandProgressProvider() > 0.5f } }
+  val isMorphing by remember { derivedStateOf { expandProgressProvider().let { it > 0.001f && it < 0.9995f } } }
+  val isMorphingOrExpanded by remember { derivedStateOf { expandProgressProvider() > 0.001f } }
 
   val scrollIndex = remember { Animatable(selectedIdx.toFloat()) }
+  val holdFoldProgress = remember { Animatable(0f) }
+  // Smooth 1:1 hard-clamped Hold-to-Fold position across 0..lastFamily (zero sticky latching, zero empty dead space).
+  val holdFoldPos = remember { Animatable(selectedFamilyIdx.toFloat()) }
+  // Persistent per-family front card identity: never flips based on which side of center a family rests on.
+  val familyFronts = remember(spans) { StackedDeckMath.defaultFamilyFronts(spans, selectedIdx) }
+  val familyFrontsRev = remember { mutableIntStateOf(0) }
+  val isHoldFolded = remember { mutableStateOf(false) }
+  val holdFoldSettleJob = remember { mutableStateOf<Job?>(null) }
+
+  fun syncOpenFamilyFronts(u: Float) {
+    if (holdFoldProgress.value > 0.001f || isHoldFolded.value) return
+    var changed = false
+    for (f in spans.indices) {
+      val s = spans[f]
+      if (StackedDeckMath.opennessForFamily(s, u) >= 0.9f) {
+        val nextFront = u.roundToInt().coerceIn(s.startIdx, s.endIdx)
+        if (familyFronts[f] != nextFront) {
+          familyFronts[f] = nextFront
+          changed = true
+        }
+      }
+    }
+    if (changed) familyFrontsRev.intValue++
+  }
+
+  LaunchedEffect(selectedIdx, selectedFamilyIdx, isExpanded) {
+    if (selectedFamilyIdx in familyFronts.indices && (isExpanded || holdFoldProgress.value <= 0.001f)) {
+      if (familyFronts[selectedFamilyIdx] != selectedIdx) {
+        familyFronts[selectedFamilyIdx] = selectedIdx
+        familyFrontsRev.intValue++
+      }
+    }
+  }
+
   val activeGestureOwner = remember { mutableStateOf<Any?>(null) }
+
+  // Hold-to-Fold on the open grid: 0 = one family's page, 1 = every family as a deck.
+  val overviewProgress = remember { Animatable(0f) }
+  val overviewPos = remember { Animatable(selectedFamilyIdx.toFloat()) }
+  val overviewTarget = remember { mutableStateOf<Int?>(null) }
+  val overviewJob = remember { mutableStateOf<Job?>(null) }
+  // Kept as two plain switches, so the stacking order is not worked out again on every frame of the fold.
+  val isFoldingPage by remember { derivedStateOf { overviewProgress.value > 0.0005f } }
+  val isPageFolded by remember { derivedStateOf { overviewProgress.value > 0.98f } }
+  val deckLights = remember(spans) { DeckLights(spans.size) }
+  LaunchedEffect(deckLights, isFoldingPage) { if (isFoldingPage) deckLights.run() }
   val isDragging = remember { mutableStateOf(false) }
   val isFastDragging = remember { mutableStateOf(false) }
   val flightTargetIdx = remember { mutableStateOf<Int?>(null) }
-  val settleSpec = remember { spring<Float>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 420f) }
+  // Compose stops a float spring 1% early by default. On these ranges that is a visible jump on the last frame.
+  val settleSpec = remember { spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 420f, visibilityThreshold = 0.002f) }
+  val pageSpring = remember { spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 380f, visibilityThreshold = 0.0005f) }
+  val foldSpring = remember { spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 420f, visibilityThreshold = 0.001f) }
+  // Opening a deck and centering it share one spring, so they start together and land together.
+  val unfoldSpring = remember { spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 300f, visibilityThreshold = 0.001f) }
+  val releaseOffset = remember { ReleaseOffset() }
 
-  // Travel mode suppresses thumbnail focus pop and label highlight during fast swipes or multi-card flights,
-  // smoothly blooming selection back in only as the strip decelerates onto its landing card.
+  LaunchedEffect(isMorphingOrExpanded) {
+    if (isMorphingOrExpanded) {
+      isHoldFolded.value = false
+      if (holdFoldProgress.value > 0.001f && holdFoldSettleJob.value?.isActive != true) {
+        scope.launch { holdFoldProgress.animateTo(0f, unfoldSpring) }
+      }
+      val currentFam = StackedDeckMath.familyIndexForPreset(spans, scrollIndex.value.roundToInt().coerceIn(0, presets.lastIndex))
+      expandedPagePos.snapTo(currentFam.toFloat())
+    } else {
+      expandedPagePos.snapTo(selectedFamilyIdx.toFloat())
+      if (abs(scrollIndex.value - selectedIdx) > 0.01f) {
+        scrollIndex.snapTo(selectedIdx.toFloat())
+      }
+    }
+  }
+
+  val cardsInView by remember(presets, spans) {
+    derivedStateOf {
+      val p = expandProgressProvider()
+      val foldP = holdFoldProgress.value
+      val set = LinkedHashSet<Int>(28)
+      if (isFoldingPage) {
+        familyFrontsRev.intValue
+        for (f in spans.indices) {
+          val s = spans[f]
+          for (i in s.startIdx..s.endIdx) if (StackedDeckMath.foldedStackDepth(s, familyFronts[f], i) <= 2) set.add(i)
+        }
+      }
+      if (p > 0.001f) {
+        val centerFam = expandedPagePos.value.roundToInt().coerceIn(0, spans.lastIndex)
+        // While folding, the other families show only the top of their decks, which are in already.
+        val reach = if (isFoldingPage) 0 else 1
+        for (f in (centerFam - reach).coerceAtLeast(0)..(centerFam + reach).coerceAtMost(spans.lastIndex)) {
+          for (i in spans[f].startIdx..spans[f].endIdx) set.add(i)
+        }
+      }
+      if (p < 0.999f) {
+        // familyFronts is a plain array, so reading this is what makes the list follow it.
+        familyFrontsRev.intValue
+        if (foldP > 0.01f) {
+          val foldFam = holdFoldPos.value.roundToInt().coerceIn(0, spans.lastIndex)
+          for (f in (foldFam - 3).coerceAtLeast(0)..(foldFam + 3).coerceAtMost(spans.lastIndex)) {
+            val s = spans[f]
+            val front = familyFronts[f].coerceIn(s.startIdx, s.endIdx)
+            for (i in s.startIdx..s.endIdx) {
+              if (StackedDeckMath.foldedStackDepth(s, front, i) <= 2) set.add(i)
+            }
+          }
+        }
+        val centerIdx = scrollIndex.value.roundToInt().coerceIn(0, presets.lastIndex)
+        for (i in (centerIdx - 4).coerceAtLeast(0)..(centerIdx + 4).coerceAtMost(presets.lastIndex)) {
+          set.add(i)
+        }
+        val compactFam = StackedDeckMath.familyIndexForPreset(spans, centerIdx)
+        for (f in (compactFam - 2).coerceAtLeast(0)..(compactFam + 2).coerceAtMost(spans.lastIndex)) {
+          val s = spans[f]
+          val front = familyFronts[f].coerceIn(s.startIdx, s.endIdx)
+          for (i in s.startIdx..s.endIdx) {
+            if (StackedDeckMath.foldedStackDepth(s, front, i) <= 2) set.add(i)
+          }
+        }
+      }
+      // A list, not an array: equal contents must compare equal, or every scroll frame recomposes the strip.
+      set.toList()
+    }
+  }
+
+  // Building a card is the slow part, and a fast swipe used to build a row of them mid-flight. Built cards are kept and
+  // simply not placed when out of view, and the rest are built one at a time while nothing moves.
+  val builtCards = remember(presets) { mutableStateSetOf<Int>() }
+  LaunchedEffect(presets) {
+    snapshotFlow { cardsInView }.collect { builtCards.addAll(it) }
+  }
+  LaunchedEffect(presets) {
+    delay(700L)
+    for (i in presets.indices.sortedBy { abs(it - selectedIdx) }) {
+      if (i in builtCards) continue
+      snapshotFlow { activeGestureOwner.value == null && !scrollIndex.isRunning && !expandedPagePos.isRunning && expandProgressProvider().let { it <= 0f || it >= 1f } }.first { it }
+      builtCards.add(i)
+      delay(24L)
+    }
+  }
+
   val isInTravel by remember {
     derivedStateOf {
-      val target = flightTargetIdx.value
-      val flyingFar = target != null && abs(scrollIndex.value - target) > 0.65f
-      isFastDragging.value || flyingFar
+      if (isExpanded || isHoldFolded.value) {
+        false
+      } else {
+        val target = flightTargetIdx.value
+        val flyingFar = target != null && abs(scrollIndex.value - target) > 0.65f
+        isFastDragging.value || flyingFar
+      }
     }
   }
   val travelSuppression = remember { Animatable(0f) }
@@ -372,33 +1098,48 @@ fun PresetStudioStage(selectedPresetId: String?, isEdited: Boolean, useDarkInk: 
     )
   }
 
-  // Dedicated critically damped label track. During flights/jumps it aims straight for the destination family
-  // so skipped groups glide past muted without ever pausing or lighting up as selected.
-  val desiredLabelFamily by remember(spans, presets) {
+  // No family name lights up while names rush past the needle. This stays off for one-step taps and single page turns.
+  val areLabelsInTravel by remember {
     derivedStateOf {
       val target = flightTargetIdx.value
-      val idx = (target ?: scrollIndex.value.roundToInt()).coerceIn(0, presets.lastIndex)
-      StackedDeckMath.familyIndexForPreset(spans, idx)
+      val pagesLeft = if (expandedPagePos.isRunning) abs(expandedPagePos.value - expandedPagePos.targetValue) else 0f
+      when {
+        isHoldFolded.value || overviewProgress.value > 0.0005f -> false
+        isFastDragging.value -> true
+        isExpanded -> pagesLeft > 1.2f
+        else -> target != null && abs(scrollIndex.value - target) > 2.5f
+      }
     }
   }
-  val labelTrackFamily = remember { Animatable(desiredLabelFamily.toFloat()) }
-  val labelSpringSpec = remember { spring<Float>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 360f) }
-
-  LaunchedEffect(desiredLabelFamily) {
-    labelTrackFamily.animateTo(desiredLabelFamily.toFloat(), labelSpringSpec)
+  val labelTravel = remember { Animatable(0f) }
+  LaunchedEffect(areLabelsInTravel) {
+    labelTravel.animateTo(
+      targetValue = if (areLabelsInTravel) 1f else 0f,
+      animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = if (areLabelsInTravel) 4000f else 300f, visibilityThreshold = 0.002f),
+    )
+  }
+  fun compactLabelPosition(): Float {
+    val rest = StackedDeckMath.compactLabelPositionForScroll(spans, scrollIndex.value)
+    val travel = labelTravel.value
+    return if (travel <= 0f) rest else rest + (StackedDeckMath.travelLabelPosition(spans, scrollIndex.value) - rest) * travel
   }
 
-  // Tactile press-peek state for folded family stacks.
   val pressedDeckFamily = remember { mutableStateOf<Int?>(null) }
+  val pressedExpandedIdx = remember { mutableStateOf<Int?>(null) }
   val deckPressProgress = remember { Animatable(0f) }
   val deckPressSpec = remember { spring<Float>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 850f) }
 
   val currentSelectedIdx by rememberUpdatedState(selectedIdx)
   val currentIsEdited by rememberUpdatedState(isEdited)
+  val currentIsExpanded by rememberUpdatedState(isExpanded)
   val currentOnSelect by rememberUpdatedState(onSelectPreset)
   val currentOnReset by rememberUpdatedState(onResetPreset)
+  val currentOnExpandDelta by rememberUpdatedState(onExpandDragDeltaPx)
+  val currentOnExpandEnd by rememberUpdatedState(onExpandDragEndPx)
+  val currentOnCollapse by rememberUpdatedState(onCollapseExpand)
+  val currentOnGestureActive by rememberUpdatedState(onGestureActiveChange)
 
-  fun launchScrollFlight(targetIdx: Int, initialVelocityPresetsPerSec: Float = 0f) {
+  fun launchScrollFlight(targetIdx: Int, initialVelocityPresetsPerSec: Float = 0f, onArrive: () -> Unit = {}) {
     val jumpDist = abs(scrollIndex.value - targetIdx)
     flightTargetIdx.value = targetIdx
     scope.launch {
@@ -408,11 +1149,19 @@ fun PresetStudioStage(selectedPresetId: String?, isEdited: Boolean, useDarkInk: 
           jumpDist > 1.5f -> spring<Float>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 260f)
           else -> settleSpec
         }
+        var hasArrived = false
         scrollIndex.animateTo(
           targetValue = targetIdx.toFloat(),
           animationSpec = spec,
           initialVelocity = initialVelocityPresetsPerSec.coerceIn(-45f, 45f),
-        )
+        ) {
+          // The spring's tail is too slow to see, so the card counts as landed just before the animation ends.
+          if (!hasArrived && abs(value - targetIdx) < 0.18f) {
+            hasArrived = true
+            onArrive()
+          }
+        }
+        if (!hasArrived) onArrive()
       } finally {
         if (flightTargetIdx.value == targetIdx) {
           flightTargetIdx.value = null
@@ -421,31 +1170,78 @@ fun PresetStudioStage(selectedPresetId: String?, isEdited: Boolean, useDarkInk: 
     }
   }
 
-  LaunchedEffect(selectedIdx) {
-    val target = selectedIdx.toFloat()
-    if (!isDragging.value && flightTargetIdx.value != selectedIdx && abs(scrollIndex.targetValue - target) > 0.01f) {
-      launchScrollFlight(selectedIdx)
+  // A card the row is still rushing toward is not chosen yet. Touching the row catches it where it is.
+  fun isFlightInTheAir(): Boolean = flightTargetIdx.value.let { it != null && it != currentSelectedIdx && abs(scrollIndex.value - it) > 0.18f }
+
+  fun startOverview(page: Int) {
+    overviewJob.value?.cancel()
+    if (overviewProgress.value < 0.01f) deckLights.reset()
+    deckLights.pointAt(page)
+    overviewTarget.value = page
+    haptics.threshold()
+    overviewJob.value = scope.launch {
+      expandedPagePos.snapTo(page.toFloat())
+      if (overviewProgress.value < 0.01f) overviewPos.snapTo(page.toFloat())
+      overviewProgress.animateTo(1f, foldSpring)
     }
   }
 
-  val themedAccent = deriveThemedSelectionAccent(stageGlow, useDarkInk)
-  val cardCornerRadius = 8.dp
-  val cardShape = remember { RoundedCornerShape(cardCornerRadius) }
-  val densityScale = density.density
-  val deckStepPx = with(density) { StackedDeckMath.OPEN_STEP_DP.dp.toPx() }
-  val railDragStepPx = with(density) { StackedDeckMath.RAIL_DRAG_STEP_DP.dp.toPx() }
-  val deckFadePx = with(density) { 18.dp.toPx() }
-  val railFadePx = with(density) { 40.dp.toPx() }
+  fun pointOverviewAt(family: Int) {
+    if (overviewTarget.value == family) return
+    overviewTarget.value = family
+    haptics.bookend(upper = false)
+  }
 
-  val tickColors = remember(presets, useDarkInk, familyStartSet) {
-    presets.mapIndexed { idx, preset ->
-      if (idx in familyStartSet) {
-        familyMajorTickColor(preset.collection, useDarkInk)
-      } else {
-        calibratePresetTickColor(CardPresets.swatchTint(preset), useDarkInk)
+  // Every deck rests in its own slot whichever page is open, so the page can change unseen once all are folded.
+  fun finishOverview(family: Int) {
+    val opening = overviewJob.value
+    overviewJob.value = scope.launch {
+      opening?.cancelAndJoin()
+      deckLights.pointAt(family)
+      launch { overviewPos.animateTo(family.toFloat(), unfoldSpring) }
+      if (family != expandedPagePos.value.roundToInt()) {
+        overviewProgress.animateTo(1f, foldSpring)
+        expandedPagePos.snapTo(family.toFloat())
+        haptics.segmentTick()
+      }
+      overviewTarget.value = null
+      overviewProgress.animateTo(0f, unfoldSpring)
+    }
+  }
+
+  LaunchedEffect(Unit) {
+    snapshotFlow { expandProgressProvider() < 0.9995f && overviewProgress.value > 0f }.collect { isClosing ->
+      if (isClosing) {
+        overviewJob.value?.cancel()
+        overviewTarget.value = null
+        overviewProgress.snapTo(0f)
       }
     }
   }
+
+  LaunchedEffect(selectedIdx) {
+    val target = selectedIdx.toFloat()
+    val settlingFold = holdFoldSettleJob.value?.isActive == true
+    if (!isDragging.value && !settlingFold && flightTargetIdx.value != selectedIdx && abs(scrollIndex.targetValue - target) > 0.01f) {
+      if (expandProgressProvider() > 0.05f) {
+        scrollIndex.snapTo(target)
+      } else {
+        launchScrollFlight(selectedIdx)
+      }
+    }
+  }
+
+  val densityScale = density.density
+  val deckStepPx = with(density) { StackedDeckMath.OPEN_STEP_DP.dp.toPx() }
+  val holdFoldDeckStepPx = with(density) { StackedDeckMath.HOLD_FOLD_DECK_STEP_DP.dp.toPx() }
+  val holdFoldRailStepPx = with(density) { StackedDeckMath.HOLD_FOLD_RAIL_STEP_DP.dp.toPx() }
+  val railDragStepPx = with(density) { StackedDeckMath.RAIL_DRAG_STEP_DP.dp.toPx() }
+  val railExpandedFamilyStepPx = with(density) { StackedDeckMath.RAIL_EXPANDED_FAMILY_STEP_DP.dp.toPx() }
+  val deckFadePx = with(density) { 18.dp.toPx() }
+  val railFadePx = with(density) { 40.dp.toPx() }
+
+  val lightTickColors = remember(presets, familyStartSet) { presetTickColors(presets, familyStartSet, useDarkInk = true) }
+  val darkTickColors = remember(presets, familyStartSet) { presetTickColors(presets, familyStartSet, useDarkInk = false) }
 
   val labelStyle = remember {
     TextStyle(
@@ -459,10 +1255,53 @@ fun PresetStudioStage(selectedPresetId: String?, isEdited: Boolean, useDarkInk: 
     spans.map { textMeasurer.measure(it.collection.label, style = labelStyle) }
   }
 
-  val currentFamilyIdx = remember(selectedIdx, spans) { StackedDeckMath.familyIndexForPreset(spans, selectedIdx) }
+  val deckNameLayouts = remember(spans, density) {
+    val style = TextStyle(fontFamily = CardFonts.cardFace, fontWeight = FontWeight.Medium, fontSize = 12.sp, letterSpacing = 0.01.em)
+    spans.map { textMeasurer.measure(it.collection.label, style = style) }
+  }
+
+  val compactPoseCache = remember(presets, spans) {
+    object {
+      var cachedU = Float.NaN
+      var cachedSuppression = Float.NaN
+      var cachedFoldP = Float.NaN
+      var cachedFoldAnchor = Float.NaN
+      var cachedFrontsRev = -1
+      val openSides = FloatArray(spans.size) { 1f }
+      var cachedPoses: Array<StackedCardPose> = StackedDeckMath.computeCardPoses(presets, spans, selectedIdx.toFloat(), 0f, 0f, 0f, familyFronts)
+      fun get(u: Float, suppression: Float, foldP: Float, foldAnchor: Float, frontIndices: IntArray, frontsRev: Int): Array<StackedCardPose> {
+        if (u != cachedU || suppression != cachedSuppression || foldP != cachedFoldP || foldAnchor != cachedFoldAnchor || frontsRev != cachedFrontsRev) {
+          cachedU = u
+          cachedSuppression = suppression
+          cachedFoldP = foldP
+          cachedFoldAnchor = foldAnchor
+          cachedFrontsRev = frontsRev
+          StackedDeckMath.chooseOpenSides(openSides, foldAnchor)
+          cachedPoses = StackedDeckMath.computeCardPoses(presets, spans, u, suppression, foldP, foldAnchor, frontIndices, openSides)
+        }
+        return cachedPoses
+      }
+    }
+  }
+  fun currentCompactPoses(): Array<StackedCardPose> {
+    val poses = compactPoseCache.get(scrollIndex.value, travelSuppression.value, holdFoldProgress.value, holdFoldPos.value, familyFronts, familyFrontsRev.intValue)
+    return releaseOffset.apply(poses)
+  }
+
+  val compactCenterIdx by remember(presets) {
+    derivedStateOf { scrollIndex.value.roundToInt().coerceIn(0, presets.lastIndex) }
+  }
+  LaunchedEffect(compactCenterIdx) {
+    syncOpenFamilyFronts(scrollIndex.value)
+  }
+  val expandedCenterFamily by remember(spans) {
+    derivedStateOf { expandedPagePos.value.roundToInt().coerceIn(0, spans.lastIndex) }
+  }
+
   val stageSemantics = Modifier.semantics {
     val editedSuffix = if (isEdited) ", customized" else ""
-    contentDescription = "Preset decks, ${presets[selectedIdx].name}$editedSuffix, ${presets[selectedIdx].collection.label}"
+    val modeLabel = if (isExpanded) "Preset gallery" else "Preset decks"
+    contentDescription = "$modeLabel, ${presets[selectedIdx].name}$editedSuffix, ${presets[selectedIdx].collection.label}"
     customActions = buildList {
       if (selectedIdx > 0) {
         add(
@@ -482,20 +1321,30 @@ fun PresetStudioStage(selectedPresetId: String?, isEdited: Boolean, useDarkInk: 
           },
         )
       }
-      if (currentFamilyIdx > 0) {
+      if (selectedFamilyIdx > 0) {
         add(
-          CustomAccessibilityAction("Previous family, ${spans[currentFamilyIdx - 1].collection.label}") {
+          CustomAccessibilityAction("Previous family, ${spans[selectedFamilyIdx - 1].collection.label}") {
             haptics.bookend(upper = false)
-            onSelectPreset(presets[spans[currentFamilyIdx - 1].startIdx])
+            if (isExpanded) {
+              val prev = (expandedPagePos.value.roundToInt() - 1).coerceAtLeast(0)
+              scope.launch { expandedPagePos.animateTo(prev.toFloat(), pageSpring) }
+            } else {
+              onSelectPreset(presets[familyFronts[selectedFamilyIdx - 1]])
+            }
             true
           },
         )
       }
-      if (currentFamilyIdx < spans.lastIndex) {
+      if (selectedFamilyIdx < spans.lastIndex) {
         add(
-          CustomAccessibilityAction("Next family, ${spans[currentFamilyIdx + 1].collection.label}") {
+          CustomAccessibilityAction("Next family, ${spans[selectedFamilyIdx + 1].collection.label}") {
             haptics.bookend(upper = false)
-            onSelectPreset(presets[spans[currentFamilyIdx + 1].startIdx])
+            if (isExpanded) {
+              val next = (expandedPagePos.value.roundToInt() + 1).coerceAtMost(spans.lastIndex)
+              scope.launch { expandedPagePos.animateTo(next.toFloat(), pageSpring) }
+            } else {
+              onSelectPreset(presets[familyFronts[selectedFamilyIdx + 1]])
+            }
             true
           },
         )
@@ -512,655 +1361,1464 @@ fun PresetStudioStage(selectedPresetId: String?, isEdited: Boolean, useDarkInk: 
     }
   }
 
-  val deckGestureModifier = Modifier
-    .fillMaxWidth()
-    .height(94.dp)
-    .then(stageSemantics)
-    .pointerInput(presets, spans, deckStepPx, dirSign) {
-      awaitEachGesture {
-        val down = awaitFirstDown(requireUnconsumed = false)
-        if (activeGestureOwner.value != null) return@awaitEachGesture
-        val ownerToken = Any()
-        activeGestureOwner.value = ownerToken
+  BoxWithConstraints(Modifier.fillMaxSize()) {
+    val stageWidthDp = maxWidth.value.coerceAtLeast(320f)
+    val expandedUpperHeightDp = (expandedStageHeightDp - StackedDeckMath.STAGE_RAIL_AND_CHROME_DP).coerceAtLeast(340f)
+    val gridGeometry = remember(stageWidthDp, expandedUpperHeightDp) {
+      ExpandedGridGeometry.compute(stageWidthDp, expandedUpperHeightDp)
+    }
+    val heroRefWidthDp = (stageWidthDp - 40f).coerceAtLeast(280f)
+    val nativeFaceScale = gridGeometry.cardWidthDp / heroRefWidthDp
+    val cardCornerRadius = (22f * nativeFaceScale).dp
+    val pagePitchPx = with(density) { gridGeometry.pagePitchDp.dp.toPx() }
 
-        val velocityTracker = VelocityTracker()
-        velocityTracker.addPointerInputChange(down)
-        var moved = false
-        var completedCleanly = false
-        var cancelledByVertical = false
-        var lastMoveUptimeMillis = down.uptimeMillis
-        var releaseUptimeMillis = down.uptimeMillis
-        var prevSampleMillis = down.uptimeMillis
-        var smoothedSpeedPresetsPerSec = 0f
-        var heroDebounceJob: Job? = null
-        var fastDecayJob: Job? = null
-        var lastDispatchedIdx = currentSelectedIdx
-        var lastCenterIdx = scrollIndex.value.roundToInt().coerceIn(0, presets.lastIndex)
-        var rawPosition = scrollIndex.value
-        val startX = down.position.x
-        val startY = down.position.y
-        val trackWidth = size.width.toFloat().coerceAtLeast(1f)
-        val trackHeight = size.height.toFloat().coerceAtLeast(1f)
-
-        fun scheduleDeferredHeroUpdate(idx: Int) {
-          heroDebounceJob?.cancel()
-          heroDebounceJob = scope.launch {
-            delay(75L)
-            if (activeGestureOwner.value === ownerToken && idx != lastDispatchedIdx) {
-              lastDispatchedIdx = idx
-              currentOnSelect(presets[idx])
-            }
-          }
-        }
-
-        // Tactile press-peek when landing directly on a folded family deck.
-        val downTapXDp = ((startX - trackWidth * 0.5f) / densityScale) * dirSign
-        val downTapYDp = (startY - trackHeight * 0.5f) / densityScale
-        val downPoses = StackedDeckMath.computeCardPoses(presets, spans, scrollIndex.value)
-        val downHit = hitTestStackedTarget(downPoses, spans, downTapXDp, downTapYDp)
-        val landedOnFoldedFamily = downHit?.takeIf { it.isFoldedDeck }?.familyIdx
-        if (landedOnFoldedFamily != null) {
-          pressedDeckFamily.value = landedOnFoldedFamily
-          haptics.sliderTick(progress = 0.16f, velocityFactor = 0.10f)
-          scope.launch { deckPressProgress.animateTo(1f, deckPressSpec) }
-        }
-
-        flightTargetIdx.value = null
-        isDragging.value = true
-        isFastDragging.value = false
-        scope.launch { scrollIndex.stop() }
-
+    // Release Hold-to-Fold: the deck starts opening from wherever the finger let go, while the row glides to center it.
+    fun finishHoldFold(startFoldFam: Int, completedCleanly: Boolean, velocityFamiliesPerSec: Float) {
+      val targetFam = if (completedCleanly) {
+        holdFoldPos.value.roundToInt().coerceIn(0, spans.lastIndex)
+      } else {
+        startFoldFam
+      }
+      val dest = familyFronts[targetFam].coerceIn(spans[targetFam].startIdx, spans[targetFam].endIdx)
+      holdFoldSettleJob.value?.cancel()
+      flightTargetIdx.value = dest
+      holdFoldSettleJob.value = scope.launch {
         try {
-          while (true) {
-            val event = awaitPointerEvent()
-            val change = event.changes.firstOrNull { it.id == down.id } ?: break
-            if (!change.pressed) {
-              if (!change.isConsumed) {
-                velocityTracker.addPointerInputChange(change)
-                releaseUptimeMillis = change.uptimeMillis
-                completedCleanly = true
-              }
-              break
-            }
-            if (change.isConsumed) break
+          val before = currentCompactPoses()
+          val startU = scrollIndex.value
+          scrollIndex.snapTo(dest.toFloat())
+          isHoldFolded.value = false
+          val after = compactPoseCache.get(dest.toFloat(), travelSuppression.value, holdFoldProgress.value, holdFoldPos.value, familyFronts, familyFrontsRev.intValue)
+          val unfolded = 1f - holdFoldProgress.value.coerceIn(0f, 1f)
+          releaseOffset.capture(
+            before = before,
+            after = after,
+            railJumpDp = (StackedDeckMath.railDpForContinuousIndex(railPosDp, dest.toFloat()) - StackedDeckMath.railDpForContinuousIndex(railPosDp, startU)) * unfolded,
+            labelJumpFamilies = (StackedDeckMath.compactLabelPositionForScroll(spans, startU) - StackedDeckMath.compactLabelPositionForScroll(spans, dest.toFloat())) * unfolded,
+          )
 
-            val dx = change.position.x - change.previousPosition.x
-            if (!moved) {
-              val totalDx = abs(change.position.x - startX)
-              val totalDy = abs(change.position.y - startY)
-              if (totalDy >= viewConfig.touchSlop && totalDy >= totalDx) {
-                cancelledByVertical = true
-                break
-              }
-              if (totalDx >= viewConfig.touchSlop && totalDx > totalDy) {
-                moved = true
-                if (pressedDeckFamily.value != null) {
-                  scope.launch {
-                    deckPressProgress.animateTo(0f, deckPressSpec)
-                    pressedDeckFamily.value = null
-                  }
-                }
-              }
-            }
+          if (dest != currentSelectedIdx) {
+            haptics.segmentTick()
+            currentOnSelect(presets[dest])
+          }
 
-            if (moved) {
-              velocityTracker.addPointerInputChange(change)
-              val dtSec = ((change.uptimeMillis - prevSampleMillis).coerceAtLeast(4L)) / 1000f
-              prevSampleMillis = change.uptimeMillis
-              val instSpeed = (abs(dx) / deckStepPx) / dtSec
-              smoothedSpeedPresetsPerSec = smoothedSpeedPresetsPerSec * 0.55f + instSpeed * 0.45f
-
-              if (smoothedSpeedPresetsPerSec > 5.0f) {
-                isFastDragging.value = true
-                fastDecayJob?.cancel()
-                fastDecayJob = scope.launch {
-                  delay(85L)
-                  if (activeGestureOwner.value === ownerToken) {
-                    isFastDragging.value = false
-                  }
-                }
-              } else if (smoothedSpeedPresetsPerSec < 2.2f) {
-                fastDecayJob?.cancel()
-                isFastDragging.value = false
-              }
-
-              if (abs(dx) > 0.5f) {
-                lastMoveUptimeMillis = change.uptimeMillis
-              }
-              rawPosition -= (dx * dirSign) / deckStepPx
-              val clamped = when {
-                rawPosition < 0f -> rawPosition * 0.22f
-                rawPosition > presets.lastIndex.toFloat() -> presets.lastIndex.toFloat() + (rawPosition - presets.lastIndex.toFloat()) * 0.22f
-                else -> rawPosition
-              }
-              scope.launch { scrollIndex.snapTo(clamped) }
-
-              val nextIdx = clamped.coerceIn(0f, presets.lastIndex.toFloat()).roundToInt()
-              if (nextIdx != lastCenterIdx) {
-                heroDebounceJob?.cancel()
-                val crossedFamily = presets[nextIdx].collection != presets[lastCenterIdx].collection
-                lastCenterIdx = nextIdx
-                if (crossedFamily) {
-                  haptics.bookend(upper = false)
-                } else {
-                  haptics.segmentTick()
-                }
-                if (isFastDragging.value) {
-                  scheduleDeferredHeroUpdate(nextIdx)
-                } else if (nextIdx != lastDispatchedIdx) {
-                  lastDispatchedIdx = nextIdx
-                  currentOnSelect(presets[nextIdx])
-                }
-              }
-              change.consume()
-            }
+          coroutineScope {
+            launch { holdFoldProgress.animateTo(0f, unfoldSpring) }
+            launch { holdFoldPos.animateTo(targetFam.toFloat(), unfoldSpring, initialVelocity = velocityFamiliesPerSec.coerceIn(-6f, 6f)) }
+            launch { releaseOffset.settle(unfoldSpring) }
           }
         } finally {
-          heroDebounceJob?.cancel()
-          fastDecayJob?.cancel()
-          if (activeGestureOwner.value === ownerToken) {
-            isDragging.value = false
-            isFastDragging.value = false
-            if (pressedDeckFamily.value != null) {
-              scope.launch {
-                deckPressProgress.animateTo(0f, deckPressSpec)
-                pressedDeckFamily.value = null
-              }
-            }
-
-            val heldStill = releaseUptimeMillis - lastMoveUptimeMillis > 80L
-            val releaseVxPx = if (moved && completedCleanly && !cancelledByVertical && !heldStill) velocityTracker.calculateVelocity().x else 0f
-            val releaseVelocityPresetsPerSec = -(releaseVxPx * dirSign) / deckStepPx
-
-            val tapHit = if (completedCleanly && !cancelledByVertical && !moved) {
-              val tapXDp = ((startX - trackWidth * 0.5f) / densityScale) * dirSign
-              val tapYDp = (startY - trackHeight * 0.5f) / densityScale
-              val poses = StackedDeckMath.computeCardPoses(presets, spans, scrollIndex.value)
-              hitTestStackedTarget(poses, spans, tapXDp, tapYDp)
-            } else {
-              null
-            }
-
-            val targetIdx = if (!completedCleanly || cancelledByVertical) {
-              currentSelectedIdx.coerceIn(0, presets.lastIndex)
-            } else if (!moved) {
-              tapHit?.presetIdx ?: currentSelectedIdx.coerceIn(0, presets.lastIndex)
-            } else {
-              val deltaCards = (releaseVelocityPresetsPerSec * 0.16f).coerceIn(-6f, 6f)
-              (scrollIndex.value + deltaCards).roundToInt().coerceIn(0, presets.lastIndex)
-            }
-
-            if (completedCleanly && !cancelledByVertical) {
-              if (!moved) {
-                if (tapHit != null) {
-                  if (tapHit.presetIdx == lastDispatchedIdx && currentIsEdited) {
-                    haptics.confirm()
-                    currentOnReset()
-                  } else if (tapHit.presetIdx != lastDispatchedIdx) {
-                    val crossedFamily = presets[tapHit.presetIdx].collection != presets[lastDispatchedIdx].collection
-                    if (crossedFamily) haptics.bookend(upper = false) else haptics.segmentTick()
-                    lastDispatchedIdx = tapHit.presetIdx
-                    currentOnSelect(presets[tapHit.presetIdx])
-                  }
-                }
-              } else if (targetIdx != lastDispatchedIdx) {
-                lastDispatchedIdx = targetIdx
-                currentOnSelect(presets[targetIdx])
-              }
-            }
-
-            activeGestureOwner.value = null
-            launchScrollFlight(targetIdx, if (moved) releaseVelocityPresetsPerSec else 0f)
-          }
+          if (flightTargetIdx.value == dest) flightTargetIdx.value = null
         }
+        syncOpenFamilyFronts(scrollIndex.value)
       }
     }
 
-  val railGestureModifier = Modifier
-    .fillMaxWidth()
-    .height(60.dp)
-    .systemGestureExclusion()
-    .pointerInput(presets, spans, railPosDp, railDragStepPx, densityScale, dirSign) {
-      awaitEachGesture {
-        val down = awaitFirstDown(requireUnconsumed = false)
-        if (activeGestureOwner.value != null) return@awaitEachGesture
-        val ownerToken = Any()
-        activeGestureOwner.value = ownerToken
+    fun evaluateGalleryPosesForHitTest(): Array<GalleryCardPose> {
+      val p = expandProgressProvider()
+      val compactPoses = currentCompactPoses()
+      val selFam = StackedDeckMath.familyIndexForPreset(spans, currentSelectedIdx)
+      return Array(presets.size) { i ->
+        val cp = compactPoses[i]
+        StackedDeckMath.computeGalleryPoseForCard(
+          presetIdx = i,
+          compactPose = cp,
+          span = spans[cp.familyIdx],
+          geometry = gridGeometry,
+          expandedPagePos = expandedPagePos.value,
+          expandProgress = p,
+          selectedIdx = currentSelectedIdx,
+          selectedFamilyIdx = selFam,
+          familyFrontIdx = familyFronts[cp.familyIdx],
+        )
+      }
+    }
 
-        val velocityTracker = VelocityTracker()
-        velocityTracker.addPointerInputChange(down)
-        var moved = false
-        var completedCleanly = false
-        var cancelledByVertical = false
-        var lastMoveUptimeMillis = down.uptimeMillis
-        var releaseUptimeMillis = down.uptimeMillis
-        var prevSampleMillis = down.uptimeMillis
-        var smoothedSpeedPresetsPerSec = 0f
-        var debounceJob: Job? = null
-        var fastDecayJob: Job? = null
-        var lastDispatchedIdx = currentSelectedIdx
-        var lastTickIdx = scrollIndex.value.roundToInt().coerceIn(0, presets.lastIndex)
-        var rawPosition = scrollIndex.value
-        val minRailDp = railPosDp.firstOrNull() ?: 0f
-        val maxRailDp = railPosDp.lastOrNull() ?: 0f
-        val startX = down.position.x
-        val startY = down.position.y
-        val trackWidth = size.width.toFloat().coerceAtLeast(1f)
+    fun isGridAtRest(): Boolean = expandProgressProvider() >= 0.9995f && abs(expandedPagePos.value - expandedPagePos.value.roundToInt()) < 0.02f
 
-        fun scheduleHeroUpdate(idx: Int) {
-          debounceJob?.cancel()
-          if (idx == lastDispatchedIdx) return
-          debounceJob = scope.launch {
-            delay(80L)
-            if (activeGestureOwner.value === ownerToken && idx != lastDispatchedIdx) {
-              lastDispatchedIdx = idx
-              currentOnSelect(presets[idx])
+    val stageGestureModifier = Modifier
+      .fillMaxWidth()
+      .then(stageSemantics)
+      .pointerInput(presets, spans, gridGeometry, deckStepPx, pagePitchPx, holdFoldDeckStepPx, densityScale, dirSign) {
+        awaitEachGesture {
+          val down = awaitFirstDown(requireUnconsumed = false)
+          if (activeGestureOwner.value != null) return@awaitEachGesture
+          val ownerToken = Any()
+          activeGestureOwner.value = ownerToken
+          currentOnGestureActive(true)
+
+          val expandedAtStart = currentIsExpanded
+          val velocityTracker = VelocityTracker()
+          velocityTracker.addPointerInputChange(down)
+          var horizontalMoved = false
+          var verticalMorphMode = false
+          var holdFoldMode = false
+          var overviewMode = false
+          val canMorph = overviewProgress.value < 0.02f
+          var completedCleanly = false
+          var cancelledByOtherAxis = false
+          var lastMoveUptimeMillis = down.uptimeMillis
+          var releaseUptimeMillis = down.uptimeMillis
+          var prevSampleMillis = down.uptimeMillis
+          val caughtFlight = !expandedAtStart && isFlightInTheAir()
+          var holdFoldJob: Job? = null
+          var lastDispatchedIdx = currentSelectedIdx
+          var lastCenterIdx = scrollIndex.value.roundToInt().coerceIn(0, presets.lastIndex)
+          var rawCompactU = scrollIndex.value
+          val startPageIdx = expandedPagePos.value.roundToInt().coerceIn(0, spans.lastIndex)
+          var rawPagePos = expandedPagePos.value
+          var lastPageIdx = startPageIdx
+          val startFoldFam = StackedDeckMath.familyIndexForPreset(spans, lastCenterIdx)
+          var rawFoldFamPos = startFoldFam.toFloat()
+          var lastFoldTickFam = startFoldFam
+          val startX = down.position.x
+          val startY = down.position.y
+          var prevScreenY = stageBoundsHolder.stageTopInRootY + down.position.y
+          val screenVelocityTracker = VelocityTracker()
+          screenVelocityTracker.addPosition(down.uptimeMillis, Offset(down.position.x, prevScreenY))
+          val trackWidth = size.width.toFloat().coerceAtLeast(1f)
+          val trackHeight = size.height.toFloat().coerceAtLeast(1f)
+
+          fun choose(idx: Int) {
+            if (idx == lastDispatchedIdx) return
+            lastDispatchedIdx = idx
+            currentOnSelect(presets[idx])
+          }
+          var isPointingAtDecks = false
+          val swipe = SwipeSelection(scope, fastPresetsPerSec = 5.0f, isFast = isFastDragging, isActive = { activeGestureOwner.value === ownerToken }, choose = ::choose)
+
+          val downTapXDp = ((startX - trackWidth * 0.5f) / densityScale) * dirSign
+          val downTapYFromBottomDp = (trackHeight - startY) / densityScale
+          val downHit = if (canMorph) hitTestGalleryCard(evaluateGalleryPosesForHitTest(), spans, familyFronts, gridGeometry, downTapXDp, downTapYFromBottomDp) else null
+
+          if (!expandedAtStart) {
+            val landedOnFoldedFamily = downHit?.takeIf { it.isFoldedDeck }?.familyIdx
+            if (landedOnFoldedFamily != null) {
+              pressedDeckFamily.value = landedOnFoldedFamily
+              haptics.sliderTick(progress = 0.16f, velocityFactor = 0.10f)
+              scope.launch { deckPressProgress.animateTo(1f, deckPressSpec) }
+            }
+            flightTargetIdx.value = null
+            isDragging.value = true
+            isFastDragging.value = false
+            scope.launch { scrollIndex.stop() }
+
+            holdFoldJob = scope.launch {
+              delay(StackedDeckMath.HOLD_FOLD_DELAY_MS)
+              if (activeGestureOwner.value === ownerToken && !horizontalMoved && !verticalMorphMode) {
+                holdFoldMode = true
+                syncOpenFamilyFronts(scrollIndex.value)
+                isHoldFolded.value = true
+                rawFoldFamPos = if (holdFoldProgress.value > 0.05f) holdFoldPos.value else startFoldFam.toFloat()
+                lastFoldTickFam = startFoldFam
+                holdFoldPos.snapTo(rawFoldFamPos)
+                if (pressedDeckFamily.value != null) {
+                  pressedDeckFamily.value = null
+                  scope.launch { deckPressProgress.animateTo(0f, deckPressSpec) }
+                }
+                haptics.threshold()
+                scope.launch { holdFoldProgress.animateTo(1f, foldSpring) }
+              }
+            }
+          } else {
+            if (downHit != null) {
+              pressedExpandedIdx.value = downHit.presetIdx
+            }
+            isDragging.value = true
+            scope.launch { expandedPagePos.stop() }
+
+            holdFoldJob = scope.launch {
+              delay(StackedDeckMath.HOLD_FOLD_DELAY_MS)
+              if (activeGestureOwner.value === ownerToken && !horizontalMoved && !verticalMorphMode && isGridAtRest()) {
+                overviewMode = true
+                pressedExpandedIdx.value = null
+                startOverview(startPageIdx)
+              }
             }
           }
-        }
 
-        flightTargetIdx.value = null
-        isDragging.value = true
-        isFastDragging.value = false
-        scope.launch { scrollIndex.stop() }
-
-        try {
-          while (true) {
-            val event = awaitPointerEvent()
-            val change = event.changes.firstOrNull { it.id == down.id } ?: break
-            if (!change.pressed) {
-              if (!change.isConsumed) {
-                velocityTracker.addPointerInputChange(change)
-                releaseUptimeMillis = change.uptimeMillis
-                completedCleanly = true
-              }
-              break
-            }
-            if (change.isConsumed) break
-
-            val dx = change.position.x - change.previousPosition.x
-            if (!moved) {
-              val totalDx = abs(change.position.x - startX)
-              val totalDy = abs(change.position.y - startY)
-              if (totalDy >= viewConfig.touchSlop && totalDy >= totalDx) {
-                cancelledByVertical = true
+          try {
+            while (true) {
+              val event = awaitPointerEvent()
+              val change = event.changes.firstOrNull { it.id == down.id } ?: break
+              if (!change.pressed) {
+                if (!change.isConsumed) {
+                  velocityTracker.addPointerInputChange(change)
+                  val upScreenY = stageBoundsHolder.stageTopInRootY + change.position.y
+                  screenVelocityTracker.addPosition(change.uptimeMillis, Offset(change.position.x, upScreenY))
+                  releaseUptimeMillis = change.uptimeMillis
+                  completedCleanly = true
+                }
                 break
               }
-              if (totalDx >= viewConfig.touchSlop * 0.7f && totalDx > totalDy) {
-                moved = true
-              }
-            }
+              if (change.isConsumed) break
 
-            if (moved) {
-              velocityTracker.addPointerInputChange(change)
-              val dtSec = ((change.uptimeMillis - prevSampleMillis).coerceAtLeast(4L)) / 1000f
-              prevSampleMillis = change.uptimeMillis
-              val instSpeed = (abs(dx) / railDragStepPx) / dtSec
-              smoothedSpeedPresetsPerSec = smoothedSpeedPresetsPerSec * 0.55f + instSpeed * 0.45f
+              val dx = change.position.x - change.previousPosition.x
+              val curScreenY = stageBoundsHolder.stageTopInRootY + change.position.y
+              val dyScreen = curScreenY - prevScreenY
+              prevScreenY = curScreenY
 
-              if (smoothedSpeedPresetsPerSec > 7.5f) {
-                isFastDragging.value = true
-                fastDecayJob?.cancel()
-                fastDecayJob = scope.launch {
-                  delay(90L)
-                  if (activeGestureOwner.value === ownerToken) {
-                    isFastDragging.value = false
+              if (overviewMode) {
+                // The finger rests on some slot already, so a deck is only picked once it moves.
+                val travelled = (change.position - down.position).getDistance()
+                if (travelled > viewConfig.touchSlop * 1.5f || isPointingAtDecks) {
+                  val xDp = ((change.position.x - trackWidth * 0.5f) / densityScale) * dirSign
+                  val yFromBottomDp = (trackHeight - change.position.y) / densityScale
+                  val point = StackedDeckMath.overviewPointAt(xDp, yFromBottomDp, gridGeometry)
+                  deckLights.moveTo(point)
+                  isPointingAtDecks = true
+                  val family = deckLights.pointed
+                  if (family != overviewTarget.value) {
+                    pointOverviewAt(family)
+                    scope.launch { overviewPos.animateTo(family.toFloat(), foldSpring) }
                   }
                 }
-              } else if (smoothedSpeedPresetsPerSec < 3.0f) {
-                fastDecayJob?.cancel()
-                isFastDragging.value = false
+                change.consume()
+                continue
               }
 
-              if (abs(dx) > 0.5f) {
-                lastMoveUptimeMillis = change.uptimeMillis
-              }
-              // Uniform finger travel per preset (zero extra resistance when crossing family boundaries).
-              rawPosition -= (dx * dirSign) / railDragStepPx
-              val elasticU = when {
-                rawPosition < 0f -> rawPosition * 0.22f
-                rawPosition > presets.lastIndex.toFloat() -> presets.lastIndex.toFloat() + (rawPosition - presets.lastIndex.toFloat()) * 0.22f
-                else -> rawPosition
-              }
-              scope.launch { scrollIndex.snapTo(elasticU) }
-
-              val idx = elasticU.coerceIn(0f, presets.lastIndex.toFloat()).roundToInt()
-              if (idx != lastTickIdx) {
-                val crossedFamily = presets[idx].collection != presets[lastTickIdx].collection
-                lastTickIdx = idx
-                if (crossedFamily) {
+              if (holdFoldMode) {
+                velocityTracker.addPointerInputChange(change)
+                if (abs(dx) > 0.5f) lastMoveUptimeMillis = change.uptimeMillis
+                val maxFam = spans.lastIndex.toFloat()
+                rawFoldFamPos = (rawFoldFamPos - (dx * dirSign) / holdFoldDeckStepPx).coerceIn(0f, maxFam)
+                scope.launch { holdFoldPos.snapTo(rawFoldFamPos) }
+                val crossedFam = rawFoldFamPos.roundToInt().coerceIn(0, spans.lastIndex)
+                if (crossedFam != lastFoldTickFam) {
+                  lastFoldTickFam = crossedFam
                   haptics.bookend(upper = false)
-                } else {
-                  haptics.sliderTick(progress = 0.14f, velocityFactor = 0.16f)
                 }
-                scheduleHeroUpdate(idx)
+                change.consume()
+                continue
               }
-              change.consume()
-            }
-          }
-        } finally {
-          debounceJob?.cancel()
-          fastDecayJob?.cancel()
-          if (activeGestureOwner.value === ownerToken) {
-            isDragging.value = false
-            isFastDragging.value = false
 
-            val heldStill = releaseUptimeMillis - lastMoveUptimeMillis > 80L
-            val vxDpPerSec = if (moved && completedCleanly && !cancelledByVertical && !heldStill) {
-              velocityTracker.calculateVelocity().x / densityScale
-            } else {
-              0f
-            }
-            val releaseVelocityPresetsPerSec = -(vxDpPerSec * dirSign) / StackedDeckMath.RAIL_DRAG_STEP_DP
-
-            val targetIdx = if (!completedCleanly || cancelledByVertical) {
-              currentSelectedIdx.coerceIn(0, presets.lastIndex)
-            } else if (!moved) {
-              val tapOffsetDp = ((startX - trackWidth * 0.5f) / densityScale) * dirSign
-              val tappedLowerLabelRow = startY > size.height * 0.50f
-              if (tappedLowerLabelRow) {
-                val labelXs = StackedDeckMath.computeFamilyLabelX(spans, labelTrackFamily.value)
-                val hitFamily = hitTestVisibleFamilyLabel(labelXs, tapOffsetDp)
-                val currentFamily = StackedDeckMath.familyIndexForPreset(spans, lastDispatchedIdx)
-                if (hitFamily != null && hitFamily != currentFamily) {
-                  spans[hitFamily].startIdx
+              if (!horizontalMoved && !verticalMorphMode) {
+                val totalDx = abs(change.position.x - startX)
+                val dyFromStart = change.position.y - startY
+                val totalDy = abs(dyFromStart)
+                val capturedVerticalMorph = if (expandedAtStart) {
+                  StackedDeckMath.shouldCaptureVerticalCollapse(totalDx, dyFromStart, viewConfig.touchSlop)
                 } else {
-                  lastDispatchedIdx
+                  StackedDeckMath.shouldCaptureVerticalExpand(totalDx, dyFromStart, viewConfig.touchSlop)
+                }
+
+                if (capturedVerticalMorph && canMorph) {
+                  holdFoldJob?.cancel()
+                  pressedExpandedIdx.value = null
+                  verticalMorphMode = true
+                  if (caughtFlight) choose(lastCenterIdx)
+                  if (expandedAtStart) {
+                    val page = expandedPagePos.value.roundToInt().coerceIn(0, spans.lastIndex).toFloat()
+                    scope.launch { expandedPagePos.animateTo(page, pageSpring, initialVelocity = 0f) }
+                  }
+                  if (pressedDeckFamily.value != null) {
+                    scope.launch {
+                      deckPressProgress.animateTo(0f, deckPressSpec)
+                      pressedDeckFamily.value = null
+                    }
+                  }
+                } else if (totalDy >= viewConfig.touchSlop && totalDy >= totalDx) {
+                  holdFoldJob?.cancel()
+                  cancelledByOtherAxis = true
+                  break
+                } else if (totalDx >= viewConfig.touchSlop && totalDx > totalDy) {
+                  holdFoldJob?.cancel()
+                  pressedExpandedIdx.value = null
+                  horizontalMoved = true
+                  if (pressedDeckFamily.value != null) {
+                    scope.launch {
+                      deckPressProgress.animateTo(0f, deckPressSpec)
+                      pressedDeckFamily.value = null
+                    }
+                  }
+                }
+              }
+
+              if (verticalMorphMode) {
+                screenVelocityTracker.addPosition(change.uptimeMillis, Offset(change.position.x, curScreenY))
+                currentOnExpandDelta(dyScreen)
+                change.consume()
+              } else if (horizontalMoved) {
+                velocityTracker.addPointerInputChange(change)
+                if (abs(dx) > 0.5f) {
+                  lastMoveUptimeMillis = change.uptimeMillis
+                }
+
+                if (expandedAtStart) {
+                  rawPagePos -= (dx * dirSign) / pagePitchPx
+                  val maxPage = spans.lastIndex.toFloat()
+                  val elasticPage = when {
+                    rawPagePos < 0f -> rawPagePos * 0.22f
+                    rawPagePos > maxPage -> maxPage + (rawPagePos - maxPage) * 0.22f
+                    else -> rawPagePos
+                  }
+                  scope.launch { expandedPagePos.snapTo(elasticPage) }
+                  val nextPage = elasticPage.coerceIn(0f, maxPage).roundToInt()
+                  if (nextPage != lastPageIdx) {
+                    lastPageIdx = nextPage
+                    haptics.bookend(upper = false)
+                  }
+                } else {
+                  val dtSec = ((change.uptimeMillis - prevSampleMillis).coerceAtLeast(4L)) / 1000f
+                  prevSampleMillis = change.uptimeMillis
+                  rawCompactU -= (dx * dirSign) / deckStepPx
+                  val clamped = when {
+                    rawCompactU < 0f -> rawCompactU * 0.22f
+                    rawCompactU > presets.lastIndex.toFloat() -> presets.lastIndex.toFloat() + (rawCompactU - presets.lastIndex.toFloat()) * 0.22f
+                    else -> rawCompactU
+                  }
+                  scope.launch { scrollIndex.snapTo(clamped) }
+
+                  val nextIdx = clamped.coerceIn(0f, presets.lastIndex.toFloat()).roundToInt()
+                  if (nextIdx != lastCenterIdx) {
+                    val crossedFamily = presets[nextIdx].collection != presets[lastCenterIdx].collection
+                    lastCenterIdx = nextIdx
+                    if (crossedFamily) {
+                      haptics.bookend(upper = false)
+                    } else {
+                      haptics.segmentTick()
+                    }
+                  }
+                  swipe.onMove(nextIdx, presetsPerSec = abs(dx) / deckStepPx / dtSec)
+                }
+                change.consume()
+              }
+            }
+          } finally {
+            swipe.cancel()
+            holdFoldJob?.cancel()
+            if (activeGestureOwner.value === ownerToken) {
+              isDragging.value = false
+              isFastDragging.value = false
+              pressedExpandedIdx.value = null
+              currentOnGestureActive(false)
+              if (pressedDeckFamily.value != null) {
+                scope.launch {
+                  deckPressProgress.animateTo(0f, deckPressSpec)
+                  pressedDeckFamily.value = null
+                }
+              }
+
+              if (overviewMode) {
+                activeGestureOwner.value = null
+                finishOverview(overviewTarget.value?.takeIf { completedCleanly } ?: startPageIdx)
+              } else if (holdFoldMode) {
+                val heldStill = releaseUptimeMillis - lastMoveUptimeMillis > 80L
+                val vx = if (completedCleanly && !heldStill) velocityTracker.calculateVelocity().x else 0f
+                activeGestureOwner.value = null
+                finishHoldFold(startFoldFam, completedCleanly, -(vx * dirSign) / holdFoldDeckStepPx)
+              } else if (verticalMorphMode) {
+                val vy = if (completedCleanly) screenVelocityTracker.calculateVelocity().y else 0f
+                activeGestureOwner.value = null
+                currentOnExpandEnd(vy)
+              } else if (expandedAtStart) {
+                val heldStill = releaseUptimeMillis - lastMoveUptimeMillis > 80L
+                val vxPx = if (horizontalMoved && completedCleanly && !cancelledByOtherAxis && !heldStill) {
+                  velocityTracker.calculateVelocity().x
+                } else {
+                  0f
+                }
+                val velPagesPerSec = -(vxPx * dirSign) / pagePitchPx
+
+                if (completedCleanly && !cancelledByOtherAxis && !horizontalMoved && downHit != null) {
+                  if (downHit.presetIdx != currentSelectedIdx) {
+                    // Stay open on tap: the print moves to this card and the room follows its color.
+                    haptics.segmentTick()
+                    currentOnSelect(presets[downHit.presetIdx])
+                    activeGestureOwner.value = null
+                  } else {
+                    // Tapping the already-selected printed card expands it cleanly back into the full hero.
+                    haptics.sliderTick(progress = 0.25f, velocityFactor = 0.14f)
+                    activeGestureOwner.value = null
+                    currentOnCollapse()
+                  }
+                } else {
+                  val targetPage = if (!completedCleanly || cancelledByOtherAxis || !horizontalMoved) {
+                    expandedPagePos.value.roundToInt().coerceIn(0, spans.lastIndex)
+                  } else {
+                    val step = when {
+                      velPagesPerSec > 0.75f -> 1
+                      velPagesPerSec < -0.75f -> -1
+                      else -> 0
+                    }
+                    val rounded = expandedPagePos.value.roundToInt()
+                    when {
+                      step > 0 -> maxOf(startPageIdx + 1, rounded).coerceIn(0, spans.lastIndex)
+                      step < 0 -> minOf(startPageIdx - 1, rounded).coerceIn(0, spans.lastIndex)
+                      else -> rounded.coerceIn(0, spans.lastIndex)
+                    }
+                  }
+                  activeGestureOwner.value = null
+                  scope.launch {
+                    expandedPagePos.animateTo(
+                      targetValue = targetPage.toFloat(),
+                      animationSpec = pageSpring,
+                      initialVelocity = if (horizontalMoved) velPagesPerSec.coerceIn(-8f, 8f) else 0f,
+                    )
+                  }
                 }
               } else {
-                val currentRail = StackedDeckMath.railDpForContinuousIndex(railPosDp, scrollIndex.value)
-                StackedDeckMath.continuousIndexForRailDp(railPosDp, (currentRail + tapOffsetDp).coerceIn(minRailDp, maxRailDp))
-                  .roundToInt()
-                  .coerceIn(0, presets.lastIndex)
-              }
-            } else {
-              val deltaPresets = StackedDeckMath.projectRailFlickDeltaPresets(vxDpPerSec, dirSign, heldStill)
-              (scrollIndex.value + deltaPresets).roundToInt().coerceIn(0, presets.lastIndex)
-            }
+                val heldStill = releaseUptimeMillis - lastMoveUptimeMillis > 80L
+                val releaseVxPx = if (horizontalMoved && completedCleanly && !cancelledByOtherAxis && !heldStill) velocityTracker.calculateVelocity().x else 0f
+                val releaseVelocityPresetsPerSec = -(releaseVxPx * dirSign) / deckStepPx
 
-            if (completedCleanly && !cancelledByVertical && targetIdx != lastDispatchedIdx) {
-              val crossedFamily = presets[targetIdx].collection != presets[lastDispatchedIdx].collection
-              if (!moved) {
-                if (crossedFamily) haptics.bookend(upper = false) else haptics.segmentTick()
-              }
-              lastDispatchedIdx = targetIdx
-              currentOnSelect(presets[targetIdx])
-            }
+                val targetIdx = if (caughtFlight && !horizontalMoved) {
+                  lastCenterIdx
+                } else if (!completedCleanly || cancelledByOtherAxis) {
+                  currentSelectedIdx.coerceIn(0, presets.lastIndex)
+                } else if (!horizontalMoved) {
+                  downHit?.presetIdx ?: currentSelectedIdx.coerceIn(0, presets.lastIndex)
+                } else {
+                  val projected = if (abs(releaseVelocityPresetsPerSec) > 3.2f) {
+                    scrollIndex.value + (releaseVelocityPresetsPerSec * 0.08f).coerceIn(-3.5f, 3.5f)
+                  } else {
+                    scrollIndex.value
+                  }
+                  projected.roundToInt().coerceIn(0, presets.lastIndex)
+                }
 
-            activeGestureOwner.value = null
-            launchScrollFlight(targetIdx, if (moved) releaseVelocityPresetsPerSec else 0f)
+                val landsLater = horizontalMoved && abs(scrollIndex.value - targetIdx) > 1f
+                if (completedCleanly && !cancelledByOtherAxis && !horizontalMoved && !caughtFlight && downHit != null && targetIdx == currentSelectedIdx && currentIsEdited) {
+                  haptics.confirm()
+                  currentOnReset()
+                } else if (!landsLater && targetIdx != lastDispatchedIdx) {
+                  val crossedFamily = presets[targetIdx].collection != presets[lastDispatchedIdx].collection
+                  if (!horizontalMoved) {
+                    if (crossedFamily) haptics.bookend(upper = false) else haptics.segmentTick()
+                  }
+                  choose(targetIdx)
+                }
+
+                activeGestureOwner.value = null
+                launchScrollFlight(targetIdx, if (horizontalMoved) releaseVelocityPresetsPerSec else 0f) { if (landsLater) choose(targetIdx) }
+              }
+            }
           }
         }
       }
-    }
 
-  val deckEdgeFadeModifier = Modifier
-    .fillMaxSize()
-    .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
-    .drawWithContent {
-      drawContent()
-      if (size.width > deckFadePx * 2f) {
-        drawRect(
-          brush = Brush.horizontalGradient(listOf(Color.Transparent, Color.Black), startX = 0f, endX = deckFadePx),
-          topLeft = Offset.Zero,
-          size = Size(deckFadePx, size.height),
-          blendMode = BlendMode.DstIn,
-        )
-        drawRect(
-          brush = Brush.horizontalGradient(listOf(Color.Black, Color.Transparent), startX = size.width - deckFadePx, endX = size.width),
-          topLeft = Offset(size.width - deckFadePx, 0f),
-          size = Size(deckFadePx, size.height),
-          blendMode = BlendMode.DstIn,
-        )
-      }
-    }
+    val minRailDp = railPosDp.firstOrNull() ?: 0f
+    val maxRailDp = railPosDp.lastOrNull() ?: 0f
+    val railTopInRootY = remember { mutableFloatStateOf(0f) }
+    val railGestureModifier = Modifier
+      .fillMaxWidth()
+      .height(58.dp)
+      .onGloballyPositioned { railTopInRootY.floatValue = it.positionInRoot().y }
+      .systemGestureExclusion()
+      .pointerInput(presets, spans, railPosDp, railDragStepPx, railExpandedFamilyStepPx, holdFoldRailStepPx, densityScale, dirSign) {
+        awaitEachGesture {
+          val down = awaitFirstDown(requireUnconsumed = false)
+          if (activeGestureOwner.value != null) return@awaitEachGesture
+          val ownerToken = Any()
+          activeGestureOwner.value = ownerToken
+          currentOnGestureActive(true)
 
-  val railEdgeFadeModifier = Modifier
-    .fillMaxSize()
-    .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
-    .drawWithContent {
-      drawContent()
-      if (size.width > railFadePx * 2f) {
-        drawRect(
-          brush = Brush.horizontalGradient(listOf(Color.Transparent, Color.Black), startX = 0f, endX = railFadePx),
-          topLeft = Offset.Zero,
-          size = Size(railFadePx, size.height),
-          blendMode = BlendMode.DstIn,
-        )
-        drawRect(
-          brush = Brush.horizontalGradient(listOf(Color.Black, Color.Transparent), startX = size.width - railFadePx, endX = size.width),
-          topLeft = Offset(size.width - railFadePx, 0f),
-          size = Size(railFadePx, size.height),
-          blendMode = BlendMode.DstIn,
-        )
-      }
-    }
+          val expandedAtStart = currentIsExpanded
+          val velocityTracker = VelocityTracker()
+          velocityTracker.addPointerInputChange(down)
+          var moved = false
+          var verticalMorphMode = false
+          var holdFoldMode = false
+          var overviewMode = false
+          val canMorph = overviewProgress.value < 0.02f
+          val startPageIdx = expandedPagePos.value.roundToInt().coerceIn(0, spans.lastIndex)
+          var rawOverviewPos = startPageIdx.toFloat()
+          var completedCleanly = false
+          var cancelledByVertical = false
+          var lastMoveUptimeMillis = down.uptimeMillis
+          var releaseUptimeMillis = down.uptimeMillis
+          var prevSampleMillis = down.uptimeMillis
+          val caughtFlight = !expandedAtStart && isFlightInTheAir()
+          var holdFoldJob: Job? = null
+          var lastDispatchedIdx = currentSelectedIdx
+          var lastTickIdx = scrollIndex.value.roundToInt().coerceIn(0, presets.lastIndex)
+          var rawCompactU = scrollIndex.value
+          var rawExpandedFamily = expandedPagePos.value
+          var lastExpandedFamilyIdx = expandedPagePos.value.roundToInt().coerceIn(0, spans.lastIndex)
+          val startFoldFam = StackedDeckMath.familyIndexForPreset(spans, lastTickIdx)
+          var rawFoldFamPos = startFoldFam.toFloat()
+          var lastFoldTickFam = startFoldFam
+          val startX = down.position.x
+          val startY = down.position.y
+          val startScreenY = railTopInRootY.floatValue + down.position.y
+          var prevScreenY = startScreenY
+          val screenVelocityTracker = VelocityTracker()
+          screenVelocityTracker.addPosition(down.uptimeMillis, Offset(down.position.x, startScreenY))
+          val trackWidth = size.width.toFloat().coerceAtLeast(1f)
 
-  val currentTravelSuppression = travelSuppression.value
-  val poses = StackedDeckMath.computeCardPoses(presets, spans, scrollIndex.value, currentTravelSuppression)
-  val activePressedFamily = pressedDeckFamily.value
+          fun choose(idx: Int) {
+            if (idx == lastDispatchedIdx) return
+            lastDispatchedIdx = idx
+            currentOnSelect(presets[idx])
+          }
+          val swipe = SwipeSelection(
+            scope = scope,
+            fastPresetsPerSec = if (expandedAtStart) 4.0f else 7.5f,
+            isFast = isFastDragging,
+            isActive = { activeGestureOwner.value === ownerToken },
+            choose = { if (!expandedAtStart) choose(it) },
+          )
 
-  Column(Modifier.fillMaxSize().padding(top = 6.dp, bottom = 6.dp), Arrangement.Top, Alignment.CenterHorizontally) {
-    Box(deckGestureModifier, contentAlignment = Alignment.Center) {
-      Box(deckEdgeFadeModifier, contentAlignment = Alignment.Center) {
-        for (i in presets.indices) {
-          val pose = poses[i]
-          if (!pose.visible) continue
-          val preset = presets[i]
+          flightTargetIdx.value = null
+          isDragging.value = true
+          isFastDragging.value = false
+          if (expandedAtStart) {
+            scope.launch { expandedPagePos.stop() }
+            holdFoldJob = scope.launch {
+              delay(StackedDeckMath.HOLD_FOLD_DELAY_MS)
+              if (activeGestureOwner.value === ownerToken && !moved && !verticalMorphMode && !cancelledByVertical && isGridAtRest()) {
+                overviewMode = true
+                startOverview(startPageIdx)
+              }
+            }
+          } else {
+            scope.launch { scrollIndex.stop() }
+            holdFoldJob = scope.launch {
+              delay(StackedDeckMath.HOLD_FOLD_DELAY_MS)
+              if (activeGestureOwner.value === ownerToken && !moved && !verticalMorphMode && !cancelledByVertical) {
+                holdFoldMode = true
+                syncOpenFamilyFronts(scrollIndex.value)
+                isHoldFolded.value = true
+                rawFoldFamPos = if (holdFoldProgress.value > 0.05f) holdFoldPos.value else startFoldFam.toFloat()
+                lastFoldTickFam = startFoldFam
+                holdFoldPos.snapTo(rawFoldFamPos)
+                haptics.threshold()
+                scope.launch { holdFoldProgress.animateTo(1f, foldSpring) }
+              }
+            }
+          }
 
-          key(preset.id) {
-            val spec = remember(preset.id) { CardPresets.fromPreset(preset) }
-            val recessAlpha = (if (useDarkInk) 0.16f else 0.22f) * (1f - pose.focusProx)
-            val isThisDeckPressed = activePressedFamily == pose.familyIdx && pose.foldAmount > 0.5f
+          try {
+            while (true) {
+              val event = awaitPointerEvent()
+              val change = event.changes.firstOrNull { it.id == down.id } ?: break
+              val curScreenY = railTopInRootY.floatValue + change.position.y
+              if (!change.pressed) {
+                if (!change.isConsumed) {
+                  velocityTracker.addPointerInputChange(change)
+                  screenVelocityTracker.addPosition(change.uptimeMillis, Offset(change.position.x, curScreenY))
+                  releaseUptimeMillis = change.uptimeMillis
+                  completedCleanly = true
+                }
+                break
+              }
+              if (change.isConsumed) break
 
-            Box(
-              Modifier
-                .zIndex(pose.zIndex)
-                .size(width = StackedDeckMath.BASE_CARD_WIDTH_DP.dp, height = StackedDeckMath.BASE_CARD_HEIGHT_DP.dp)
-                .graphicsLayer {
-                  val press = if (isThisDeckPressed) deckPressProgress.value * pose.foldAmount else 0f
-                  val pressX = when (pose.stackDepth) {
-                    1 -> 3.2f * pose.sideSign * press
-                    2 -> -2.8f * pose.sideSign * press
-                    else -> 0f
-                  }
-                  val pressY = when (pose.stackDepth) {
-                    0 -> 1.2f * press
-                    1 -> -2.0f * press
-                    else -> -2.8f * press
-                  }
-                  val pressRot = when (pose.stackDepth) {
-                    1 -> 2.4f * pose.sideSign * press
-                    2 -> -2.2f * pose.sideSign * press
-                    else -> 0f
-                  }
-                  val pressScale = if (pose.stackDepth == 0) 1f - 0.015f * press else 1f
+              val dx = change.position.x - change.previousPosition.x
+              val dyScreen = curScreenY - prevScreenY
+              prevScreenY = curScreenY
 
-                  val cardShadowDp = when {
-                    pose.focusProx > 0.05f -> if (useDarkInk) 2.5f + 5.0f * pose.focusProx else 3.0f + 7.0f * pose.focusProx
-                    pose.foldAmount > 0.1f -> when (pose.stackDepth) {
-                      0 -> (if (useDarkInk) 5.0f else 6.5f) * (1f - 0.25f * press)
-                      1 -> if (useDarkInk) 2.5f else 3.5f
-                      else -> 1.0f
-                    }
-                    else -> 1.5f
-                  }
-
-                  translationX = (pose.xDp + pressX) * densityScale * dirSign
-                  translationY = (pose.yDp + pressY) * densityScale
-                  rotationZ = (pose.rotationDeg + pressRot) * dirSign
-                  scaleX = pose.scale * pressScale
-                  scaleY = pose.scale * pressScale
-                  shadowElevation = cardShadowDp.dp.toPx()
-                  ambientShadowColor = Color.Black
-                  spotShadowColor = Color.Black
-                  clip = true
-                  shape = cardShape
-                },
-            ) {
-              Spacer(
-                Modifier
-                  .fillMaxSize()
-                  .finishSpecimenSurface(
-                    spec = spec,
-                    // Shared overhead studio lamp (coupled to horizontal position) + restrained live phone tilt.
-                    tiltProvider = {
-                      val phoneTilt = tiltProvider()
-                      val lampX = (-pose.xDp / 210f * 0.42f).coerceIn(-0.48f, 0.48f)
-                      val lampY = -0.10f * pose.focusProx
-                      val tiltWeight = 0.32f + 0.36f * pose.focusProx
-                      Offset(
-                        x = (lampX + phoneTilt.x * tiltWeight).coerceIn(-0.85f, 0.85f),
-                        y = (lampY + phoneTilt.y * tiltWeight).coerceIn(-0.85f, 0.85f),
-                      )
-                    },
-                    cornerRadius = cardCornerRadius,
-                    magnify = 0.62f + pose.focusProx * 0.08f,
-                    showRim = true,
-                  ),
-              )
-
-              if (recessAlpha > 0.005f) {
-                Spacer(Modifier.fillMaxSize().background(dockSurface.copy(alpha = recessAlpha)))
+              if (overviewMode) {
+                if (dx != 0f) {
+                  rawOverviewPos = (rawOverviewPos - (dx * dirSign) / holdFoldRailStepPx).coerceIn(0f, spans.lastIndex.toFloat())
+                  scope.launch { overviewPos.snapTo(rawOverviewPos) }
+                  deckLights.slideTo(rawOverviewPos)
+                  pointOverviewAt(deckLights.pointed)
+                }
+                change.consume()
+                continue
               }
 
-              val stackDepthShade = pose.backCardShade * (if (useDarkInk) 0.55f else 1.0f)
-              if (stackDepthShade > 0.005f) {
-                Spacer(Modifier.fillMaxSize().background(Color.Black.copy(alpha = stackDepthShade)))
+              if (holdFoldMode) {
+                velocityTracker.addPointerInputChange(change)
+                if (abs(dx) > 0.5f) lastMoveUptimeMillis = change.uptimeMillis
+                val maxFam = spans.lastIndex.toFloat()
+                rawFoldFamPos = (rawFoldFamPos - (dx * dirSign) / holdFoldRailStepPx).coerceIn(0f, maxFam)
+                scope.launch { holdFoldPos.snapTo(rawFoldFamPos) }
+                val crossedFam = rawFoldFamPos.roundToInt().coerceIn(0, spans.lastIndex)
+                if (crossedFam != lastFoldTickFam) {
+                  lastFoldTickFam = crossedFam
+                  haptics.bookend(upper = false)
+                }
+                change.consume()
+                continue
               }
 
-              // Overhead studio top-edge specular bevel catchlight (material light, never a colored outline border).
-              Spacer(
-                Modifier
-                  .fillMaxSize()
-                  .drawBehind {
-                    val radiusPx = cardCornerRadius.toPx()
-                    val strokePx = 0.75.dp.toPx()
-                    val half = strokePx * 0.5f
+              if (!moved && !verticalMorphMode) {
+                val totalDx = abs(change.position.x - startX)
+                val dyFromStart = curScreenY - startScreenY
+                val totalDy = abs(dyFromStart)
+                val validVerticalDir = if (expandedAtStart) dyFromStart > 0f else dyFromStart < 0f
+                if (canMorph && validVerticalDir && totalDy >= viewConfig.touchSlop && totalDy > totalDx * 1.15f) {
+                  holdFoldJob?.cancel()
+                  verticalMorphMode = true
+                  if (caughtFlight) choose(lastTickIdx)
+                } else if (totalDy >= viewConfig.touchSlop && totalDy > totalDx) {
+                  holdFoldJob?.cancel()
+                  cancelledByVertical = true
+                  break
+                } else if (totalDx >= viewConfig.touchSlop * 0.6f && totalDx >= totalDy) {
+                  holdFoldJob?.cancel()
+                  moved = true
+                }
+              }
 
-                    val topAlpha = if (spec.useDarkInk) {
-                      0.32f + 0.28f * pose.focusProx
+              if (verticalMorphMode) {
+                screenVelocityTracker.addPosition(change.uptimeMillis, Offset(change.position.x, curScreenY))
+                currentOnExpandDelta(dyScreen)
+                change.consume()
+              } else if (moved) {
+                velocityTracker.addPointerInputChange(change)
+                if (abs(dx) > 0.5f) {
+                  lastMoveUptimeMillis = change.uptimeMillis
+                }
+
+                val dtSec = ((change.uptimeMillis - prevSampleMillis).coerceAtLeast(4L)) / 1000f
+                prevSampleMillis = change.uptimeMillis
+
+                if (expandedAtStart) {
+                  rawExpandedFamily -= (dx * dirSign) / railExpandedFamilyStepPx
+                  val maxFam = spans.lastIndex.toFloat()
+                  val elasticFam = when {
+                    rawExpandedFamily < 0f -> rawExpandedFamily * 0.22f
+                    rawExpandedFamily > maxFam -> maxFam + (rawExpandedFamily - maxFam) * 0.22f
+                    else -> rawExpandedFamily
+                  }
+                  scope.launch { expandedPagePos.snapTo(elasticFam) }
+                  val nextFam = elasticFam.coerceIn(0f, maxFam).roundToInt()
+                  if (nextFam != lastExpandedFamilyIdx) {
+                    lastExpandedFamilyIdx = nextFam
+                    haptics.bookend(upper = false)
+                  }
+                  swipe.onMove(nextFam, abs(dx) / railExpandedFamilyStepPx / dtSec)
+                } else {
+                  rawCompactU -= (dx * dirSign) / railDragStepPx
+                  val elasticU = when {
+                    rawCompactU < 0f -> rawCompactU * 0.22f
+                    rawCompactU > presets.lastIndex.toFloat() -> presets.lastIndex.toFloat() + (rawCompactU - presets.lastIndex.toFloat()) * 0.22f
+                    else -> rawCompactU
+                  }
+                  scope.launch { scrollIndex.snapTo(elasticU) }
+
+                  val idx = elasticU.coerceIn(0f, presets.lastIndex.toFloat()).roundToInt()
+                  if (idx != lastTickIdx) {
+                    val crossedFamily = presets[idx].collection != presets[lastTickIdx].collection
+                    lastTickIdx = idx
+                    if (crossedFamily) {
+                      haptics.bookend(upper = false)
                     } else {
-                      when {
-                        pose.focusProx > 0.05f -> 0.14f + 0.18f * pose.focusProx
-                        pose.stackDepth == 0 -> 0.16f
-                        pose.stackDepth == 1 -> 0.12f
-                        else -> 0.09f
-                      }
+                      haptics.sliderTick(progress = 0.14f, velocityFactor = 0.16f)
                     }
-                    val bottomAlpha = if (spec.useDarkInk) 0.09f else 0.04f
-                    val bevelBrush = Brush.verticalGradient(
-                      colorStops = arrayOf(
-                        0.0f to Color.White.copy(alpha = topAlpha),
-                        0.38f to Color.White.copy(alpha = topAlpha * 0.25f),
-                        1.0f to (if (spec.useDarkInk) Color.Black else Color.White).copy(alpha = bottomAlpha),
-                      ),
-                    )
-                    drawRoundRect(
-                      brush = bevelBrush,
-                      topLeft = Offset(half, half),
-                      size = Size(size.width - strokePx, size.height - strokePx),
-                      cornerRadius = CornerRadius(radiusPx - half, radiusPx - half),
-                      style = Stroke(width = strokePx),
-                    )
+                  }
+                  swipe.onMove(idx, abs(dx) / railDragStepPx / dtSec)
+                }
+                change.consume()
+              }
+            }
+          } finally {
+            swipe.cancel()
+            holdFoldJob?.cancel()
+            if (activeGestureOwner.value === ownerToken) {
+              isDragging.value = false
+              isFastDragging.value = false
+              pressedExpandedIdx.value = null
+              currentOnGestureActive(false)
 
-                    if (pose.focusProx > 0.05f) {
-                      val catchlightH = 2.6.dp.toPx()
-                      val sheenAlpha = (if (spec.useDarkInk) 0.36f else 0.18f) * pose.focusProx
-                      drawRect(
-                        brush = Brush.verticalGradient(
-                          colors = listOf(Color.White.copy(alpha = sheenAlpha), Color.Transparent),
-                          startY = 0f,
-                          endY = catchlightH,
-                        ),
-                        size = Size(size.width, catchlightH),
-                      )
+              if (overviewMode) {
+                activeGestureOwner.value = null
+                finishOverview(overviewTarget.value?.takeIf { completedCleanly } ?: startPageIdx)
+              } else if (holdFoldMode) {
+                val heldStill = releaseUptimeMillis - lastMoveUptimeMillis > 80L
+                val vx = if (completedCleanly && !heldStill) velocityTracker.calculateVelocity().x else 0f
+                activeGestureOwner.value = null
+                finishHoldFold(startFoldFam, completedCleanly, -(vx * dirSign) / holdFoldRailStepPx)
+              } else if (verticalMorphMode) {
+                val vy = if (completedCleanly) screenVelocityTracker.calculateVelocity().y else 0f
+                activeGestureOwner.value = null
+                currentOnExpandEnd(vy)
+              } else if (expandedAtStart) {
+                val heldStill = releaseUptimeMillis - lastMoveUptimeMillis > 80L
+                val vxDpPerSec = if (moved && completedCleanly && !cancelledByVertical && !heldStill) {
+                  velocityTracker.calculateVelocity().x / densityScale
+                } else {
+                  0f
+                }
+                val velFamiliesPerSec = -(vxDpPerSec * dirSign) / StackedDeckMath.RAIL_EXPANDED_FAMILY_STEP_DP
+
+                val targetFamily = if (!completedCleanly || cancelledByVertical) {
+                  expandedPagePos.value.roundToInt().coerceIn(0, spans.lastIndex)
+                } else if (!moved) {
+                  val tapOffsetDp = ((startX - trackWidth * 0.5f) / densityScale) * dirSign
+                  val tappedLowerLabelRow = startY > size.height * 0.50f
+                  if (tappedLowerLabelRow) {
+                    val labelXs = StackedDeckMath.computeFamilyLabelX(spans, expandedPagePos.value)
+                    hitTestVisibleFamilyLabel(labelXs, tapOffsetDp) ?: expandedPagePos.value.roundToInt().coerceIn(0, spans.lastIndex)
+                  } else {
+                    val currentU = StackedDeckMath.continuousPresetIndexForFamilyPage(spans, expandedPagePos.value, currentSelectedIdx)
+                    val currentRail = StackedDeckMath.railDpForContinuousIndex(railPosDp, currentU)
+                    val tappedIdx = StackedDeckMath.continuousIndexForRailDp(railPosDp, (currentRail + tapOffsetDp).coerceIn(minRailDp, maxRailDp))
+                      .roundToInt()
+                      .coerceIn(0, presets.lastIndex)
+                    StackedDeckMath.familyIndexForPreset(spans, tappedIdx)
+                  }
+                } else {
+                  val deltaFam = StackedDeckMath.projectExpandedRailFlickDeltaFamilies(vxDpPerSec, dirSign, heldStill)
+                  (expandedPagePos.value + deltaFam).roundToInt().coerceIn(0, spans.lastIndex)
+                }
+
+                if (completedCleanly && !cancelledByVertical && !moved && targetFamily != lastExpandedFamilyIdx) {
+                  haptics.bookend(upper = false)
+                }
+                activeGestureOwner.value = null
+                scope.launch {
+                  expandedPagePos.animateTo(
+                    targetValue = targetFamily.toFloat(),
+                    animationSpec = pageSpring,
+                    initialVelocity = if (moved) velFamiliesPerSec.coerceIn(-10f, 10f) else 0f,
+                  )
+                }
+              } else {
+                val heldStill = releaseUptimeMillis - lastMoveUptimeMillis > 80L
+                val vxDpPerSec = if (moved && completedCleanly && !cancelledByVertical && !heldStill) {
+                  velocityTracker.calculateVelocity().x / densityScale
+                } else {
+                  0f
+                }
+                val releaseVelocityPresetsPerSec = -(vxDpPerSec * dirSign) / StackedDeckMath.RAIL_DRAG_STEP_DP
+
+                val targetIdx = if (caughtFlight && !moved) {
+                  lastTickIdx
+                } else if (!completedCleanly || cancelledByVertical) {
+                  currentSelectedIdx.coerceIn(0, presets.lastIndex)
+                } else if (!moved) {
+                  val tapOffsetDp = ((startX - trackWidth * 0.5f) / densityScale) * dirSign
+                  val tappedLowerLabelRow = startY > size.height * 0.50f
+                  if (tappedLowerLabelRow) {
+                    val labelXs = StackedDeckMath.computeFamilyLabelX(spans, compactLabelPosition())
+                    val hitFamily = hitTestVisibleFamilyLabel(labelXs, tapOffsetDp)
+                    val currentFamily = StackedDeckMath.familyIndexForPreset(spans, lastDispatchedIdx)
+                    if (hitFamily != null && hitFamily != currentFamily) {
+                      lastUsedInFamily[hitFamily].coerceIn(spans[hitFamily].startIdx, spans[hitFamily].endIdx)
+                    } else {
+                      lastDispatchedIdx
                     }
-                  },
+                  } else {
+                    val currentRail = StackedDeckMath.railDpForContinuousIndex(railPosDp, scrollIndex.value)
+                    StackedDeckMath.continuousIndexForRailDp(railPosDp, (currentRail + tapOffsetDp).coerceIn(minRailDp, maxRailDp))
+                      .roundToInt()
+                      .coerceIn(0, presets.lastIndex)
+                  }
+                } else {
+                  val deltaPresets = StackedDeckMath.projectRailFlickDeltaPresets(vxDpPerSec, dirSign, heldStill)
+                  (scrollIndex.value + deltaPresets).roundToInt().coerceIn(0, presets.lastIndex)
+                }
+
+                val landsLater = moved && abs(scrollIndex.value - targetIdx) > 1f
+                if (!landsLater && targetIdx != lastDispatchedIdx) {
+                  val crossedFamily = presets[targetIdx].collection != presets[lastDispatchedIdx].collection
+                  if (!moved) {
+                    if (crossedFamily) haptics.bookend(upper = false) else haptics.segmentTick()
+                  }
+                  choose(targetIdx)
+                }
+
+                activeGestureOwner.value = null
+                launchScrollFlight(targetIdx, if (moved) releaseVelocityPresetsPerSec else 0f) { if (landsLater) choose(targetIdx) }
+              }
+            }
+          }
+        }
+      }
+
+    // The preset's own look never changes what is printed, so a selection does not hand every card a new record.
+    val printCard by rememberUpdatedState(remember(demoCard.number, demoCard.network) { demoCard })
+    val isPrintMasked by rememberUpdatedState(isMasked)
+
+    // Cards read everything that moves through this while placing and drawing. A tap then recomposes and redraws only the
+    // cards it changes, and folding or scrolling recomposes none.
+    val cellScene = remember(spans, gridGeometry, densityScale, dirSign) {
+      GalleryCellScene(
+        geometry = gridGeometry,
+        cornerRadius = cardCornerRadius,
+        faceReferenceWidth = heroRefWidthDp.dp,
+        densityScale = densityScale,
+        dirSign = dirSign,
+        expandProgress = expandProgressProvider,
+        lightMix = lightMixProvider,
+        dockSurface = dockSurfaceProvider,
+        tilt = tiltProvider,
+        printCard = { printCard },
+        isPrintMasked = { isPrintMasked },
+        isInView = { i -> i in cardsInView },
+        showsPrint = { showsPrintedCells },
+        pressedCell = { pressedExpandedIdx.value },
+        isPageSettled = { expandProgressProvider() >= 0.9995f && abs(expandedPagePos.value - expandedPagePos.value.roundToInt()) < 0.001f },
+        isOnOpenPage = { family -> family == expandedCenterFamily },
+        deckPress = { pose ->
+          val pressed = !isExpanded && !isHoldFolded.value && pressedDeckFamily.value == pose.familyIdx && pose.foldAmount > 0.5f
+          if (pressed) deckPressProgress.value * pose.foldAmount else 0f
+        },
+        pose = { i ->
+          val fIdx = StackedDeckMath.familyIndexForPreset(spans, i)
+          val p = expandProgressProvider()
+          val motion = openMotionProvider()
+          val compact = currentCompactPoses()[i]
+          val dealt = StackedDeckMath.computeGalleryPoseForCard(
+            presetIdx = i,
+            compactPose = compact,
+            span = spans[fIdx],
+            geometry = gridGeometry,
+            expandedPagePos = expandedPagePos.value,
+            expandProgress = expandProgressProvider(),
+            selectedIdx = currentSelectedIdx,
+            selectedFamilyIdx = StackedDeckMath.familyIndexForPreset(spans, currentSelectedIdx),
+            familyFrontIdx = familyFronts[fIdx],
+            timing = OpeningMath.deal(motion),
+          )
+          val open = if (i == currentSelectedIdx && fIdx == expandedCenterFamily) {
+            stageBoundsHolder.thumbnailPose(motion, dealt, compact, gridGeometry, i - spans[fIdx].startIdx, densityScale, dirSign, p)
+          } else {
+            dealt
+          }
+          val q = overviewProgress.value
+          if (q <= 0f) open else StackedDeckMath.computeOverviewPose(open, spans[fIdx], gridGeometry, expandedPagePos.value.roundToInt(), q, i, familyFronts[fIdx]) { layer -> deckLights.level(fIdx, layer) }
+        },
+        overview = { overviewProgress.value },
+        openingPrint = { i ->
+          val p = expandProgressProvider()
+          val motion = openMotionProvider()
+          if (motion == OpenMotion.COVER || i != currentSelectedIdx || p <= 0.0005f || p >= 0.9995f) null else OpeningMath.thumbnailPrint(motion, p)
+        },
+        deckName = { i ->
+          familyFrontsRev.intValue
+          val f = StackedDeckMath.familyIndexForPreset(spans, i)
+          if (familyFronts[f] == i) deckNameLayouts[f] else null
+        },
+        // One authoritative, side-independent Z ordering across compact, Hold-to-Fold, and morph.
+        zIndex = { i ->
+          val fIdx = StackedDeckMath.familyIndexForPreset(spans, i)
+          val span = spans[fIdx]
+          val row = (i - span.startIdx).coerceIn(0, 7) / 2
+          val onOpenPage = fIdx == expandedCenterFamily
+
+          val isDealingSelected = isMorphing && i == currentSelectedIdx
+          if (isFoldingPage) {
+            // The page that is folding or dealing stays above the decks it passes, and the lit deck above its neighbours.
+            (if (onOpenPage && !isPageFolded) 80f else if (fIdx == deckLights.pointed) 70f else 60f) - StackedDeckMath.foldedStackDepth(span, familyFronts[fIdx], i)
+          } else if (isDealingSelected && onOpenPage) {
+            // A card that fades into the dock lies under the solid ones.
+            if (openMotionProvider() == OpenMotion.COVER) 130f else 1f
+          } else if (isExpanded) {
+            if (onOpenPage) 60f + row * 2f else 40f + row * 2f
+          } else {
+            // The fronts live in a plain array, so read its revision to be told when they change.
+            familyFrontsRev.intValue
+            val stableDepth = StackedDeckMath.foldedStackDepth(span, familyFronts[fIdx], i)
+            val centerFam = if (isHoldFolded.value || holdFoldProgress.value > 0.01f) {
+              holdFoldPos.value.roundToInt().coerceIn(0, spans.lastIndex)
+            } else {
+              StackedDeckMath.familyIndexForPreset(spans, compactCenterIdx)
+            }
+            when {
+              isMorphingOrExpanded && onOpenPage && fIdx != StackedDeckMath.familyIndexForPreset(spans, currentSelectedIdx) -> 60f - stableDepth
+              isMorphingOrExpanded && onOpenPage -> 60f + row * 4f
+              !isHoldFolded.value && holdFoldProgress.value <= 0.001f && i == compactCenterIdx -> 120f
+              else -> 80f - abs(fIdx - centerFam) * 12f - stableDepth.toFloat()
+            }
+          }
+        },
+      )
+    }
+
+    val deckEdgeFadeModifier = Modifier
+      .fillMaxSize()
+      .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+      .drawWithContent {
+        drawContent()
+        val fadeStrength = (1f - expandProgressProvider() * 1.6f).coerceIn(0f, 1f)
+        if (fadeStrength > 0.01f && size.width > deckFadePx * 2f) {
+          val edgeColor = Color.Black.copy(alpha = 1f - fadeStrength)
+          drawRect(
+            brush = Brush.horizontalGradient(listOf(edgeColor, Color.Black), startX = 0f, endX = deckFadePx),
+            topLeft = Offset.Zero,
+            size = Size(deckFadePx, size.height),
+            blendMode = BlendMode.DstIn,
+          )
+          drawRect(
+            brush = Brush.horizontalGradient(listOf(Color.Black, edgeColor), startX = size.width - deckFadePx, endX = size.width),
+            topLeft = Offset(size.width - deckFadePx, 0f),
+            size = Size(deckFadePx, size.height),
+            blendMode = BlendMode.DstIn,
+          )
+        }
+      }
+
+    val railEdgeFadeModifier = Modifier
+      .fillMaxSize()
+      .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+      .drawWithContent {
+        drawContent()
+        if (size.width > railFadePx * 2f) {
+          drawRect(
+            brush = Brush.horizontalGradient(listOf(Color.Transparent, Color.Black), startX = 0f, endX = railFadePx),
+            topLeft = Offset.Zero,
+            size = Size(railFadePx, size.height),
+            blendMode = BlendMode.DstIn,
+          )
+          drawRect(
+            brush = Brush.horizontalGradient(listOf(Color.Black, Color.Transparent), startX = size.width - railFadePx, endX = size.width),
+            topLeft = Offset(size.width - railFadePx, 0f),
+            size = Size(railFadePx, size.height),
+            blendMode = BlendMode.DstIn,
+          )
+        }
+      }
+
+    Column(Modifier.fillMaxSize().padding(top = 4.dp, bottom = 4.dp), Arrangement.Top, Alignment.CenterHorizontally) {
+      // ONE persistent shared-card scene: compact horizontal decks deal cleanly into 2x4 horizontal family pages.
+      Box(
+        Modifier
+          .weight(1f)
+          .onGloballyPositioned { coords ->
+            val bounds = coords.boundsInRoot()
+            stageBoundsHolder.centerX = bounds.center.x
+            stageBoundsHolder.bottomY = bounds.bottom
+            stageBoundsHolder.stageTopInRootY = bounds.top
+            stageBoundsHolder.widthPx = bounds.width
+            stageBoundsHolder.hasBounds = true
+          }
+          .then(stageGestureModifier),
+        contentAlignment = Alignment.BottomCenter,
+      ) {
+        Box(deckEdgeFadeModifier, contentAlignment = Alignment.BottomCenter) {
+          // Once every card is built, scrolling only places them and this never runs again.
+          val inView = if (builtCards.size < presets.size) cardsInView else emptyList()
+          for (i in presets.indices) {
+            if (i !in builtCards && i !in inView) continue
+            key(presets[i].id) {
+              PresetGalleryCell(
+                scene = cellScene,
+                index = i,
+                preset = presets[i],
+                span = spans[StackedDeckMath.familyIndexForPreset(spans, i)],
+                isSelected = i == selectedIdx,
+                editedSpec = if (i == selectedIdx) selectedSpec else null,
               )
             }
           }
         }
       }
-    }
 
-    // Finish-style gliding rail: major family-colored ticks + stoppable preset-colored minor ticks + spring-smoothed centered family labels.
-    Box(railGestureModifier) {
-      Canvas(railEdgeFadeModifier) {
-        val centerX = size.width * 0.5f
-        val currentU = scrollIndex.value
-        val currentRailDp = StackedDeckMath.railDpForContinuousIndex(railPosDp, currentU)
-        val tickCenterY = 13.dp.toPx()
-        val labelCenterY = 43.dp.toPx()
-        val minorBaseHalfH = 2.8.dp.toPx()
-        val majorBaseHalfH = 5.5.dp.toPx()
-        val waveExtraHalfH = 1.8.dp.toPx()
-        val minorStroke = 1.6.dp.toPx()
-        val majorStroke = 2.2.dp.toPx()
+      Spacer(Modifier.height(4.dp))
 
-        for (i in presets.indices) {
-          val x = centerX + (railPosDp[i] - currentRailDp) * densityScale * dirSign
-          if (x < -40f || x > size.width + 40f) continue
+      // Persistent anchored continuous ruler:
+      // - Normal compact & expanded: 64 colored ticks, active family label strictly centered under the needle via direct scroll/page math.
+      // - Hold-to-Fold: minor ticks fade away cleanly; major family ticks and labels share ONE exact 78dp pitch locked to the latched family!
+      Box(railGestureModifier) {
+        Canvas(railEdgeFadeModifier) {
+          val p = expandProgressProvider().coerceIn(0f, 1f)
+          val overviewP = overviewProgress.value.coerceIn(0f, 1f)
+          val foldP = if (overviewP > 0f) overviewP else holdFoldProgress.value.coerceIn(0f, 1f) * (1f - p)
+          val currentCompactU = scrollIndex.value
+          val currentExpandedU = StackedDeckMath.continuousPresetIndexForFamilyPage(spans, expandedPagePos.value, selectedIdx)
+          val activeRailU = currentCompactU + (currentExpandedU - currentCompactU) * p
 
-          val dist = abs(i - currentU)
-          val rawWave = (1f - dist / 2.2f).coerceIn(0f, 1f)
-          val wave = rawWave * rawWave * (3f - 2f * rawWave)
-          val isMajor = i in familyStartSet
-          val halfH = (if (isMajor) majorBaseHalfH else minorBaseHalfH) + wave * waveExtraHalfH
-          val alpha = if (isMajor) 0.72f + wave * 0.28f else 0.52f + wave * 0.44f
+          val compactLabelPos = compactLabelPosition()
+          val normalLabelFamily = compactLabelPos + (expandedPagePos.value - compactLabelPos) * p
+          val foldDisplayPos = if (overviewP > 0f) overviewPos.value else holdFoldPos.value
+          val labelCenterFamily = normalLabelFamily + (foldDisplayPos - normalLabelFamily) * foldP + releaseOffset.labelOffsetFamilies
+          val lightMix = inkMix(lightMixProvider())
+          val themedAccent = themedSelectionAccent(stageGlowProvider(), lightMix)
+          val onStageColor = onStageProvider()
+          val onStageMutedColor = onStageMutedProvider()
+          val centerX = size.width * 0.5f
+          val currentRailDp = StackedDeckMath.railDpForContinuousIndex(railPosDp, activeRailU)
+          val tickCenterY = 13.dp.toPx()
+          val labelCenterY = 43.dp.toPx()
+          val minorBaseHalfH = 2.8.dp.toPx()
+          val majorBaseHalfH = 5.5.dp.toPx()
+          val waveExtraHalfH = 1.8.dp.toPx()
+          val minorStroke = 1.6.dp.toPx()
+          val majorStroke = 2.2.dp.toPx()
 
+          // Keep ALL intermediate preset ticks visible during Hold-to-Fold, compressed neatly between the 78dp family majors!
+          for (i in presets.indices) {
+            val isMajor = i in familyStartSet
+            val normalOffsetDp = railPosDp[i] - currentRailDp
+            val offsetDp = if (foldP > 0.001f) {
+              val fIdx = StackedDeckMath.familyIndexForPreset(spans, i)
+              val spanF = spans[fIdx]
+              val localInFam = i - spanF.startIdx
+              val foldedMajorDp = (fIdx - foldDisplayPos) * StackedDeckMath.HOLD_FOLD_VISUAL_PITCH_DP
+              val minorOffsetDp = localInFam * (StackedDeckMath.HOLD_FOLD_VISUAL_PITCH_DP / spanF.count.toFloat())
+              val foldedTickDp = foldedMajorDp + minorOffsetDp
+              normalOffsetDp + (foldedTickDp - normalOffsetDp) * foldP
+            } else {
+              normalOffsetDp
+            }
+
+            val x = centerX + (offsetDp + releaseOffset.railOffsetDp) * densityScale * dirSign
+            if (x < -40f || x > size.width + 40f) continue
+
+            val dist = if (foldP > 0.001f) {
+              val fIdx = StackedDeckMath.familyIndexForPreset(spans, i)
+              abs(fIdx - foldDisplayPos) * 1.4f
+            } else {
+              abs(i - activeRailU)
+            }
+            val rawWave = (1f - dist / 2.2f).coerceIn(0f, 1f)
+            val wave = rawWave * rawWave * (3f - 2f * rawWave)
+            val isSelectedTickInExpanded = i == selectedIdx && p > 0.1f
+
+            val halfH = ((if (isMajor) majorBaseHalfH else minorBaseHalfH * (1f - foldP * 0.22f)) +
+              wave * waveExtraHalfH * (if (isMajor) 1f else 1f - foldP * 0.5f) +
+              (if (isSelectedTickInExpanded) 2.2.dp.toPx() * p else 0f) +
+              (if (isMajor && foldP > 0.01f) 1.2.dp.toPx() * foldP else 0f))
+            val baseAlpha = if (isMajor) {
+              0.72f + wave * 0.28f
+            } else {
+              (0.52f + wave * 0.44f) * (1f - foldP * 0.28f)
+            }
+            val alpha = if (isSelectedTickInExpanded) baseAlpha + (1f - baseAlpha) * p else baseAlpha
+            val restColor = lerp(darkTickColors[i], lightTickColors[i], lightMix)
+            val color = if (isSelectedTickInExpanded) lerp(restColor, themedAccent, p) else restColor
+
+            drawLine(
+              color = color.copy(alpha = alpha.coerceIn(0f, 1f)),
+              start = Offset(x, tickCenterY - halfH),
+              end = Offset(x, tickCenterY + halfH),
+              strokeWidth = if (isMajor || isSelectedTickInExpanded) majorStroke else (minorStroke * (1f - foldP * 0.22f)),
+              cap = StrokeCap.Round,
+            )
+          }
+
+          val labelPitchDp = StackedDeckMath.LABEL_PITCH_DP +
+            (StackedDeckMath.HOLD_FOLD_VISUAL_PITCH_DP - StackedDeckMath.LABEL_PITCH_DP) * foldP
+          val fadeStartDp = StackedDeckMath.LABEL_FADE_START_DP +
+            (StackedDeckMath.HOLD_FOLD_LABEL_FADE_START_DP - StackedDeckMath.LABEL_FADE_START_DP) * foldP
+          val fadeEndDp = StackedDeckMath.LABEL_FADE_END_DP +
+            (StackedDeckMath.HOLD_FOLD_LABEL_FADE_END_DP - StackedDeckMath.LABEL_FADE_END_DP) * foldP
+          val fadeSpan = (fadeEndDp - fadeStartDp).coerceAtLeast(1f)
+          val labelXs = StackedDeckMath.computeFamilyLabelX(spans, labelCenterFamily, labelPitchDp)
+          val labelFocusGain = 1f - labelTravel.value * (1f - foldP)
+
+          for (f in spans.indices) {
+            val xDp = labelXs[f]
+            val x = centerX + xDp * densityScale * dirSign
+            if (x < -80f || x > size.width + 80f) continue
+
+            val absDp = abs(xDp)
+            val edgeAlpha = 1f - ((absDp - fadeStartDp) / fadeSpan).coerceIn(0f, 1f)
+            if (edgeAlpha <= 0.01f) continue
+
+            val proxRadius = 88f - 18f * foldP
+            val rawProx = (1f - absDp / proxRadius).coerceIn(0f, 1f)
+            val easedProx = rawProx * rawProx * (3f - 2f * rawProx)
+            val activeHighlight = easedProx * labelFocusGain
+            val labelScale = (0.80f - 0.04f * foldP) + activeHighlight * (0.20f + 0.04f * foldP)
+            val restMutedAlpha = 0.78f + 0.10f * foldP
+            val baseColor = lerp(onStageMutedColor.copy(alpha = restMutedAlpha), onStageColor, activeHighlight)
+            val layout = labelLayouts[f]
+            withTransform({ scale(labelScale, labelScale, pivot = Offset(x, labelCenterY)) }) {
+              drawText(
+                textLayoutResult = layout,
+                color = baseColor.copy(alpha = baseColor.alpha * edgeAlpha),
+                topLeft = Offset(x - layout.size.width * 0.5f, labelCenterY - layout.size.height * 0.5f),
+              )
+            }
+          }
+        }
+
+        // Stationary center needle: full height & accent on chosen family; turns to plain ink when browsing another family.
+        Canvas(Modifier.fillMaxWidth().height(26.dp)) {
+          val p = expandProgressProvider().coerceIn(0f, 1f)
+          val pointedFamily = expandedPagePos.value + (overviewPos.value - expandedPagePos.value) * overviewProgress.value.coerceIn(0f, 1f)
+          val browsingOtherFamily = p * abs(pointedFamily - selectedFamilyIdx).coerceIn(0f, 1f)
+          val centerX = size.width * 0.5f
+          val tickCenterY = 13.dp.toPx()
+          val needleHalfH = 8.dp.toPx()
+          val themedAccent = themedSelectionAccent(stageGlowProvider(), inkMix(lightMixProvider()))
+          val needleColor = lerp(themedAccent, onStageProvider(), browsingOtherFamily)
           drawLine(
-            color = tickColors[i].copy(alpha = alpha),
-            start = Offset(x, tickCenterY - halfH),
-            end = Offset(x, tickCenterY + halfH),
-            strokeWidth = if (isMajor) majorStroke else minorStroke,
+            color = needleColor,
+            start = Offset(centerX, tickCenterY - needleHalfH),
+            end = Offset(centerX, tickCenterY + needleHalfH),
+            strokeWidth = 2.2.dp.toPx(),
             cap = StrokeCap.Round,
           )
         }
+      }
+    }
+  }
+}
 
-        val labelXs = StackedDeckMath.computeFamilyLabelX(spans, labelTrackFamily.value)
-        val labelFocusGain = 1f - travelSuppression.value * 0.85f
-        for (f in spans.indices) {
-          val xDp = labelXs[f]
-          val x = centerX + xDp * densityScale * dirSign
-          if (x < -80f || x > size.width + 80f) continue
+// Decides when a swipe along the row or the rail picks a card. A slow drag picks each card as it passes. A fast one picks
+// nothing until the finger has stopped rushing, so the hero, room, and labels are not dragged through every card on the way.
+private class SwipeSelection(
+  private val scope: CoroutineScope,
+  private val fastPresetsPerSec: Float,
+  private val isFast: MutableState<Boolean>,
+  private val isActive: () -> Boolean,
+  private val choose: (Int) -> Unit,
+) {
+  private var speed = 0f
+  private var centerIdx = -1
+  private var job: Job? = null
 
-          val absDp = abs(xDp)
-          val fadeSpan = StackedDeckMath.LABEL_FADE_END_DP - StackedDeckMath.LABEL_FADE_START_DP
-          val edgeAlpha = 1f - ((absDp - StackedDeckMath.LABEL_FADE_START_DP) / fadeSpan).coerceIn(0f, 1f)
-          if (edgeAlpha <= 0.01f) continue
+  fun onMove(idx: Int, presetsPerSec: Float) {
+    speed = speed * 0.55f + presetsPerSec * 0.45f
+    val hasNewCenter = idx != centerIdx
+    centerIdx = idx
+    if (speed > fastPresetsPerSec) {
+      isFast.value = true
+      chooseAfter(REST_MS)
+    } else if (!isFast.value && hasNewCenter) {
+      chooseAfter(PREVIEW_MS)
+    }
+  }
 
-          val rawProx = (1f - absDp / 88f).coerceIn(0f, 1f)
-          val easedProx = rawProx * rawProx * (3f - 2f * rawProx)
-          // Only brighten and scale the actual target family label so skipped groups glide past calmly without flashing selected.
-          val activeHighlight = if (f == desiredLabelFamily) easedProx * labelFocusGain else 0f
-          val labelScale = 0.80f + activeHighlight * 0.20f
-          val baseColor = lerp(onStageMuted.copy(alpha = 0.50f), onStage, activeHighlight)
-          val layout = labelLayouts[f]
-          withTransform({ scale(labelScale, labelScale, pivot = Offset(x, labelCenterY)) }) {
-            drawText(
-              textLayoutResult = layout,
-              color = baseColor.copy(alpha = baseColor.alpha * edgeAlpha),
-              topLeft = Offset(x - layout.size.width * 0.5f, labelCenterY - layout.size.height * 0.5f),
-            )
+  fun cancel() {
+    job?.cancel()
+  }
+
+  // Turning around at speed is slow for a moment, so only a real pause counts as rest.
+  private fun chooseAfter(delayMs: Long) {
+    job?.cancel()
+    job = scope.launch {
+      delay(delayMs)
+      if (!isActive()) return@launch
+      isFast.value = false
+      choose(centerIdx)
+    }
+  }
+
+  private companion object {
+    const val REST_MS = 140L
+    const val PREVIEW_MS = 28L
+  }
+}
+
+@Stable
+private class GalleryCellScene(
+  val geometry: ExpandedGridGeometry,
+  val cornerRadius: Dp,
+  val faceReferenceWidth: Dp,
+  val densityScale: Float,
+  val dirSign: Float,
+  val expandProgress: () -> Float,
+  val lightMix: () -> Float,
+  val dockSurface: () -> Color,
+  val tilt: () -> Offset,
+  val printCard: () -> CardRecord,
+  val isPrintMasked: () -> Boolean,
+  val isInView: (Int) -> Boolean,
+  val showsPrint: () -> Boolean,
+  val pressedCell: () -> Int?,
+  val isPageSettled: () -> Boolean,
+  val isOnOpenPage: (Int) -> Boolean,
+  val deckPress: (GalleryCardPose) -> Float,
+  val pose: (Int) -> GalleryCardPose,
+  val overview: () -> Float,
+  // Set while the hero and this card trade places, when the print follows that instead of the grid settling.
+  val openingPrint: (Int) -> Float?,
+  val deckName: (Int) -> TextLayoutResult?,
+  val zIndex: (Int) -> Float,
+) {
+  val shape = RoundedCornerShape(cornerRadius)
+}
+
+@Composable
+private fun PresetGalleryCell(scene: GalleryCellScene, index: Int, preset: CardPreset, span: FamilySpan, isSelected: Boolean, editedSpec: CardSurfaceSpec?) {
+  val presetSpec = remember(preset.id) { CardPresets.fromPreset(preset) }
+  val spec = editedSpec ?: presetSpec
+  val localIdx = (index - span.startIdx).coerceIn(0, 7)
+
+  // 0 = plain card with its name, 1 = printed card. One value drives both, so a change of mind reverses cleanly.
+  val selection = remember { Animatable(if (isSelected) 1f else 0f) }
+  val pressScale = remember { Animatable(1f) }
+  val pose by remember(scene, index) { derivedStateOf { scene.pose(index) } }
+  val isInView by remember(scene, index) { derivedStateOf { scene.isInView(index) } }
+
+  LaunchedEffect(isSelected) {
+    selection.animateTo(if (isSelected) 1f else 0f, tween(260, easing = LinearEasing))
+  }
+
+  LaunchedEffect(scene, index) {
+    snapshotFlow { scene.pressedCell() == index }.collectLatest { pressed ->
+      if (pressed) {
+        pressScale.animateTo(0.962f, spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 900f, visibilityThreshold = 0.0005f))
+      } else {
+        pressScale.animateTo(1f, spring(dampingRatio = 0.58f, stiffness = 420f, visibilityThreshold = 0.0005f))
+      }
+    }
+  }
+
+  // Building the print takes a few milliseconds. In the strip it waits for the card to be at rest, so it is ready before the
+  // grid opens but never built for a card that is only passing by.
+  val isPrintBuilt = remember { mutableStateOf(false) }
+  LaunchedEffect(isSelected) {
+    isPrintBuilt.value = false
+    if (isSelected) {
+      delay(350L)
+      isPrintBuilt.value = true
+    }
+  }
+  val hasPrint by remember(scene) { derivedStateOf { (isPrintBuilt.value || scene.showsPrint()) && selection.value > 0.001f } }
+
+  val tiltProvider: () -> Offset = remember(scene, localIdx) {
+    { StackedDeckMath.cardTilt(scene.tilt(), localIdx, pose.focusProx, scene.expandProgress().coerceIn(0f, 1f), scene.isOnOpenPage(pose.familyIdx)) }
+  }
+  val pxScaleProvider: () -> Float = remember(scene) { { pose.scale * pressScale.value } }
+
+  // Zero for every card on the open page, so those skip the room light and are not redrawn while it changes.
+  val recessAlphaProvider: () -> Float = remember(scene, spec) {
+    {
+      val resting = if (pose.recessAlphaFactor > 0f) pose.recessAlphaFactor * (0.22f - 0.06f * scene.lightMix()) else 0f
+      if (pose.fade > 0f) maxOf(resting, pose.fade * (1f - OpeningMath.traceShare(spec, scene.dockSurface()))) else resting
+    }
+  }
+  val backShadeProvider: () -> Float = remember(scene) {
+    { if (pose.backCardShade > 0f) pose.backCardShade * (1f - 0.45f * scene.lightMix()) else 0f }
+  }
+
+  // Engraving costs far more to draw than a plain card, so only a card that is on screen with something written on it does it.
+  // Mid-fold every family is on screen at once, so there only the open page keeps its names.
+  val engravingProvider: () -> Float = remember(scene, index) {
+    {
+      val reachDp = (scene.geometry.pagePitchDp + scene.geometry.cardWidthDp) * 0.5f
+      val q = scene.overview()
+      scene.openingPrint(index) ?: when {
+        !pose.visible || abs(pose.xDp) > reachDp -> 0f
+        q > 0.001f && q < 0.5f && !scene.isOnOpenPage(pose.familyIdx) -> 0f
+        q < 0.5f -> gridReveal(scene.expandProgress()) * pageDetail(q)
+        else -> 0f
+      }
+    }
+  }
+
+  Box(
+    Modifier
+      .bottomAnchoredSize(scene.geometry.cardWidthDp.dp, scene.geometry.cardHeightDp.dp, isPlaced = { isInView }) { scene.zIndex(index) }
+      .graphicsLayer {
+        val press = scene.deckPress(pose)
+        val pressX = when (pose.stackDepth) {
+          1 -> 3.2f * pose.sideSign * press
+          2 -> -2.8f * pose.sideSign * press
+          else -> 0f
+        }
+        val pressY = when (pose.stackDepth) {
+          0 -> 1.2f * press
+          1 -> -2.0f * press
+          else -> -2.8f * press
+        }
+        val pressRot = when (pose.stackDepth) {
+          1 -> 2.4f * pose.sideSign * press
+          2 -> -2.2f * pose.sideSign * press
+          else -> 0f
+        }
+        val deckPressScale = if (pose.stackDepth == 0) 1f - 0.015f * press else 1f
+        val baseCenterFromBottomDp = scene.geometry.cardHeightDp * 0.5f
+        val yShiftFromBottomDp = -(pose.yFromBottomDp - baseCenterFromBottomDp)
+        val rawTx = (pose.xDp + pressX) * scene.densityScale * scene.dirSign
+        val rawTy = (yShiftFromBottomDp + pressY) * scene.densityScale
+        val settled = scene.isPageSettled()
+
+        translationX = if (settled) rawTx.roundToInt().toFloat() else rawTx
+        translationY = if (settled) rawTy.roundToInt().toFloat() else rawTy
+        rotationZ = (pose.rotationDeg + pressRot) * scene.dirSign
+        val combinedScale = pose.scale * deckPressScale * pressScale.value
+        scaleX = combinedScale
+        scaleY = combinedScale
+        alpha = if (pose.visible) pose.alpha else 0f
+      },
+  ) {
+    PresetCardShadow(scene.shape, scene.lightMix) { pose.shadow }
+
+    // Everything written on a card, its name included, is cut into the material by the same shader as the hero's print.
+    Box(
+      Modifier
+        .fillMaxSize()
+        .staticCardUnifiedFaceSurface(
+          spec = spec,
+          tiltProvider = tiltProvider,
+          cornerRadius = scene.cornerRadius,
+          pxScaleProvider = pxScaleProvider,
+          printAmountProvider = engravingProvider,
+          recessAlphaProvider = recessAlphaProvider,
+          recessColorProvider = { scene.dockSurface() },
+          backShadeProvider = backShadeProvider,
+        ),
+    ) {
+      Box(Modifier.fillMaxSize().graphicsLayer { alpha = if (engravingProvider() > 0.001f) 1f else 0f }) {
+        if (hasPrint) {
+          Box(Modifier.fillMaxSize().graphicsLayer { alpha = StackedDeckMath.printAlpha(selection.value) * detailAlpha(scene.overview()) }) {
+            CardFrontFaceThumbnail(card = scene.printCard(), isMasked = scene.isPrintMasked(), referenceWidth = scene.faceReferenceWidth)
           }
         }
-      }
 
-      // Stationary themed center needle outside the horizontal fade mask.
-      Canvas(Modifier.fillMaxWidth().height(26.dp)) {
-        val centerX = size.width * 0.5f
-        val tickCenterY = 13.dp.toPx()
-        val needleHalfH = 8.dp.toPx()
-        drawLine(
-          color = themedAccent,
-          start = Offset(centerX, tickCenterY - needleHalfH),
-          end = Offset(centerX, tickCenterY + needleHalfH),
-          strokeWidth = 2.2.dp.toPx(),
-          cap = StrokeCap.Round,
+        // Sits on the same line as the issuer on a printed card.
+        Box(
+          modifier = Modifier
+            .align(Alignment.TopStart)
+            .padding(start = 11.5.dp, top = 3.6.dp, end = 11.5.dp)
+            .height(18.dp)
+            .graphicsLayer { alpha = StackedDeckMath.nameAlpha(selection.value) * detailAlpha(scene.overview()) },
+          contentAlignment = Alignment.CenterStart,
+        ) {
+          Text(
+            text = preset.name,
+            color = ENGRAVED_NAME,
+            fontFamily = CardFonts.cardFace,
+            fontWeight = FontWeight.Medium,
+            fontSize = 8.2.sp,
+            letterSpacing = 0.01.em,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+      }
+    }
+
+    // The family name, on the front card of its deck only. Plain ink: engraving eight of them on every frame of a drag took
+    // twice the time a frame has.
+    Spacer(
+      Modifier.fillMaxSize().drawBehind {
+        val reveal = deckNameReveal(scene.overview())
+        val name = (if (reveal > 0f) scene.deckName(index) else null) ?: return@drawBehind
+        val at = Offset(13.dp.toPx(), 10.dp.toPx())
+        // The lit lower lip and shaded upper lip of a cut letter.
+        drawText(name, color = Color.White, alpha = reveal * if (spec.useDarkInk) 0.40f else 0.07f, topLeft = at + Offset(0f, 0.45.dp.toPx()))
+        drawText(name, color = Color.Black, alpha = reveal * if (spec.useDarkInk) 0.07f else 0.24f, topLeft = at - Offset(0f, 0.4.dp.toPx()))
+        drawText(name, color = if (spec.useDarkInk) DECK_NAME_DARK else DECK_NAME_LIGHT, alpha = reveal, topLeft = at)
+      },
+    )
+  }
+}
+
+// Letting go before the fold has finished switches the strip to a new resting layout. This carries the difference between
+// the two, for cards, ticks and labels alike, and eases it out while the deck opens.
+private class ReleaseOffset {
+  private var from: Array<StackedCardPose> = emptyArray()
+  private var to: Array<StackedCardPose> = emptyArray()
+  private var railDp = 0f
+  private var labelFamilies = 0f
+  private val remaining = Animatable(0f)
+
+  private var cachedBase: Array<StackedCardPose>? = null
+  private var cachedAmount = 0f
+  private var cachedResult: Array<StackedCardPose> = emptyArray()
+
+  val railOffsetDp: Float get() = railDp * remaining.value
+  val labelOffsetFamilies: Float get() = labelFamilies * remaining.value
+
+  suspend fun capture(before: Array<StackedCardPose>, after: Array<StackedCardPose>, railJumpDp: Float, labelJumpFamilies: Float) {
+    val moved = before.size == after.size && before.indices.any { abs(before[it].xDp - after[it].xDp) > 0.25f && (before[it].visible || after[it].visible) }
+    if (!moved) {
+      remaining.snapTo(0f)
+      return
+    }
+    from = before
+    to = after
+    railDp = railJumpDp
+    labelFamilies = labelJumpFamilies
+    cachedBase = null
+    remaining.snapTo(1f)
+  }
+
+  suspend fun settle(spec: SpringSpec<Float>) {
+    if (remaining.value > 0f) remaining.animateTo(0f, spec)
+  }
+
+  fun apply(poses: Array<StackedCardPose>): Array<StackedCardPose> {
+    val k = remaining.value
+    if (k <= 0.0005f || from.size != poses.size) return poses
+    if (poses === cachedBase && k == cachedAmount) return cachedResult
+
+    cachedResult = Array(poses.size) { i ->
+      val pose = poses[i]
+      val a = from[i]
+      val b = to[i]
+      if (!pose.visible && !a.visible) {
+        pose
+      } else {
+        val x = pose.xDp + (a.xDp - b.xDp) * k
+        pose.copy(
+          xDp = x,
+          yDp = pose.yDp + (a.yDp - b.yDp) * k,
+          rotationDeg = pose.rotationDeg + (a.rotationDeg - b.rotationDeg) * k,
+          scale = pose.scale + (a.scale - b.scale) * k,
+          focusProx = (pose.focusProx + (a.focusProx - b.focusProx) * k).coerceIn(0f, 1f),
+          foldAmount = (pose.foldAmount + (a.foldAmount - b.foldAmount) * k).coerceIn(0f, 1f),
+          backCardShade = (pose.backCardShade + (a.backCardShade - b.backCardShade) * k).coerceIn(0f, 1f),
+          visible = pose.visible || abs(x) < 265f,
         )
       }
     }
+    cachedBase = poses
+    cachedAmount = k
+    return cachedResult
+  }
+}
+
+// The compact stage is shorter than a grid card. A plain size() would squash the card to fit, so measure it at its real
+// size and let it overflow upward from the bottom edge.
+private fun Modifier.bottomAnchoredSize(width: Dp, height: Dp, isPlaced: () -> Boolean, zIndexProvider: () -> Float): Modifier = layout { measurable, constraints ->
+  val w = width.toPx().roundToInt()
+  val h = height.toPx().roundToInt()
+  val placeable = measurable.measure(Constraints.fixed(w, h))
+  val reported = h.coerceAtMost(constraints.maxHeight)
+  layout(w, reported) { if (isPlaced()) placeable.place(0, reported - h, zIndexProvider()) }
+}
+
+// Names and print appear only as the grid settles.
+internal fun gridReveal(p: Float): Float = ((p - 0.75f) / 0.25f).coerceIn(0f, 1f)
+
+// While the page folds, card names give way to one family name per deck.
+private fun pageDetail(q: Float): Float = (1f - q / 0.45f).coerceIn(0f, 1f)
+private fun deckNameReveal(q: Float): Float = ((q - 0.55f) / 0.45f).coerceIn(0f, 1f)
+
+// The engraving fades as a whole, so what is written only has to be gone by the time family names take over.
+private fun detailAlpha(q: Float): Float = if (q < 0.5f) 1f else 0f
+
+// White tells the engraving shader to cut full-strength text. Alpha sets how strong, matching the card's secondary print.
+private val ENGRAVED_NAME = Color.White.copy(alpha = 0.84f)
+
+private val DECK_NAME_LIGHT = Color.White.copy(alpha = 0.88f)
+private val DECK_NAME_DARK = Color(0xFF1E2230).copy(alpha = 0.86f)
+
+// Shared by strip cards, grid cards and the card in flight, so a handover never changes the shadow. The blurred shadows
+// are drawn once and only their layer alpha follows the room, because re-blurring them each frame halves the frame rate.
+@Composable
+internal fun BoxScope.PresetCardShadow(shape: Shape, lightMixProvider: () -> Float, sizeFactor: Float = 1f, amountProvider: () -> Float = { 1f }) {
+  RoomShadow(shape, DARK_ROOM_SHADOW, sizeFactor) { (1f - lightMixProvider().coerceIn(0f, 1f)) * amountProvider() }
+  RoomShadow(shape, LIGHT_ROOM_SHADOW, sizeFactor) { lightMixProvider().coerceIn(0f, 1f) * amountProvider() }
+}
+
+@Composable
+private fun BoxScope.RoomShadow(shape: Shape, color: Color, sizeFactor: Float, amountProvider: () -> Float) {
+  Spacer(
+    Modifier
+      .matchParentSize()
+      .graphicsLayer {
+        // An offscreen layer would clip the blur at the card's edge.
+        compositingStrategy = CompositingStrategy.ModulateAlpha
+        alpha = amountProvider()
+      }
+      .dropShadow(shape, Shadow(radius = 7.5.dp * sizeFactor, color = color, offset = DpOffset(0.dp, 4.dp * sizeFactor))),
+  )
+}
+
+private val DARK_ROOM_SHADOW = Color(0xFF04060A).copy(alpha = 0.40f)
+private val LIGHT_ROOM_SHADOW = Color(0xFF3A3229).copy(alpha = 0.13f)
+
+// Marks on the dock swap between light and dark quickly around the midpoint. Fading them at the dock's own pace leaves
+// them the same grey as the dock, and so invisible, for much of the change.
+internal fun inkMix(lightMix: Float): Float {
+  val t = ((lightMix - 0.38f) / 0.24f).coerceIn(0f, 1f)
+  return t * t * (3f - 2f * t)
+}
+
+private fun themedSelectionAccent(glow: Color, lightMix: Float): Color = when {
+  lightMix <= 0.001f -> deriveThemedSelectionAccent(glow, useDarkInk = false)
+  lightMix >= 0.999f -> deriveThemedSelectionAccent(glow, useDarkInk = true)
+  else -> lerp(deriveThemedSelectionAccent(glow, useDarkInk = false), deriveThemedSelectionAccent(glow, useDarkInk = true), lightMix)
+}
+
+private fun presetTickColors(presets: List<CardPreset>, familyStarts: Set<Int>, useDarkInk: Boolean): List<Color> = presets.mapIndexed { idx, preset ->
+  if (idx in familyStarts) {
+    familyMajorTickColor(preset.collection, useDarkInk)
+  } else {
+    calibratePresetTickColor(CardPresets.swatchTint(preset), useDarkInk)
   }
 }
 
@@ -1170,23 +2828,28 @@ internal data class StackedHitTarget(
   val isFoldedDeck: Boolean,
 )
 
-internal fun hitTestStackedTarget(poses: Array<StackedCardPose>, spans: List<FamilySpan>, tapXDp: Float, tapYDp: Float): StackedHitTarget? {
-  val halfW = StackedDeckMath.BASE_CARD_WIDTH_DP * 0.5f
-  val halfH = StackedDeckMath.BASE_CARD_HEIGHT_DP * 0.5f
+// Exact horizontal bounding-box hit-testing in zIndex order for both compact decks and expanded 2x4 pages.
+internal fun hitTestGalleryCard(
+  poses: Array<GalleryCardPose>,
+  spans: List<FamilySpan>,
+  familyFronts: IntArray,
+  geometry: ExpandedGridGeometry,
+  tapXDp: Float,
+  tapYFromBottomDp: Float,
+): StackedHitTarget? {
+  val halfW = geometry.cardWidthDp * 0.5f
+  val halfH = geometry.cardHeightDp * 0.5f
   var bestIdx = -1
   var bestZ = Float.NEGATIVE_INFINITY
 
   for (i in poses.indices) {
     val pose = poses[i]
-    if (!pose.visible) continue
+    val isSelectedExpandedSlot = pose.scale > 0.9f && pose.focusProx > 0.9f
+    if (!pose.visible && !isSelectedExpandedSlot) continue
     val extraPad = if (pose.foldAmount > 0.5f) 6f else 3f
-    val scaledHalfW = halfW * pose.scale + extraPad
-    val scaledHalfH = halfH * pose.scale + extraPad
-    if (
-      tapXDp in (pose.xDp - scaledHalfW)..(pose.xDp + scaledHalfW) &&
-      tapYDp in (pose.yDp - scaledHalfH)..(pose.yDp + scaledHalfH) &&
-      pose.zIndex > bestZ
-    ) {
+    val boundX = halfW * pose.scale + extraPad
+    val boundY = halfH * pose.scale + extraPad
+    if (abs(tapXDp - pose.xDp) <= boundX && abs(tapYFromBottomDp - pose.yFromBottomDp) <= boundY && pose.zIndex > bestZ) {
       bestZ = pose.zIndex
       bestIdx = i
     }
@@ -1196,9 +2859,8 @@ internal fun hitTestStackedTarget(poses: Array<StackedCardPose>, spans: List<Fam
 
   val pose = poses[bestIdx]
   if (pose.foldAmount > 0.5f) {
-    // Treat the entire folded deck (front slab + angled rear corners) as one generous target that enters the deck's front card.
     val span = spans[pose.familyIdx]
-    val frontIdx = if (pose.sideSign >= 0f) span.startIdx else span.endIdx
+    val frontIdx = familyFronts.getOrElse(pose.familyIdx) { span.startIdx }.coerceIn(span.startIdx, span.endIdx)
     return StackedHitTarget(frontIdx, pose.familyIdx, isFoldedDeck = true)
   }
 

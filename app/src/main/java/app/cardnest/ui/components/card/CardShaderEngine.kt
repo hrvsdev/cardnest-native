@@ -4,7 +4,6 @@ import android.graphics.RuntimeShader
 import androidx.compose.animation.Animatable as ColorAnimatable
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -15,7 +14,6 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
@@ -27,8 +25,13 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.cardnest.domain.model.CardFinish
 import app.cardnest.domain.model.CardShader
+import kotlin.math.sin
 import kotlinx.coroutines.launch
 import org.intellij.lang.annotations.Language
+
+// Drift eases back and forth inside a bounded range, so it can also be wound down to zero without a visible spin.
+private const val SHADER_DRIFT_RANGE_SEC = 14f
+private const val SHADER_DRIFT_MIN_STEP_NANOS = 14_000_000L
 
 private fun <T> fluidMorphSpring() = spring<T>(
   dampingRatio = Spring.DampingRatioNoBouncy,
@@ -51,6 +54,10 @@ uniform float uPrevFinish;
 uniform float uFinishMode;
 uniform float uFinishMorph;
 uniform float uLightCard;
+uniform float uPxScale;
+uniform float uRecessAlpha;
+uniform float3 uRecessColor;
+uniform float uBackShade;
 uniform float3 uColor0;
 uniform float3 uColor1;
 uniform float3 uColor2;
@@ -354,6 +361,7 @@ struct SlabSample {
   float brush;
   float grain;
   float rimGlow;
+  float coverage;
   float crystalCoat;
   float pearlWeight;
 };
@@ -525,24 +533,30 @@ SlabSample evalCardSlab(float2 fragCoord) {
   rgb += float3(micro * grainAmp);
 
   float vignette = 1.0 - dot(centered, centered) * (0.058 + matteW * 0.012 + weaveW * 0.020 - crystalW * 0.018 - frostedW * 0.014);
-  rgb *= vignette;
+  // Darkening a pastel toward its corners only makes it muddy.
+  rgb *= mix(vignette, 1.0, uLightCard * 0.85);
 
-  float boxSdf = sdRoundedBox(fragCoord - res * 0.5, res * 0.5, min(uCornerRadius, min(res.x, res.y) * 0.5));
-  float edgeDist = max(0.0, -boxSdf);
-  float rimMask = 1.0 - smoothstep(0.0, 2.2, edgeDist);
-  float2 rimDir = safeNormalize(rawUv - float2(0.5), float2(-0.7071, -0.7071));
+  // Single analytic SDF silhouette (1px inset apron for clean filtering) + single interior machined rim (1..2px inside edge).
+  float pxScale = max(uPxScale, 0.15);
+  float inset = 1.0 / pxScale;
+  float2 pEdge = fragCoord - res * 0.5;
+  float rCorner = max(0.0, min(uCornerRadius, min(res.x, res.y) * 0.5) - inset);
+  float2 qEdge = abs(pEdge) - (res * 0.5 - float2(inset)) + float2(rCorner);
+  float dEdge = min(max(qEdge.x, qEdge.y), 0.0) + length(max(qEdge, float2(0.0))) - rCorner;
+  float sEdge = -dEdge * pxScale;
+  float cov = clamp(sEdge + 0.5, 0.0, 1.0);
+
+  float2 edgeNormal = (qEdge.x > 0.0 && qEdge.y > 0.0)
+    ? safeNormalize(qEdge, float2(0.7071, 0.7071))
+    : (qEdge.x > qEdge.y ? float2(1.0, 0.0) : float2(0.0, 1.0));
+  edgeNormal *= float2(pEdge.x < 0.0 ? -1.0 : 1.0, pEdge.y < 0.0 ? -1.0 : 1.0);
   float2 lightDir2 = safeNormalize(lightCenter - float2(0.5), float2(-0.7071, -0.7071));
-  float rimAlign = clamp(dot(rimDir, lightDir2) * 0.5 + 0.5, 0.0, 1.0);
-  float rimScale = 1.0 - matteW * 0.38 + crystalW * 0.32 + frostedW * 0.16 + pearlW * 0.15;
-  float rimGlow = rimMask * (0.045 + pow(max(1e-6, rimAlign), 2.2) * 0.25) * rimScale;
-  if (crystalW > 0.005) {
-    float innerBevel = smoothstep(1.5, 3.4, edgeDist) * (1.0 - smoothstep(3.4, 6.8, edgeDist));
-    rimGlow += innerBevel * (0.034 + rimAlign * 0.068) * crystalW;
-  }
-  if (frostedW > 0.005) {
-    float frostLip = smoothstep(1.2, 2.8, edgeDist) * (1.0 - smoothstep(2.8, 5.8, edgeDist));
-    rimGlow += frostLip * (0.022 + rimAlign * 0.042) * frostedW * mix(1.0, 0.55, uLightCard);
-  }
+  float facing = clamp(dot(edgeNormal, lightDir2) * 0.5 + 0.5, 0.0, 1.0);
+  float rimScale = 1.0 - matteW * 0.35 + crystalW * 0.28 + frostedW * 0.14 + pearlW * 0.12;
+  float rimBand = smoothstep(0.45, 1.25, sEdge) * (1.0 - smoothstep(1.75, 2.85, sEdge));
+  // A light card also catches light off the table along its lower edge. Without it the edge sinks into the card's own shade.
+  float tableSheen = 0.055 * uLightCard * max(edgeNormal.y, 0.0);
+  float rimGlow = rimBand * mix(0.015 + tableSheen, mix(0.13, 0.085, uLightCard), facing * facing) * rimScale;
 
   float3 linearSlab = applyDarkSlabShoulder(srgbToLinear(clamp(rgb, 0.0, 1.0)));
 
@@ -554,6 +568,7 @@ SlabSample evalCardSlab(float2 fragCoord) {
   result.brush = hair;
   result.grain = micro;
   result.rimGlow = rimGlow;
+  result.coverage = cov;
   result.crystalCoat = crystalCoat;
   result.pearlWeight = pearlW;
   return result;
@@ -565,7 +580,13 @@ private const val CARD_SURFACE_ONLY_AGSL = CARD_SLAB_COMMON_AGSL + """
 half4 main(float2 fragCoord) {
   SlabSample slab = evalCardSlab(fragCoord);
   float3 srgb = clamp(linearToSrgb(slab.linearRgb) + float3(slab.rimGlow), 0.0, 1.0);
-  return half4(half3(srgb), 1.0);
+  if (uRecessAlpha > 0.001) {
+    srgb = mix(srgb, uRecessColor, clamp(uRecessAlpha, 0.0, 1.0));
+  }
+  if (uBackShade > 0.001) {
+    srgb *= (1.0 - clamp(uBackShade, 0.0, 1.0));
+  }
+  return half4(half3(srgb * slab.coverage), half(slab.coverage));
 }
 """
 
@@ -719,7 +740,7 @@ half4 main(float2 fragCoord) {
   }
 
   float2 centered = (uv - 0.5) * 2.0;
-  rgb = clamp(rgb, 0.0, 1.0) * (1.0 - dot(centered, centered) * 0.042);
+  rgb = clamp(rgb, 0.0, 1.0) * (1.0 - dot(centered, centered) * mix(0.042, 0.010, uLightCard));
 
   float rimGlow = 0.0;
   if (uShowRim > 0.5) {
@@ -759,7 +780,25 @@ internal class CardShaderState(
   val snapToken: Int,
   val appliedSnapToken: Int,
 ) {
-  fun applyCommonUniforms(shader: RuntimeShader, widthPx: Float, heightPx: Float, cornerRadiusPx: Float, tilt: Offset, liveColors: List<Color>?) {
+  // The slab edge follows the same morphing colors as the face instead of snapping to the next spec.
+  fun currentColors(): List<Color> {
+    if (snapToken != appliedSnapToken) return listOf(spec.color0, spec.color1, spec.color2, spec.color3).take(spec.colorCount.coerceIn(1, 4))
+    return listOf(color0Anim.value, color1Anim.value, color2Anim.value, color3Anim.value).take(spec.colorCount.coerceIn(1, 4))
+  }
+
+  fun applyCommonUniforms(
+    shader: RuntimeShader,
+    widthPx: Float,
+    heightPx: Float,
+    cornerRadiusPx: Float,
+    tilt: Offset,
+    liveColors: List<Color>?,
+    pxScale: Float = 1f,
+    recessAlpha: Float = 0f,
+    recessColor: Color = Color.Black,
+    backShade: Float = 0f,
+    driftAmount: Float = 1f,
+  ) {
     val live = liveColors?.takeIf { it.isNotEmpty() }
     val useImmediateSpec = live == null && snapToken != appliedSnapToken
     val c0 = live?.getOrNull(0) ?: if (useImmediateSpec) spec.color0 else color0Anim.value
@@ -770,18 +809,22 @@ internal class CardShaderState(
 
     shader.setFloatUniform("uSize", widthPx, heightPx)
     shader.setFloatUniform("uTilt", tilt.x, tilt.y)
-    shader.setFloatUniform("uTime", timeState.value)
-    shader.setFloatUniform("uSeed", seedState.value)
-    shader.setFloatUniform("uGrain", grainState.value)
+    shader.setFloatUniform("uTime", timeState.value * driftAmount)
+    shader.setFloatUniform("uSeed", if (useImmediateSpec) spec.seed else seedState.value)
+    shader.setFloatUniform("uGrain", if (useImmediateSpec) spec.grain else grainState.value)
     shader.setFloatUniform("uCornerRadius", cornerRadiusPx)
     shader.setFloatUniform("uColorCount", count)
-    shader.setFloatUniform("uPrevShader", shaderModeIndex(prevShader))
-    shader.setFloatUniform("uShaderMode", shaderModeIndex(currShader))
-    shader.setFloatUniform("uShaderMorph", shaderMorph.value)
-    shader.setFloatUniform("uPrevFinish", finishModeIndex(prevFinish))
-    shader.setFloatUniform("uFinishMode", finishModeIndex(currFinish))
-    shader.setFloatUniform("uFinishMorph", finishMorph.value)
-    shader.setFloatUniform("uLightCard", lightCardState.value)
+    shader.setFloatUniform("uPrevShader", shaderModeIndex(if (useImmediateSpec) spec.shader else prevShader))
+    shader.setFloatUniform("uShaderMode", shaderModeIndex(if (useImmediateSpec) spec.shader else currShader))
+    shader.setFloatUniform("uShaderMorph", if (useImmediateSpec) 1f else shaderMorph.value)
+    shader.setFloatUniform("uPrevFinish", finishModeIndex(if (useImmediateSpec) spec.finish else prevFinish))
+    shader.setFloatUniform("uFinishMode", finishModeIndex(if (useImmediateSpec) spec.finish else currFinish))
+    shader.setFloatUniform("uFinishMorph", if (useImmediateSpec) 1f else finishMorph.value)
+    shader.setFloatUniform("uLightCard", if (useImmediateSpec) (if (spec.useDarkInk) 1f else 0f) else lightCardState.value)
+    shader.setFloatUniform("uPxScale", pxScale.coerceAtLeast(0.15f))
+    shader.setFloatUniform("uRecessAlpha", recessAlpha.coerceIn(0f, 1f))
+    shader.setFloatUniform("uRecessColor", recessColor.red, recessColor.green, recessColor.blue)
+    shader.setFloatUniform("uBackShade", backShade.coerceIn(0f, 1f))
     shader.setFloatUniform("uColor0", c0.red, c0.green, c0.blue)
     shader.setFloatUniform("uColor1", c1.red, c1.green, c1.blue)
     shader.setFloatUniform("uColor2", c2.red, c2.green, c2.blue)
@@ -795,96 +838,94 @@ internal fun rememberCardShaderState(spec: CardSurfaceSpec, animateTime: Boolean
   val color1Anim = remember { ColorAnimatable(spec.color1) }
   val color2Anim = remember { ColorAnimatable(spec.color2) }
   val color3Anim = remember { ColorAnimatable(spec.color3) }
+  val seedAnim = remember { Animatable(spec.seed) }
+  val grainAnim = remember { Animatable(spec.grain) }
+  val colorCountAnim = remember { Animatable(spec.colorCount.toFloat()) }
+  val lightCardAnim = remember { Animatable(if (spec.useDarkInk) 1f else 0f) }
+  var prevShader by remember { mutableStateOf(spec.shader) }
+  var currShader by remember { mutableStateOf(spec.shader) }
+  val shaderMorph = remember { Animatable(1f) }
+  var prevFinish by remember { mutableStateOf(spec.finish) }
+  var currFinish by remember { mutableStateOf(spec.finish) }
+  val finishMorph = remember { Animatable(1f) }
   var appliedSnapToken by remember { mutableIntStateOf(snapToken) }
 
-  LaunchedEffect(spec.color0, spec.color1, spec.color2, spec.color3, morphTransitions, snapToken) {
-    if (!morphTransitions || snapToken != appliedSnapToken) {
+  LaunchedEffect(spec, morphTransitions, snapToken) {
+    val shouldSnap = !morphTransitions || snapToken != appliedSnapToken
+    val targetLight = if (spec.useDarkInk) 1f else 0f
+    if (shouldSnap) {
       color0Anim.snapTo(spec.color0)
       color1Anim.snapTo(spec.color1)
       color2Anim.snapTo(spec.color2)
       color3Anim.snapTo(spec.color3)
-      appliedSnapToken = snapToken
-    } else {
-      val springSpec = fluidMorphSpring<Color>()
-      launch { color0Anim.animateTo(spec.color0, springSpec) }
-      launch { color1Anim.animateTo(spec.color1, springSpec) }
-      launch { color2Anim.animateTo(spec.color2, springSpec) }
-      launch { color3Anim.animateTo(spec.color3, springSpec) }
-    }
-  }
-
-  val seedState = if (morphTransitions) {
-    animateFloatAsState(spec.seed, fluidMorphSpring(), label = "shaderSeed")
-  } else {
-    rememberUpdatedState(spec.seed)
-  }
-
-  val grainState = if (morphTransitions) {
-    animateFloatAsState(spec.grain, fluidMorphSpring(), label = "shaderGrain")
-  } else {
-    rememberUpdatedState(spec.grain)
-  }
-
-  val colorCountState = if (morphTransitions) {
-    animateFloatAsState(spec.colorCount.toFloat(), fluidMorphSpring(), label = "shaderCount")
-  } else {
-    rememberUpdatedState(spec.colorCount.toFloat())
-  }
-
-  val targetLight = if (spec.useDarkInk) 1f else 0f
-  val lightCardState = if (morphTransitions) {
-    animateFloatAsState(targetLight, fluidMorphSpring(), label = "shaderLightCard")
-  } else {
-    rememberUpdatedState(targetLight)
-  }
-
-  var prevShader by remember { mutableStateOf(spec.shader) }
-  var currShader by remember { mutableStateOf(spec.shader) }
-  val shaderMorph = remember { Animatable(1f) }
-
-  LaunchedEffect(spec.shader, morphTransitions) {
-    if (!morphTransitions) {
+      seedAnim.snapTo(spec.seed)
+      grainAnim.snapTo(spec.grain)
+      colorCountAnim.snapTo(spec.colorCount.toFloat())
+      lightCardAnim.snapTo(targetLight)
       prevShader = spec.shader
       currShader = spec.shader
       shaderMorph.snapTo(1f)
-    } else if (spec.shader != currShader) {
-      prevShader = currShader
-      currShader = spec.shader
-      shaderMorph.snapTo(0f)
-      shaderMorph.animateTo(1f, fluidMorphSpring())
-    }
-  }
-
-  var prevFinish by remember { mutableStateOf(spec.finish) }
-  var currFinish by remember { mutableStateOf(spec.finish) }
-  val finishMorph = remember { Animatable(1f) }
-
-  LaunchedEffect(spec.finish, morphTransitions) {
-    if (!morphTransitions) {
       prevFinish = spec.finish
       currFinish = spec.finish
       finishMorph.snapTo(1f)
-    } else if (spec.finish != currFinish) {
-      prevFinish = currFinish
-      currFinish = spec.finish
-      finishMorph.snapTo(0f)
-      finishMorph.animateTo(1f, fluidMorphSpring())
+      appliedSnapToken = snapToken
+    } else {
+      val colorSpec = fluidMorphSpring<Color>()
+      val floatSpec = fluidMorphSpring<Float>()
+      launch { color0Anim.animateTo(spec.color0, colorSpec) }
+      launch { color1Anim.animateTo(spec.color1, colorSpec) }
+      launch { color2Anim.animateTo(spec.color2, colorSpec) }
+      launch { color3Anim.animateTo(spec.color3, colorSpec) }
+      launch { seedAnim.animateTo(spec.seed, floatSpec) }
+      launch { grainAnim.animateTo(spec.grain, floatSpec) }
+      launch { colorCountAnim.animateTo(spec.colorCount.toFloat(), floatSpec) }
+      launch { lightCardAnim.animateTo(targetLight, floatSpec) }
+      if (spec.shader != currShader) {
+        prevShader = currShader
+        currShader = spec.shader
+        launch {
+          shaderMorph.snapTo(0f)
+          shaderMorph.animateTo(1f, floatSpec)
+        }
+      } else if (shaderMorph.value < 1f) {
+        // A newer look with the same shader cancelled this morph. Finish it, or the card stays half blended.
+        launch { shaderMorph.animateTo(1f, floatSpec) }
+      }
+      if (spec.finish != currFinish) {
+        prevFinish = currFinish
+        currFinish = spec.finish
+        launch {
+          finishMorph.snapTo(0f)
+          finishMorph.animateTo(1f, floatSpec)
+        }
+      } else if (finishMorph.value < 1f) {
+        // A newer look with the same finish cancelled this morph. Finish it, or the card stays half blended.
+        launch { finishMorph.animateTo(1f, floatSpec) }
+      }
     }
   }
 
+  val seedState = seedAnim.asState()
+  val grainState = grainAnim.asState()
+  val colorCountState = colorCountAnim.asState()
+  val lightCardState = lightCardAnim.asState()
+
   val timeState = remember { mutableFloatStateOf(0f) }
+  val elapsedSeconds = remember { mutableFloatStateOf(0f) }
 
   LaunchedEffect(animateTime) {
-    if (!animateTime) {
-      timeState.floatValue = 0f
-      return@LaunchedEffect
-    }
+    // Pausing holds the current pattern in place. Resetting it to zero made the card jump on every touch.
+    if (!animateTime) return@LaunchedEffect
 
-    val startNanos = withFrameNanos { it }
+    var lastNanos = withFrameNanos { it }
 
     while (true) {
       withFrameNanos { frameNanos ->
-        timeState.floatValue = (frameNanos - startNanos) / 1_000_000_000f
+        // The drift is too slow to need 120 steps a second, and each one redraws the whole card.
+        if (frameNanos - lastNanos < SHADER_DRIFT_MIN_STEP_NANOS) return@withFrameNanos
+        elapsedSeconds.floatValue += (frameNanos - lastNanos) / 1_000_000_000f
+        lastNanos = frameNanos
+        timeState.floatValue = SHADER_DRIFT_RANGE_SEC * sin(elapsedSeconds.floatValue / SHADER_DRIFT_RANGE_SEC)
       }
     }
   }
@@ -949,9 +990,87 @@ fun Modifier.cardShaderSurface(spec: CardSurfaceSpec, tiltProvider: () -> Offset
   )
 }
 
+internal fun applyStaticCardSlabUniforms(
+  shader: RuntimeShader,
+  spec: CardSurfaceSpec,
+  widthPx: Float,
+  heightPx: Float,
+  cornerRadiusPx: Float,
+  tilt: Offset,
+  pxScale: Float = 1f,
+  recessAlpha: Float = 0f,
+  recessColor: Color = Color.Black,
+  backShade: Float = 0f,
+) {
+  val modeIdx = shaderModeIndex(spec.shader)
+  val finishIdx = finishModeIndex(spec.finish)
+  shader.setFloatUniform("uSize", widthPx, heightPx)
+  shader.setFloatUniform("uTilt", tilt.x, tilt.y)
+  shader.setFloatUniform("uTime", 0f)
+  shader.setFloatUniform("uSeed", spec.seed)
+  shader.setFloatUniform("uGrain", spec.grain)
+  shader.setFloatUniform("uCornerRadius", cornerRadiusPx)
+  shader.setFloatUniform("uColorCount", spec.colorCount.toFloat())
+  shader.setFloatUniform("uPrevShader", modeIdx)
+  shader.setFloatUniform("uShaderMode", modeIdx)
+  shader.setFloatUniform("uShaderMorph", 1f)
+  shader.setFloatUniform("uPrevFinish", finishIdx)
+  shader.setFloatUniform("uFinishMode", finishIdx)
+  shader.setFloatUniform("uFinishMorph", 1f)
+  shader.setFloatUniform("uLightCard", if (spec.useDarkInk) 1f else 0f)
+  shader.setFloatUniform("uPxScale", pxScale.coerceAtLeast(0.15f))
+  shader.setFloatUniform("uRecessAlpha", recessAlpha.coerceIn(0f, 1f))
+  shader.setFloatUniform("uRecessColor", recessColor.red, recessColor.green, recessColor.blue)
+  shader.setFloatUniform("uBackShade", backShade.coerceIn(0f, 1f))
+  shader.setFloatUniform("uColor0", spec.color0.red, spec.color0.green, spec.color0.blue)
+  shader.setFloatUniform("uColor1", spec.color1.red, spec.color1.green, spec.color1.blue)
+  shader.setFloatUniform("uColor2", spec.color2.red, spec.color2.green, spec.color2.blue)
+  shader.setFloatUniform("uColor3", spec.color3.red, spec.color3.green, spec.color3.blue)
+}
+
+// Drawing copies the uniforms, so every still card can share one compiled shader. Compiling one per card costs several
+// milliseconds each and shows up as a hitch when a card appears or is selected. Main thread only.
+private val staticSurfaceShader by lazy(LazyThreadSafetyMode.NONE) { RuntimeShader(CARD_SURFACE_ONLY_AGSL) }
+
+@Composable
+fun Modifier.staticCardShaderSurface(
+  spec: CardSurfaceSpec,
+  tiltProvider: () -> Offset,
+  cornerRadius: Dp = 16.dp,
+  pxScaleProvider: () -> Float = { 1f },
+  recessAlphaProvider: () -> Float = { 0f },
+  recessColorProvider: () -> Color = { Color.Black },
+  backShadeProvider: () -> Float = { 0f },
+  isVisibleProvider: () -> Boolean = { true },
+): Modifier {
+  val shader = staticSurfaceShader
+  val brush = remember(shader) { ShaderBrush(shader) }
+
+  return drawBehind {
+    if (size.width <= 0f || size.height <= 0f || !isVisibleProvider()) return@drawBehind
+    val recessAlpha = recessAlphaProvider()
+    applyStaticCardSlabUniforms(
+      shader = shader,
+      spec = spec,
+      widthPx = size.width,
+      heightPx = size.height,
+      cornerRadiusPx = cornerRadius.toPx(),
+      tilt = tiltProvider(),
+      pxScale = pxScaleProvider(),
+      recessAlpha = recessAlpha,
+      // Only a recessed card follows the dock colour. Reading it always would redraw every card on each frame of a room change.
+      recessColor = if (recessAlpha > 0f) recessColorProvider() else Color.Black,
+      backShade = backShadeProvider(),
+    )
+    drawRect(brush = brush)
+  }
+}
+
+private val specimenShader by lazy(LazyThreadSafetyMode.NONE) { RuntimeShader(FINISH_SPECIMEN_AGSL) }
+
 @Composable
 fun Modifier.finishSpecimenSurface(spec: CardSurfaceSpec, tiltProvider: () -> Offset, cornerRadius: Dp = 16.dp, magnify: Float = 1f, showRim: Boolean = false): Modifier {
-  val shader = remember { RuntimeShader(FINISH_SPECIMEN_AGSL) }
+  val shader = specimenShader
   val brush = remember(shader) { ShaderBrush(shader) }
 
   return drawBehind {
