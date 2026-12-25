@@ -23,7 +23,11 @@ class TouchBoost(context: Context) {
     if (action != MotionEvent.ACTION_DOWN && action != MotionEvent.ACTION_UP) return
     val session = session ?: return
     // Reporting work that ran well over its time is how an app says it needs more speed.
-    session.reportActualWorkDuration(FRAME_NANOS * 3)
+    try {
+      session.reportActualWorkDuration(FRAME_NANOS * 3)
+    } catch (_: RuntimeException) {
+      // Only a speed-up: a phone that refuses it must still get the touch.
+    }
   }
 
   /** Keeps the boost ready until cancelled. Getting it ready is slow, so it is done off the main thread, after the first frames. */

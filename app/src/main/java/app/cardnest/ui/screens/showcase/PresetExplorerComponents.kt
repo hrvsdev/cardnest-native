@@ -2774,7 +2774,7 @@ private fun rememberPrintMask(card: CardRecord, isMasked: Boolean, isActive: Boo
   val layoutDirection = LocalLayoutDirection.current
   val layer = rememberGraphicsLayer()
   // Forgotten the moment anything printed changes, so digits that were just hidden can never show from an old copy.
-  val inputs = listOf(card.number, card.network, isMasked, geometry, density)
+  val inputs = listOf(card.number, card.network, isMasked, geometry, density, layoutDirection)
   var mask by remember(inputs) { mutableStateOf<EngravingMask?>(null) }
   var isDrawing by remember(inputs) { mutableStateOf(false) }
   val drawn = remember(inputs) { Channel<Unit>(Channel.CONFLATED) }
@@ -2790,10 +2790,13 @@ private fun rememberPrintMask(card: CardRecord, isMasked: Boolean, isActive: Boo
       mask = EngravingMask(layer.toImageBitmap().asAndroidBitmap(), Offset.Zero, inset.toFloat())
     } finally {
       isDrawing = false
-      layer.record(density, layoutDirection, IntSize(1, 1)) {}
+      if (!layer.isReleased) layer.record(density, layoutDirection, IntSize(1, 1)) {}
     }
   }
-  DisposableEffect(mask) { onDispose { forgetEngravingMask() } }
+  DisposableEffect(mask) {
+    val used = mask
+    onDispose { if (used != null) forgetEngravingMask() }
+  }
 
   if (isDrawing) {
     Box(
