@@ -2657,7 +2657,7 @@ private fun PresetGalleryCell(scene: GalleryCellScene, index: Int, preset: CardP
         ) {
           Text(
             text = preset.name,
-            color = ENGRAVED_NAME,
+            color = if (spec.useDarkInk) ENGRAVED_NAME else ENGRAVED_NAME_ON_DARK,
             fontFamily = CardFonts.cardFace,
             fontWeight = FontWeight.Medium,
             fontSize = 8.2.sp,
@@ -2772,6 +2772,9 @@ private fun detailAlpha(q: Float): Float = if (q < 0.5f) 1f else 0f
 
 // White tells the engraving shader to cut full-strength text. Alpha sets how strong, matching the card's secondary print.
 private val ENGRAVED_NAME = Color.White.copy(alpha = 0.84f)
+
+// Yellow is the face shader's signal for fine text, not the color shown.
+private val ENGRAVED_NAME_ON_DARK = Color(0xFFFFFF00).copy(alpha = 0.94f)
 
 private val DECK_NAME_LIGHT = Color.White.copy(alpha = 0.88f)
 private val DECK_NAME_DARK = Color(0xFF1E2230).copy(alpha = 0.86f)

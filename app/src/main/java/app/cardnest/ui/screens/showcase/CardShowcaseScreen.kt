@@ -214,9 +214,24 @@ private class AnimatedAtmosphere(
   val onActiveContainer: State<Color>,
   val onStage: State<Color>,
   val onStageMuted: State<Color>,
+  val twoTone: State<Float>,
+  val stageStart: State<Color>,
+  val stageEnd: State<Color>,
+  val dockStart: State<Color>,
+  val dockEnd: State<Color>,
+  val tonalStart: State<Color>,
+  val tonalEnd: State<Color>,
   // 0 = dark room, 1 = light room. Anything that differs between the two blends on this instead of switching.
   val lightMix: State<Float>,
-)
+  private val isRtl: Boolean,
+) {
+  // The button color at a horizontal position, 0 = where the row starts and 1 = where it ends. Rows mirror in right-to-left
+  // layouts but the room does not.
+  fun tonalAt(position: Float): Color {
+    val x = if (isRtl) 1f - position else position
+    return if (x < 0.5f) lerp(tonalStart.value, tonalContainer.value, x * 2f) else lerp(tonalContainer.value, tonalEnd.value, x * 2f - 1f)
+  }
+}
 
 @Composable
 private fun rememberAnimatedAtmosphere(target: CardAtmosphere, isLight: Boolean, fastFollow: Boolean): AnimatedAtmosphere {
@@ -237,9 +252,17 @@ private fun rememberAnimatedAtmosphere(target: CardAtmosphere, isLight: Boolean,
   val onActiveContainer = animateColorAsState(target.onActiveContainer, inkSpec, label = "atOnActive")
   val onStage = animateColorAsState(target.onStage, inkSpec, label = "atOnStage")
   val onStageMuted = animateColorAsState(target.onStageMuted, inkSpec, label = "atOnStageMuted")
+  val twoTone = animateFloatAsState(target.twoTone, mixSpec, label = "atTwoTone")
+  val stageStart = animateColorAsState(target.stageStart, colorSpec, label = "atStageStart")
+  val stageEnd = animateColorAsState(target.stageEnd, colorSpec, label = "atStageEnd")
+  val dockStart = animateColorAsState(target.dockStart, colorSpec, label = "atDockStart")
+  val dockEnd = animateColorAsState(target.dockEnd, colorSpec, label = "atDockEnd")
+  val tonalStart = animateColorAsState(target.tonalStart, colorSpec, label = "atTonalStart")
+  val tonalEnd = animateColorAsState(target.tonalEnd, colorSpec, label = "atTonalEnd")
   val lightMix = animateFloatAsState(if (isLight) 1f else 0f, mixSpec, label = "atLightMix")
+  val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
 
-  return remember(stageTop, stageBottom, stageGlow, dockSurface, tonalContainer, onTonalContainer, activeContainer, onActiveContainer, onStage, onStageMuted, lightMix) {
+  return remember(isRtl, stageTop, stageBottom, stageGlow, dockSurface, tonalContainer, onTonalContainer, activeContainer, onActiveContainer, onStage, onStageMuted, twoTone, stageStart, stageEnd, dockStart, dockEnd, tonalStart, tonalEnd, lightMix) {
     AnimatedAtmosphere(
       stageTop = stageTop,
       stageBottom = stageBottom,
@@ -251,7 +274,15 @@ private fun rememberAnimatedAtmosphere(target: CardAtmosphere, isLight: Boolean,
       onActiveContainer = onActiveContainer,
       onStage = onStage,
       onStageMuted = onStageMuted,
+      twoTone = twoTone,
+      stageStart = stageStart,
+      stageEnd = stageEnd,
+      dockStart = dockStart,
+      dockEnd = dockEnd,
+      tonalStart = tonalStart,
+      tonalEnd = tonalEnd,
       lightMix = lightMix,
+      isRtl = isRtl,
     )
   }
 }
@@ -266,9 +297,11 @@ private object ControlInk {
 }
 
 // Black, red, green and blue each map to one room colour, and blends between them (soft edges, ripples) map to the same blend.
-private fun Modifier.roomControlColors(atmosphere: AnimatedAtmosphere, backdropProvider: () -> Color): Modifier = graphicsLayer {
+// Each control stays one flat color. On a two-tone card, separate buttons pick it by where they sit on screen, while the
+// dock tabs are one control and share the middle color.
+private fun Modifier.roomControlColors(atmosphere: AnimatedAtmosphere, x: Float = 0.5f, backdropProvider: () -> Color): Modifier = graphicsLayer {
   // The layer keeps each pixel's own alpha, so a translucent container is flattened onto what sits behind it.
-  val tonal = atmosphere.tonalContainer.value.compositeOver(backdropProvider())
+  val tonal = atmosphere.tonalAt(x).compositeOver(backdropProvider())
   colorFilter = ColorFilter.colorMatrix(
     controlColorMatrix(tonal, atmosphere.onTonalContainer.value, atmosphere.activeContainer.value, atmosphere.onActiveContainer.value),
   )
@@ -431,10 +464,14 @@ fun CardShowcaseScreen(onLockNow: () -> Unit) {
   }
   val liveDragColors = liveDragColorsState.value
   val targetAtmosphere = remember(liveDragColors, surfaceSpec.atmosphere) {
-    if (liveDragColors != null) CardPresets.atmosphereForColors(liveDragColors) else surfaceSpec.atmosphere
+    if (liveDragColors != null) CardPresets.atmosphereForColors(liveDragColors, surfaceSpec.finish) else surfaceSpec.atmosphere
   }
 
-  val atmosphere = rememberAnimatedAtmosphere(targetAtmosphere, isLight = surfaceSpec.useDarkInk, fastFollow = liveDragColors != null)
+  val atmosphere = rememberAnimatedAtmosphere(targetAtmosphere, isLight = targetAtmosphere.isLight, fastFollow = liveDragColors != null)
+  // A drag can cross between light and dark before it is let go, and the text has to switch together with the room.
+  val heroSpec = remember(surfaceSpec, targetAtmosphere.isLight) {
+    if (surfaceSpec.useDarkInk == targetAtmosphere.isLight) surfaceSpec else surfaceSpec.copy(useDarkInk = targetAtmosphere.isLight)
+  }
   val (network, number) = DEMO_NETWORKS[networkIndex]
   val view = LocalView.current
 
@@ -508,6 +545,20 @@ fun CardShowcaseScreen(onLockNow: () -> Unit) {
       )
 
       drawRect(bgBrush)
+      val twoTone = atmosphere.twoTone.value.coerceIn(0f, 1f)
+      if (twoTone > 0.001f) {
+        val start = atmosphere.stageStart.value
+        val end = atmosphere.stageEnd.value
+        drawRect(
+          Brush.horizontalGradient(
+            0f to start,
+            0.5f to start.copy(alpha = 0f),
+            0.5f to end.copy(alpha = 0f),
+            1f to end,
+          ),
+          alpha = twoTone,
+        )
+      }
       drawRect(stageBloom)
     }
 
@@ -795,7 +846,7 @@ fun CardShowcaseScreen(onLockNow: () -> Unit) {
           isMasked = isMasked,
           isFlipped = isFlipped,
           flipAngle = heroFlipAngle,
-          surfaceSpec = surfaceSpec,
+          surfaceSpec = heroSpec,
           tiltProvider = { tiltState.value },
           liveColorsProvider = { liveDragColorsState.value },
           snapToken = snapToken,
@@ -852,7 +903,8 @@ private fun HeroRoomShadow(spec: CardSurfaceSpec, restBounds: () -> Rect, flipDe
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun StudioTopBar(title: String, subtitle: String, networkLabel: String, isNetworkTrayOpen: Boolean, showNetworkToggle: Boolean, showCompactRemix: Boolean, shuffleRotationProvider: () -> Float, atmosphere: AnimatedAtmosphere, onLockNow: () -> Unit, onShuffle: () -> Unit, onToggleNetworkTray: () -> Unit) {
-  val controlColors = Modifier.roomControlColors(atmosphere) { atmosphere.stageTop.value }
+  val lockColors = Modifier.roomControlColors(atmosphere, x = 0.09f) { atmosphere.stageTop.value }
+  val networkColors = Modifier.roomControlColors(atmosphere, x = 0.86f) { atmosphere.stageTop.value }
 
   val topBarSizeSpec = CardNestMotion.defaultSpatial<IntSize>()
   val topBarFadeSpec = CardNestMotion.fastEffects<Float>()
@@ -887,7 +939,7 @@ private fun StudioTopBar(title: String, subtitle: String, networkLabel: String, 
 
   Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
     Row(Modifier.weight(1f), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-      FilledTonalIconButton(onLockNow, iconShapes, controlColors.size(44.dp), colors = iconButtonColors) {
+      FilledTonalIconButton(onLockNow, iconShapes, lockColors.size(44.dp), colors = iconButtonColors) {
         Icon(
           painter = painterResource(R.drawable.ic_lock),
           contentDescription = "Lock vault",
@@ -935,7 +987,7 @@ private fun StudioTopBar(title: String, subtitle: String, networkLabel: String, 
 
     Spacer(Modifier.width(10.dp))
 
-    Row(controlColors, Arrangement.Start, Alignment.CenterVertically) {
+    Row(networkColors, Arrangement.Start, Alignment.CenterVertically) {
       AnimatedVisibility(showCompactRemix, enter = expandHorizontally(topBarSizeSpec) + fadeIn(topBarFadeSpec), exit = shrinkHorizontally(topBarSizeSpec) + fadeOut(topBarFadeSpec)) {
         val shuffleModifier = if (showNetworkToggle) Modifier.padding(end = 8.dp).size(44.dp) else Modifier.size(44.dp)
         FilledTonalIconButton(onShuffle, iconShapes, shuffleModifier, colors = iconButtonColors) {
@@ -1069,10 +1121,10 @@ private fun HeroActionCluster(isMasked: Boolean, isFlipped: Boolean, shuffleRota
     (fadeIn(labelFadeSpec) togetherWith fadeOut(labelFadeSpec)).using(SizeTransform(clip = false))
   }
 
-  ButtonGroup(overflowIndicator = { ButtonGroupDefaults.OverflowIndicator(menuState = it) }, modifier = Modifier.roomControlColors(atmosphere) { heroBackdrop(atmosphere) }.padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+  ButtonGroup(overflowIndicator = { ButtonGroupDefaults.OverflowIndicator(menuState = it) }, modifier = Modifier.padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
     customItem(
       buttonGroupContent = {
-        val maskModifier = Modifier.height(54.dp).animateWidth(maskInteraction).semantics { stateDescription = if (isMasked) "Card numbers masked" else "Card numbers visible" }
+        val maskModifier = Modifier.height(54.dp).animateWidth(maskInteraction).roomControlColors(atmosphere, x = 0.24f) { heroBackdrop(atmosphere) }.semantics { stateDescription = if (isMasked) "Card numbers masked" else "Card numbers visible" }
         ToggleButton(isMasked, { onToggleMask() }, maskModifier, shapes = maskShapes, colors = maskColors, contentPadding = sidePadding, interactionSource = maskInteraction) {
           AnimatedMorphIcon(
             active = isMasked,
@@ -1111,7 +1163,7 @@ private fun HeroActionCluster(isMasked: Boolean, isFlipped: Boolean, shuffleRota
 
     customItem(
       buttonGroupContent = {
-        val flipModifier = Modifier.height(58.dp).animateWidth(flipInteraction).semantics { stateDescription = if (isFlipped) "Showing card back" else "Showing card front" }
+        val flipModifier = Modifier.height(58.dp).animateWidth(flipInteraction).roomControlColors(atmosphere) { heroBackdrop(atmosphere) }.semantics { stateDescription = if (isFlipped) "Showing card back" else "Showing card front" }
         ToggleButton(isFlipped, { onToggleFlip() }, flipModifier, shapes = flipShapes, colors = flipColors, contentPadding = flipPadding, interactionSource = flipInteraction) {
           Icon(
             painter = painterResource(R.drawable.ic_flip),
@@ -1147,7 +1199,7 @@ private fun HeroActionCluster(isMasked: Boolean, isFlipped: Boolean, shuffleRota
 
     customItem(
       buttonGroupContent = {
-        FilledTonalButton(onShuffle, sideShapes, Modifier.height(54.dp).animateWidth(shuffleInteraction), colors = sideColors, contentPadding = sidePadding, interactionSource = shuffleInteraction) {
+        FilledTonalButton(onShuffle, sideShapes, Modifier.height(54.dp).animateWidth(shuffleInteraction).roomControlColors(atmosphere, x = 0.76f) { heroBackdrop(atmosphere) }, colors = sideColors, contentPadding = sidePadding, interactionSource = shuffleInteraction) {
           Icon(
             painter = painterResource(R.drawable.ic_shuffle),
             contentDescription = "Remix shader",
@@ -1275,7 +1327,13 @@ private fun StudioDock(demoCard: CardRecord, isMasked: Boolean, activeTab: Studi
   }
 
   // Read in the draw phase so a room change never recomposes the dock.
-  val dockAtmosphereModifier = Modifier.drawBehind { drawRect(atmosphere.dockSurface.value) }
+  val dockAtmosphereModifier = Modifier.drawBehind {
+    if (atmosphere.twoTone.value > 0.001f) {
+      drawRect(Brush.horizontalGradient(listOf(atmosphere.dockStart.value, atmosphere.dockSurface.value, atmosphere.dockEnd.value)))
+    } else {
+      drawRect(atmosphere.dockSurface.value)
+    }
+  }
 
   Surface(
     color = Color.Transparent,

@@ -143,6 +143,9 @@ half4 main(float2 fragCoord) {
     // Premultiplied RGB selects marking mode: white (tone >= 0.5) = primary text/numerals,
     // black (tone < 0.5) = network mark sharing the text's engraved material at calibrated local contrast.
     float tone = (cov > 0.002) ? clamp(float(src.r) / cov, 0.0, 1.0) : 1.0;
+    // Yellow (blue channel empty) = a preset name on a thumbnail. Its strokes are barely wider than the cut's own shading,
+    // which would fill them with gray, so on dark cards it gets a flat bright floor instead.
+    float fineName = (cov > 0.002) ? clamp(tone - float(src.b) / cov, 0.0, 1.0) : 0.0;
 
     // Continuous 3D height field H = 1.0 on card slab, H = 0.0 inside laser-cut marking.
     // Central differences compute the true surface normal across the 1-pixel cut edge.
@@ -191,7 +194,8 @@ half4 main(float2 fragCoord) {
           darkInk = networkFloor(slabSrgb, darkInk);
         }
 
-        darkResult = mix(shadedDarkSlab, darkInk, cov);
+        darkInk = mix(darkInk, float3(0.955, 0.965, 0.985), fineName);
+        darkResult = mix(mix(shadedDarkSlab, slabSrgb, fineName), darkInk, cov);
       } else {
         darkResult = shadedDarkSlab;
       }
@@ -227,9 +231,21 @@ half4 main(float2 fragCoord) {
         1.0
       );
 
-      float3 lightFloor = mix(float3(0.15, 0.17, 0.23), float3(0.32, 0.36, 0.46), floorSheen) + float3(slab.grain * 0.035);
+      // Slate ink looks washed out on a saturated card, so there the ink becomes a deep shade of the card.
+      // One shade for the whole card: following the field would change ink color from digit to digit.
+      float2 cardTint = linearToOklab(srgbToLinear(mix(uColor0, uColor1, 0.5))).yz;
+      float cardChroma = length(cardTint);
+      float inkTint = smoothstep(0.060, 0.100, cardChroma);
+      float2 inkHue = cardTint / max(cardChroma, 1e-4) * 0.062;
+      float3 tintedDeep = linearToSrgb(max(oklabToLinear(float3(0.250, inkHue)), float3(0.0)));
+      float3 tintedSheen = linearToSrgb(max(oklabToLinear(float3(0.385, inkHue * 1.25)), float3(0.0)));
+      float3 inkDeep = mix(float3(0.15, 0.17, 0.23), tintedDeep, inkTint);
+      float3 inkSheen = mix(float3(0.32, 0.36, 0.46), tintedSheen, inkTint);
+      float3 inkLip = mix(float3(0.50, 0.55, 0.66), mix(tintedSheen, slabSrgb, 0.35), inkTint);
+
+      float3 lightFloor = mix(inkDeep, inkSheen, floorSheen) + float3(slab.grain * 0.035);
       float3 textCarved = lightFloor * (1.0 - clamp(topWall * 0.58 + leftWall * 0.22, 0.0, 0.72));
-      textCarved = mix(textCarved, float3(0.50, 0.55, 0.66), botWall * 0.40);
+      textCarved = mix(textCarved, inkLip, botWall * 0.40);
 
       float3 lightInk = clamp(textCarved, 0.0, 1.0);
       if (tone < 0.5) {

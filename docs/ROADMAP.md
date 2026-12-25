@@ -6,10 +6,10 @@ Product north star for CardNest v2. Remove a feature's bullets once it ships so 
 
 ## Now: Card Studio
 
-- **Preset curation**: Replace weak presets and make sure every v1 card theme has a close match among them.
+- **v1 theme mapping**: Point each v1 card theme at its nearest preset when importing, including the dropped Green, Teal, Cyan, Purple, Fuchsia, and Rose.
 - **Performance**: Fast cold start and a steady 120 fps across Card Studio, right after opening the app.
 - **App-wide text & numeral transitions**: Replace clunky text swaps across the app (shader/finish/preset titles, masked-to-revealed card digits, CVV/PIN reveals, action labels) with fluid, calm transitions without bounce or clipping.
-- **Multi-color stop bar**: Support intentional multi-color card combinations cleanly inside the Colors workspace.
+- **Multi-color stop bar**: Support intentional multi-color card combinations cleanly inside the Colors workspace. Free color choices also need the room colors to cope with exact opposites, where the blended hue flips, and with a gray accent beside a bright body, where the top buttons fade into the room.
 
 ---
 

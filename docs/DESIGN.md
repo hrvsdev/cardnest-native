@@ -20,6 +20,9 @@ Aim for Apple-level curation: make it hard to create an ugly card, and let restr
 - **Preset strip and grid**: Swiping up opens the strip into a page of eight. The thumbnail fades to a trace that marks where the hero will land.
 - **Hold-to-Fold**: Holding the strip, grid, or rail folds every family into a stack. The pointed stack grows upward from the shared baseline while its back cards swing across; the others keep their resting shape.
 - **Light cards**: One soft shadow that ends before the buttons, plus a faint sheen on the lower edge.
+- **Preset families**: Eight families of eight, each running light cards first and then dark. Dark cards avoid pale color stops, which the slab dims to gray or olive.
+- **Card-colored chrome**: The room, dock, and buttons are computed from the card's colors, never picked per card, and grow stronger as the card does. Light cards with two clearly different colors carry both across the room and dock, while the dock tabs share one color between them.
+- **Light card ink**: Text stays dark on light cards, tinted with one deep shade of the card when the card is colorful.
 - **Hardware haptics**: Use `CardNestHaptics` (not stock `HapticFeedbackType.TextHandleMove`) and feel-test on the Oppo Find X9. ColorOS hides `VibratorInfo` primitives and amplitude control, so `CardNestHaptics.kt` routes short `createOneShot` pulses to O-Haptics micro-ticks.
 
 ## Open Design Areas
