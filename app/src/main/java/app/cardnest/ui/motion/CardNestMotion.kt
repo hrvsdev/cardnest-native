@@ -31,10 +31,10 @@ import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.graphics.shapes.Morph
+import app.cardnest.ui.components.rememberIcon
 
 object CardNestMotion {
   @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -144,7 +144,7 @@ fun AnimatedMorphIcon(active: Boolean, idleIconRes: Int, activeIconRes: Int, con
 
   AnimatedContent(active, transitionSpec = transitionSpec, label = "morphIcon") { isActive ->
     Icon(
-      painter = painterResource(if (isActive) activeIconRes else idleIconRes),
+      painter = rememberIcon(if (isActive) activeIconRes else idleIconRes),
       contentDescription = contentDescription,
       tint = tint,
       modifier = modifier,

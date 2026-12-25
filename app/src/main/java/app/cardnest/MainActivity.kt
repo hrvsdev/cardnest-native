@@ -1,6 +1,7 @@
 package app.cardnest
 
 import android.os.Bundle
+import android.view.MotionEvent
 import android.view.WindowManager
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -11,16 +12,23 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import app.cardnest.data.repository.VaultState
 import app.cardnest.data.storage.ThemeMode
+import app.cardnest.ui.motion.TouchBoost
 import app.cardnest.ui.screens.lock.VaultGateHost
 import app.cardnest.ui.screens.lock.VaultGateViewModel
 import app.cardnest.ui.screens.showcase.CardShowcaseScreen
 import app.cardnest.ui.theme.CardNestTheme
+import kotlinx.coroutines.launch
 
 class MainActivity : FragmentActivity() {
   private val container by lazy { (application as CardNestApp).container }
+
+  private val touchBoost by lazy { TouchBoost(this) }
 
   private val vaultGateViewModel: VaultGateViewModel by viewModels {
     VaultGateViewModel.factory(
@@ -42,6 +50,7 @@ class MainActivity : FragmentActivity() {
     applyFlagSecure(container.preferencesRepository.preferences.value.flagSecureEnabled)
     enableEdgeToEdge()
     requestFastestRefreshRate()
+    lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.STARTED) { touchBoost.keepReady() } }
 
     setContent {
       val preferences by container.preferencesRepository.preferences.collectAsStateWithLifecycle()
@@ -68,7 +77,7 @@ class MainActivity : FragmentActivity() {
       }
 
       CardNestTheme(darkTheme = darkTheme, dynamicColor = preferences.useDynamicColor) {
-        if (BuildConfig.DEBUG) {
+        if (BuildConfig.STUDIO_ONLY) {
           // Temporary design-lab bypass for visual ADB iteration on Increment 6
           CardShowcaseScreen(onLockNow = {})
         } else {
@@ -78,6 +87,11 @@ class MainActivity : FragmentActivity() {
         }
       }
     }
+  }
+
+  override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+    touchBoost.onTouch(event)
+    return super.dispatchTouchEvent(event)
   }
 
   // Left alone, the system runs the app at 90 Hz even on a 120 Hz screen.
@@ -92,7 +106,7 @@ class MainActivity : FragmentActivity() {
   }
 
   private fun applyFlagSecure(enabled: Boolean) {
-    if (enabled && !BuildConfig.DEBUG) {
+    if (enabled && !BuildConfig.STUDIO_ONLY) {
       window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
     } else {
       window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)

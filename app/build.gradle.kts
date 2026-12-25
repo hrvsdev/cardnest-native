@@ -46,6 +46,7 @@ android {
 
   buildTypes {
     release {
+      buildConfigField("boolean", "STUDIO_ONLY", "false")
       isMinifyEnabled = true
       isShrinkResources = true
 
@@ -58,6 +59,8 @@ android {
 
     debug {
       applicationIdSuffix = ".debug"
+      isDebuggable = providers.gradleProperty("debuggable").isPresent
+      buildConfigField("boolean", "STUDIO_ONLY", "true")
     }
   }
 

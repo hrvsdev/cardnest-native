@@ -51,7 +51,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
@@ -70,6 +69,7 @@ import app.cardnest.R
 import app.cardnest.domain.card.CardFormatter
 import app.cardnest.domain.model.CardNetwork
 import app.cardnest.domain.model.CardRecord
+import app.cardnest.ui.components.rememberIcon
 import app.cardnest.ui.motion.CardNestMotion
 import app.cardnest.ui.motion.rememberCardNestHaptics
 import app.cardnest.ui.motion.tactilePress
@@ -88,7 +88,7 @@ private const val BACK_FACE_BUILD_DELAY_MS = 450L
 private val CARD_CORNER_RADIUS = 22.dp
 
 @Composable
-fun PaymentCard(card: CardRecord, isMasked: Boolean, isFlipped: Boolean, modifier: Modifier = Modifier, surfaceSpec: CardSurfaceSpec = remember(card.appearance) { CardPresets.resolve(card.appearance) }, tiltProvider: () -> Offset = { Offset.Zero }, liveColorsProvider: (() -> List<Color>?)? = null, snapToken: Int = 0, animateSurface: Boolean = true, pxScaleProvider: () -> Float = { 1f }, dockProgressProvider: () -> Float = { 0f }, dockTiltProvider: () -> Offset = { Offset.Zero }, flipAngle: Animatable<Float, AnimationVector1D> = remember { Animatable(if (isFlipped) 180f else 0f) }, onFlipToggle: (() -> Unit)? = null) {
+fun PaymentCard(card: CardRecord, isMasked: Boolean, isFlipped: Boolean, modifier: Modifier = Modifier, surfaceSpec: CardSurfaceSpec = remember(card.appearance) { CardPresets.resolve(card.appearance) }, tiltProvider: () -> Offset = { Offset.Zero }, liveColorsProvider: (() -> List<Color>?)? = null, snapToken: Int = 0, animateSurface: () -> Boolean = { true }, pxScaleProvider: () -> Float = { 1f }, dockProgressProvider: () -> Float = { 0f }, dockTiltProvider: () -> Offset = { Offset.Zero }, isCoveredProvider: () -> Boolean = { false }, flipAngle: Animatable<Float, AnimationVector1D> = remember { Animatable(if (isFlipped) 180f else 0f) }, onFlipToggle: (() -> Unit)? = null) {
   val density = LocalDensity.current.density
   val haptics = LocalHapticFeedback.current
   val cardHaptics = rememberCardNestHaptics()
@@ -309,7 +309,7 @@ fun PaymentCard(card: CardRecord, isMasked: Boolean, isFlipped: Boolean, modifie
       showStripe = false,
       cornerRadius = CARD_CORNER_RADIUS,
       liveColorsProvider = liveColorsProvider,
-      isVisibleProvider = { !isShowingBack },
+      isVisibleProvider = { !isShowingBack && !isCoveredProvider() },
       pxScaleProvider = pxScaleProvider,
       driftAmountProvider = { 1f - dockProgressProvider() },
     )
@@ -322,7 +322,7 @@ fun PaymentCard(card: CardRecord, isMasked: Boolean, isFlipped: Boolean, modifie
       showStripe = true,
       cornerRadius = CARD_CORNER_RADIUS,
       liveColorsProvider = liveColorsProvider,
-      isVisibleProvider = { isShowingBack },
+      isVisibleProvider = { isShowingBack && !isCoveredProvider() },
       pxScaleProvider = pxScaleProvider,
       driftAmountProvider = { 1f - dockProgressProvider() },
     )
@@ -431,7 +431,7 @@ internal fun CardFrontFace(card: CardRecord, isMasked: Boolean) {
       Spacer(Modifier.width(12.dp))
 
       Icon(
-        painter = painterResource(R.drawable.ic_contactless),
+        painter = rememberIcon(R.drawable.ic_contactless),
         contentDescription = null,
         tint = markContactless,
         modifier = Modifier.size(19.dp),
@@ -604,14 +604,19 @@ private fun FixedWidthSecretChar(char: Char, revealed: Boolean, staggerIndex: In
     )
   }
 
+  fun isRolling(): Boolean = revealProgressState.value.let { it > 0f && it < 1f }
+
   val slotModifier = Modifier
     .width(slotWidth)
     .height(slotHeight)
     .clipToBounds()
-    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+    .graphicsLayer {
+      // Only a rolling digit reaches the faded edges. Twelve resting ones would each cost a layer on every frame.
+      compositingStrategy = if (isRolling()) CompositingStrategy.Offscreen else CompositingStrategy.Auto
+    }
     .drawWithContent {
       drawContent()
-      drawRect(brush = edgeFadeBrush, blendMode = BlendMode.DstIn)
+      if (isRolling()) drawRect(brush = edgeFadeBrush, blendMode = BlendMode.DstIn)
     }
 
   val dotVerticalOffsetPx = with(LocalDensity.current) { -style.fontSize.toPx() * 0.045f }
@@ -924,7 +929,7 @@ private fun NetworkMark(network: CardNetwork, tint: Color, slotHeight: Dp) {
 
   Box(Modifier.height(slotHeight), Alignment.CenterEnd) {
     if (markSpec != null) {
-      val painter = painterResource(markSpec.iconRes)
+      val painter = rememberIcon(markSpec.iconRes)
       val ratio = (painter.intrinsicSize.width / painter.intrinsicSize.height).takeIf { it.isFinite() && it > 0f } ?: 1f
 
       Icon(

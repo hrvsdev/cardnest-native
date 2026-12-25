@@ -1,5 +1,6 @@
 package app.cardnest.ui.motion
 
+import android.content.Context
 import android.os.Build
 import android.os.SystemClock
 import android.os.VibrationAttributes
@@ -12,11 +13,112 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalView
+import java.util.concurrent.Executors
 import kotlin.math.roundToInt
+
+// Talking to the vibrator can hold the caller for up to 2 ms, a quarter of a frame, so all of it happens on this thread.
+private val hapticThread = Executors.newSingleThreadExecutor { task -> Thread(task, "card-haptics").apply { isDaemon = true } }
+
+@Volatile
+private var sharedEngine: HapticEngine? = null
+
+private fun prepareEngine(context: Context) {
+  if (sharedEngine != null) return
+  hapticThread.execute { if (sharedEngine == null) sharedEngine = HapticEngine(context) }
+}
 
 @Stable
 class CardNestHaptics(private val view: View) {
-  private val vibrator: Vibrator? = view.context.getSystemService(VibratorManager::class.java)?.defaultVibrator?.takeIf { it.hasVibrator() }
+  init {
+    prepareEngine(view.context.applicationContext)
+  }
+
+  private var lastDragTickMs = 0L
+
+  fun sliderGrab() {
+    playOrFallback({ it.grabEffect }, HapticFeedbackConstants.CLOCK_TICK)
+  }
+
+  fun sliderTick(progress: Float, velocityFactor: Float = 0f) {
+    val now = SystemClock.uptimeMillis()
+    if (now - lastDragTickMs < (sharedEngine?.minSliderTickIntervalMs ?: HapticEngine.MIN_SLIDER_TICK_INTERVAL_MS)) return
+    lastDragTickMs = now
+
+    val clampedProgress = progress.coerceIn(0f, 1f)
+    val clampedVelocity = velocityFactor.coerceIn(0f, 1f)
+    val targetScale = (HapticEngine.MIN_DRAG_SCALE + clampedProgress * HapticEngine.PROGRESS_SCALE_SPAN + clampedVelocity * HapticEngine.VELOCITY_SCALE_SPAN)
+      .coerceIn(HapticEngine.MIN_DRAG_SCALE, HapticEngine.MAX_DRAG_SCALE)
+
+    playDragBucket(targetScale)
+  }
+
+  fun padDragTick(depth: Float = 0.5f, velocityFactor: Float = 0f) {
+    val now = SystemClock.uptimeMillis()
+    if (now - lastDragTickMs < (sharedEngine?.minPadTickIntervalMs ?: HapticEngine.MIN_PAD_TICK_INTERVAL_MS)) return
+    lastDragTickMs = now
+
+    val clampedDepth = depth.coerceIn(0f, 1f)
+    val clampedVelocity = velocityFactor.coerceIn(0f, 1f)
+    val targetScale = (HapticEngine.MIN_DRAG_SCALE + clampedDepth * 0.08f + clampedVelocity * 0.06f)
+      .coerceIn(HapticEngine.MIN_DRAG_SCALE, HapticEngine.MAX_PAD_DRAG_SCALE)
+
+    playDragBucket(targetScale)
+  }
+
+  fun frequentTick() {
+    padDragTick(depth = 0.5f, velocityFactor = 0f)
+  }
+
+  fun bookend(upper: Boolean) {
+    lastDragTickMs = SystemClock.uptimeMillis()
+    val effect: (HapticEngine) -> VibrationEffect? = if (upper) ({ it.upperBookendEffect }) else ({ it.lowerBookendEffect })
+    val fallback = if (upper) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.CLOCK_TICK
+    playOrFallback(effect, fallback)
+  }
+
+  fun segmentTick() {
+    lastDragTickMs = SystemClock.uptimeMillis()
+    playOrFallback({ it.lightTickEffect }, HapticFeedbackConstants.CLOCK_TICK)
+  }
+
+  fun toggleOn() {
+    playOrFallback({ it.toggleOnEffect }, HapticFeedbackConstants.CLOCK_TICK)
+  }
+
+  fun toggleOff() {
+    playOrFallback({ it.toggleOffEffect }, HapticFeedbackConstants.CLOCK_TICK)
+  }
+
+  fun threshold() {
+    bookend(upper = true)
+  }
+
+  fun confirm() {
+    playOrFallback({ it.confirmEffect }, HapticFeedbackConstants.CONFIRM)
+  }
+
+  private fun playDragBucket(scale: Float) {
+    if (!view.isHapticFeedbackEnabled) return
+    hapticThread.execute { sharedEngine?.let { it.play(it.dragTexture(scale)) } }
+  }
+
+  private fun playOrFallback(effect: (HapticEngine) -> VibrationEffect?, fallbackConstant: Int) {
+    if (!view.isHapticFeedbackEnabled) return
+    val engine = sharedEngine
+    if (engine != null && !engine.canPlay(effect(engine))) {
+      view.performHapticFeedback(fallbackConstant)
+      return
+    }
+    hapticThread.execute {
+      val ready = sharedEngine ?: return@execute
+      if (ready.canPlay(effect(ready))) ready.play(effect(ready)) else view.post { view.performHapticFeedback(fallbackConstant) }
+    }
+  }
+}
+
+// What this phone can play, asked once per app start.
+private class HapticEngine(context: Context) {
+  private val vibrator: Vibrator? = context.getSystemService(VibratorManager::class.java)?.defaultVibrator?.takeIf { it.hasVibrator() }
   private val touchAttributes = VibrationAttributes.Builder()
     .setUsage(VibrationAttributes.USAGE_TOUCH)
     .build()
@@ -32,8 +134,8 @@ class CardNestHaptics(private val view: View) {
   private val supportsClick = primitiveSupport[2]
   private val hasAmplitudeControl = vibrator?.hasAmplitudeControl() == true
   private val isOplusOneShotFallback = !supportsLowTick && !supportsTick && !hasAmplitudeControl && isOplusColorOsDevice()
-  private val minSliderTickIntervalMs = if (isOplusOneShotFallback) OPLUS_SLIDER_TICK_INTERVAL_MS else MIN_SLIDER_TICK_INTERVAL_MS
-  private val minPadTickIntervalMs = if (isOplusOneShotFallback) OPLUS_PAD_TICK_INTERVAL_MS else MIN_PAD_TICK_INTERVAL_MS
+  val minSliderTickIntervalMs = if (isOplusOneShotFallback) OPLUS_SLIDER_TICK_INTERVAL_MS else MIN_SLIDER_TICK_INTERVAL_MS
+  val minPadTickIntervalMs = if (isOplusOneShotFallback) OPLUS_PAD_TICK_INTERVAL_MS else MIN_PAD_TICK_INTERVAL_MS
 
   // Pre-compose quantized drag-texture buckets once so 120Hz drags allocate zero objects per tick.
   private val dragTextureBuckets: Array<VibrationEffect?> = Array(DRAG_BUCKET_COUNT) { index ->
@@ -42,96 +144,23 @@ class CardNestHaptics(private val view: View) {
     composeDragTexture(scale)
   }
 
-  private val grabEffect = composeDragTexture(0.12f)
-  private val lightTickEffect = composeTick(0.24f)
-  private val toggleOnEffect = composeTick(0.28f)
-  private val toggleOffEffect = composeDragTexture(0.18f)
-  private val lowerBookendEffect = composeClick(0.22f)
-  private val upperBookendEffect = composeClick(0.42f)
-  private val confirmEffect = composeClick(0.46f)
+  val grabEffect = composeDragTexture(0.12f)
+  val lightTickEffect = composeTick(0.24f)
+  val toggleOnEffect = composeTick(0.28f)
+  val toggleOffEffect = composeDragTexture(0.18f)
+  val lowerBookendEffect = composeClick(0.22f)
+  val upperBookendEffect = composeClick(0.42f)
+  val confirmEffect = composeClick(0.46f)
 
-  private var lastDragTickMs = 0L
+  fun canPlay(effect: VibrationEffect?): Boolean = vibrator != null && effect != null
 
-  fun sliderGrab() {
-    playOrFallback(grabEffect, HapticFeedbackConstants.CLOCK_TICK)
+  fun play(effect: VibrationEffect?) {
+    if (effect != null) vibrator?.vibrate(effect, touchAttributes)
   }
 
-  fun sliderTick(progress: Float, velocityFactor: Float = 0f) {
-    val now = SystemClock.uptimeMillis()
-    if (now - lastDragTickMs < minSliderTickIntervalMs) return
-    lastDragTickMs = now
-
-    val clampedProgress = progress.coerceIn(0f, 1f)
-    val clampedVelocity = velocityFactor.coerceIn(0f, 1f)
-    val targetScale = (MIN_DRAG_SCALE + clampedProgress * PROGRESS_SCALE_SPAN + clampedVelocity * VELOCITY_SCALE_SPAN)
-      .coerceIn(MIN_DRAG_SCALE, MAX_DRAG_SCALE)
-
-    playDragBucket(targetScale)
-  }
-
-  fun padDragTick(depth: Float = 0.5f, velocityFactor: Float = 0f) {
-    val now = SystemClock.uptimeMillis()
-    if (now - lastDragTickMs < minPadTickIntervalMs) return
-    lastDragTickMs = now
-
-    val clampedDepth = depth.coerceIn(0f, 1f)
-    val clampedVelocity = velocityFactor.coerceIn(0f, 1f)
-    val targetScale = (MIN_DRAG_SCALE + clampedDepth * 0.08f + clampedVelocity * 0.06f)
-      .coerceIn(MIN_DRAG_SCALE, MAX_PAD_DRAG_SCALE)
-
-    playDragBucket(targetScale)
-  }
-
-  fun frequentTick() {
-    padDragTick(depth = 0.5f, velocityFactor = 0f)
-  }
-
-  fun bookend(upper: Boolean) {
-    lastDragTickMs = SystemClock.uptimeMillis()
-    val effect = if (upper) upperBookendEffect else lowerBookendEffect
-    val fallback = if (upper) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.CLOCK_TICK
-    playOrFallback(effect, fallback)
-  }
-
-  fun segmentTick() {
-    lastDragTickMs = SystemClock.uptimeMillis()
-    playOrFallback(lightTickEffect, HapticFeedbackConstants.CLOCK_TICK)
-  }
-
-  fun toggleOn() {
-    playOrFallback(toggleOnEffect, HapticFeedbackConstants.CLOCK_TICK)
-  }
-
-  fun toggleOff() {
-    playOrFallback(toggleOffEffect, HapticFeedbackConstants.CLOCK_TICK)
-  }
-
-  fun threshold() {
-    bookend(upper = true)
-  }
-
-  fun confirm() {
-    playOrFallback(confirmEffect, HapticFeedbackConstants.CONFIRM)
-  }
-
-  private fun playDragBucket(scale: Float) {
-    if (!view.isHapticFeedbackEnabled) return
-    val activeVibrator = vibrator ?: return
+  fun dragTexture(scale: Float): VibrationEffect? {
     val normalized = ((scale - MIN_DRAG_SCALE) / (MAX_DRAG_SCALE - MIN_DRAG_SCALE)).coerceIn(0f, 1f)
-    val bucketIndex = (normalized * (DRAG_BUCKET_COUNT - 1)).roundToInt().coerceIn(0, DRAG_BUCKET_COUNT - 1)
-    val effect = dragTextureBuckets[bucketIndex] ?: return
-    activeVibrator.vibrate(effect, touchAttributes)
-  }
-
-  private fun playOrFallback(effect: VibrationEffect?, fallbackConstant: Int) {
-    if (!view.isHapticFeedbackEnabled) return
-
-    val activeVibrator = vibrator
-    if (activeVibrator != null && effect != null) {
-      activeVibrator.vibrate(effect, touchAttributes)
-    } else {
-      view.performHapticFeedback(fallbackConstant)
-    }
+    return dragTextureBuckets[(normalized * (DRAG_BUCKET_COUNT - 1)).roundToInt().coerceIn(0, DRAG_BUCKET_COUNT - 1)]
   }
 
   private fun composeDragTexture(scale: Float): VibrationEffect? {
@@ -202,22 +231,22 @@ class CardNestHaptics(private val view: View) {
   }
 
   companion object {
-    private const val MIN_SLIDER_TICK_INTERVAL_MS = 28L
-    private const val MIN_PAD_TICK_INTERVAL_MS = 32L
-    private const val OPLUS_SLIDER_TICK_INTERVAL_MS = 42L
-    private const val OPLUS_PAD_TICK_INTERVAL_MS = 44L
-    private const val DRAG_BUCKET_COUNT = 12
-    private const val MIN_DRAG_SCALE = 0.06f
-    private const val MAX_PAD_DRAG_SCALE = 0.20f
-    private const val MAX_DRAG_SCALE = 0.26f
-    private const val PROGRESS_SCALE_SPAN = 0.13f
-    private const val VELOCITY_SCALE_SPAN = 0.07f
-    private const val OPLUS_MIN_DRAG_AMP = 82f
-    private const val OPLUS_MAX_DRAG_AMP = 136f
-    private const val OPLUS_TICK_BASE_AMP = 92f
-    private const val OPLUS_TICK_SPAN_AMP = 115f
-    private const val OPLUS_CLICK_BASE_AMP = 100f
-    private const val OPLUS_CLICK_SPAN_AMP = 160f
+    const val MIN_SLIDER_TICK_INTERVAL_MS = 28L
+    const val MIN_PAD_TICK_INTERVAL_MS = 32L
+    const val OPLUS_SLIDER_TICK_INTERVAL_MS = 42L
+    const val OPLUS_PAD_TICK_INTERVAL_MS = 44L
+    const val DRAG_BUCKET_COUNT = 12
+    const val MIN_DRAG_SCALE = 0.06f
+    const val MAX_PAD_DRAG_SCALE = 0.20f
+    const val MAX_DRAG_SCALE = 0.26f
+    const val PROGRESS_SCALE_SPAN = 0.13f
+    const val VELOCITY_SCALE_SPAN = 0.07f
+    const val OPLUS_MIN_DRAG_AMP = 82f
+    const val OPLUS_MAX_DRAG_AMP = 136f
+    const val OPLUS_TICK_BASE_AMP = 92f
+    const val OPLUS_TICK_SPAN_AMP = 115f
+    const val OPLUS_CLICK_BASE_AMP = 100f
+    const val OPLUS_CLICK_SPAN_AMP = 160f
 
     private fun isOplusColorOsDevice(): Boolean {
       if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) return false

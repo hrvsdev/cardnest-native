@@ -4,18 +4,16 @@ import android.graphics.RuntimeShader
 import android.os.SystemClock
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.DragInteraction
@@ -56,6 +54,9 @@ import androidx.compose.material3.rememberSliderState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -64,55 +65,64 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalViewConfiguration
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.DpSize
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntRect
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Popup
-import androidx.compose.ui.window.PopupPositionProvider
-import androidx.compose.ui.window.PopupProperties
+import androidx.compose.ui.unit.toSize
 import app.cardnest.R
+import app.cardnest.ui.components.ControlInk
+import app.cardnest.ui.components.rememberIcon
 import app.cardnest.ui.motion.CardNestHaptics
 import app.cardnest.ui.motion.CardNestMotion
 import app.cardnest.ui.motion.rememberCardNestHaptics
+import app.cardnest.ui.motion.rememberTabArrival
 import app.cardnest.ui.theme.CardFonts
 import kotlin.math.abs
 import kotlin.math.asin
+import kotlin.math.ceil
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.intellij.lang.annotations.Language
@@ -123,14 +133,14 @@ private enum class HarmonyPreset(val label: String, val separation: Float) {
   SPLIT("Split", -0.85f),
 }
 
-private enum class ColorHudMode {
+internal enum class ColorHudMode {
   PAD,
   PIGMENT,
   BOTH,
 }
 
 @Language("AGSL")
-private const val MOOD_PAD_AGSL = """
+internal const val MOOD_PAD_AGSL = """
 uniform float2 uSize;
 uniform float uPigment;
 
@@ -194,7 +204,7 @@ half4 main(float2 fragCoord) {
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalMaterial3Api::class)
 @Composable
-fun MoodPadInstrument(recipe: CardColorRecipe, tonalContainer: Color, onTonalContainer: Color, activeContainer: Color, onActiveContainer: Color, onStage: Color, onLiveRecipeChange: (CardColorRecipe) -> Unit, onCommitRecipe: (CardColorRecipe, Boolean) -> Unit, onCancelGesture: () -> Unit, modifier: Modifier = Modifier) {
+internal fun MoodPadInstrument(recipe: CardColorRecipe, isActive: Boolean, tonalContainer: () -> Color, onTonalContainer: () -> Color, activeContainer: () -> Color, onStage: () -> Color, buttonColors: Modifier, hud: ColorHudState, onLiveRecipeChange: (CardColorRecipe) -> Unit, onCommitRecipe: (CardColorRecipe, Boolean) -> Unit, onCancelGesture: () -> Unit, modifier: Modifier = Modifier) {
   val density = LocalDensity.current
   val viewConfig = LocalViewConfiguration.current
   val haptics = rememberCardNestHaptics()
@@ -228,7 +238,9 @@ fun MoodPadInstrument(recipe: CardColorRecipe, tonalContainer: Color, onTonalCon
   val animSeparation = remember { Animatable(recipe.coordinates.separation) }
   val animPigment = remember { Animatable(recipe.coordinates.pigment) }
 
+  val arrival = rememberTabArrival(isActive)
   LaunchedEffect(recipe) {
+    val moveSpec: AnimationSpec<Float> = if (!isActive || arrival.isArriving) snap() else glideSpring
     when {
       !isDraggingPadState.value && !isDraggingPigmentState.value -> {
         liveRecipeState.value = recipe
@@ -245,14 +257,35 @@ fun MoodPadInstrument(recipe: CardColorRecipe, tonalContainer: Color, onTonalCon
     }
 
     if (!isDraggingPadState.value && !isPeekingPadState.value) {
-      launch { animHue.animateTo(recipe.coordinates.hue, glideSpring) }
-      launch { animDepth.animateTo(recipe.coordinates.depth, glideSpring) }
-      launch { animSeparation.animateTo(recipe.coordinates.separation, glideSpring) }
+      launch { animHue.animateTo(recipe.coordinates.hue, moveSpec) }
+      launch { animDepth.animateTo(recipe.coordinates.depth, moveSpec) }
+      launch { animSeparation.animateTo(recipe.coordinates.separation, moveSpec) }
     }
 
     if (!isDraggingPigmentState.value) {
-      launch { animPigment.animateTo(recipe.coordinates.pigment, glideSpring) }
+      launch { animPigment.animateTo(recipe.coordinates.pigment, moveSpec) }
     }
+  }
+  LaunchedEffect(arrival) { arrival.isArriving = false }
+
+  val hudValues = remember {
+    derivedStateOf {
+      val padActive = isDraggingPadState.value || isPeekingPadState.value
+      val pigmentActive = isDraggingPigmentState.value || isInteractingPigmentState.value
+      if (!padActive && !pigmentActive) return@derivedStateOf null
+      val live = liveRecipeState.value.coordinates
+      val pigment = if (isDraggingPigmentState.value) live.pigment else animPigment.value
+      ColorHudValues(
+        mode = if (padActive && pigmentActive) ColorHudMode.BOTH else if (pigmentActive) ColorHudMode.PIGMENT else ColorHudMode.PAD,
+        hue = (peekCoordsState.value?.first ?: live.hue).roundToInt(),
+        depth = ((peekCoordsState.value?.second ?: live.depth) * 100f).roundToInt(),
+        pigment = (pigment.coerceIn(0f, 1f) * 100f).roundToInt(),
+      )
+    }
+  }
+  DisposableEffect(hud) {
+    hud.values = hudValues
+    onDispose { if (hud.values === hudValues) hud.values = null }
   }
 
   val reticleScale by animateFloatAsState(
@@ -353,7 +386,10 @@ fun MoodPadInstrument(recipe: CardColorRecipe, tonalContainer: Color, onTonalCon
       .fillMaxWidth()
       .weight(1f)
       .clip(padShape)
-      .border(1.25.dp, onStage.copy(alpha = 0.20f), padShape)
+      .drawWithContent {
+        drawContent()
+        drawOutline(padShape.createOutline(size, layoutDirection, this), onStage().copy(alpha = 0.20f), style = Stroke(2f * ceil(1.25.dp.toPx())))
+      }
       .drawBehind {
         if (size.width <= 0f || size.height <= 0f) return@drawBehind
         val livePigment = if (isDraggingPigmentState.value || isDraggingPadState.value) {
@@ -585,7 +621,7 @@ fun MoodPadInstrument(recipe: CardColorRecipe, tonalContainer: Color, onTonalCon
         }
       }
 
-    Box(padModifier) {
+    Box(padModifier.onGloballyPositioned { hud.anchor = Rect(it.positionInRoot(), it.size.toSize()) }) {
       Canvas(Modifier.fillMaxSize()) {
         val baseRecipe = liveRecipeState.value
         val visualRecipe = if (isDraggingPadState.value || isDraggingPigmentState.value) {
@@ -665,23 +701,6 @@ fun MoodPadInstrument(recipe: CardColorRecipe, tonalContainer: Color, onTonalCon
         )
       }
 
-      val padHudActive = isDraggingPadState.value || isPeekingPadState.value
-      val pigmentHudActive = isDraggingPigmentState.value || isInteractingPigmentState.value
-      val hudMode = when {
-        padHudActive && pigmentHudActive -> ColorHudMode.BOTH
-        pigmentHudActive -> ColorHudMode.PIGMENT
-        else -> ColorHudMode.PAD
-      }
-
-      ColorValueHudPopup(
-        visible = padHudActive || pigmentHudActive,
-        mode = hudMode,
-        hue = peekCoordsState.value?.first ?: liveRecipeState.value.coordinates.hue,
-        depth = peekCoordsState.value?.second ?: liveRecipeState.value.coordinates.depth,
-        pigment = if (isDraggingPigmentState.value) liveRecipeState.value.coordinates.pigment else animPigment.value,
-        containerColor = activeContainer,
-        contentColor = onActiveContainer,
-      )
     }
 
     val pigmentEndpointKey = liveRecipeState.value.withCoordinates(pigment = 0f)
@@ -763,10 +782,7 @@ fun MoodPadInstrument(recipe: CardColorRecipe, tonalContainer: Color, onTonalCon
     HarmonyButtonRow(
       separation = recipe.coordinates.separation,
       showReset = !recipe.isAtOrigin,
-      tonalContainer = tonalContainer,
-      onTonalContainer = onTonalContainer,
-      activeContainer = activeContainer,
-      onActiveContainer = onActiveContainer,
+      buttonColors = buttonColors,
       onSelectHarmony = { preset ->
         haptics.toggleOn()
         val base = committedRecipeState.value
@@ -788,7 +804,7 @@ fun MoodPadInstrument(recipe: CardColorRecipe, tonalContainer: Color, onTonalCon
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun HarmonyButtonRow(separation: Float, showReset: Boolean, tonalContainer: Color, onTonalContainer: Color, activeContainer: Color, onActiveContainer: Color, onSelectHarmony: (HarmonyPreset) -> Unit, onReset: () -> Unit) {
+private fun HarmonyButtonRow(separation: Float, showReset: Boolean, buttonColors: Modifier, onSelectHarmony: (HarmonyPreset) -> Unit, onReset: () -> Unit) {
   val harmonies = HarmonyPreset.entries
   val selectedHarmonyIndex = remember(separation) {
     when {
@@ -804,18 +820,18 @@ private fun HarmonyButtonRow(separation: Float, showReset: Boolean, tonalContain
   val trailingShapes = ButtonGroupDefaults.connectedTrailingButtonShapes()
   val iconShapes = IconButtonDefaults.shapes()
   val iconColors = IconButtonDefaults.filledTonalIconButtonColors(
-    containerColor = tonalContainer,
-    contentColor = onTonalContainer,
+    containerColor = ControlInk.TONAL,
+    contentColor = ControlInk.ON_TONAL,
   )
 
   val toggleColors = ToggleButtonDefaults.colors(
-    containerColor = tonalContainer,
-    contentColor = onTonalContainer,
-    checkedContainerColor = activeContainer,
-    checkedContentColor = onActiveContainer,
+    containerColor = ControlInk.TONAL,
+    contentColor = ControlInk.ON_TONAL,
+    checkedContainerColor = ControlInk.ACTIVE,
+    checkedContentColor = ControlInk.ON_ACTIVE,
   )
 
-  Row(Modifier.fillMaxWidth().height(40.dp), Arrangement.Start, Alignment.CenterVertically) {
+  Row(buttonColors.fillMaxWidth().height(40.dp), Arrangement.Start, Alignment.CenterVertically) {
     ButtonGroup(overflowIndicator = { ButtonGroupDefaults.OverflowIndicator(menuState = it) }, modifier = Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
       harmonies.forEachIndexed { index, preset ->
         val shapes = when (index) {
@@ -861,7 +877,7 @@ private fun HarmonyButtonRow(separation: Float, showReset: Boolean, tonalContain
     AnimatedVisibility(showReset, enter = expandHorizontally(CardNestMotion.visualEffectSpring()) + fadeIn(), exit = shrinkHorizontally(CardNestMotion.visualEffectSpring()) + fadeOut()) {
       FilledTonalIconButton(onReset, iconShapes, Modifier.padding(start = 8.dp).size(40.dp), colors = iconColors) {
         Icon(
-          painter = painterResource(R.drawable.ic_reset),
+          painter = rememberIcon(R.drawable.ic_reset),
           contentDescription = "Restore preset colors",
           modifier = Modifier.size(18.dp),
         )
@@ -931,132 +947,157 @@ private fun HarmonyGlyphIcon(preset: HarmonyPreset) {
   }
 }
 
+// What the value bubble shows, already rounded, so it only updates when a digit does.
+internal data class ColorHudValues(val mode: ColorHudMode, val hue: Int, val depth: Int, val pigment: Int)
+
+// Links the color instrument to its value bubble. The bubble floats over the card, outside the dock that holds the instrument.
+// A popup would do that too, but opening its window froze the first frames of every drag.
+@Stable
+internal class ColorHudState {
+  // Null while no finger is on an instrument.
+  var values: State<ColorHudValues?>? by mutableStateOf(null)
+  var anchor by mutableStateOf(Rect.Zero)
+}
+
 @Composable
-private fun ColorValueHudPopup(visible: Boolean, mode: ColorHudMode, hue: Float, depth: Float, pigment: Float, containerColor: Color, contentColor: Color) {
-  val density = LocalDensity.current
-  val transitionState = remember { MutableTransitionState(false) }
-  val renderedMode = remember { mutableStateOf(mode) }
-  val renderedHue = remember { mutableFloatStateOf(hue) }
-  val renderedDepth = remember { mutableFloatStateOf(depth) }
-  val renderedPigment = remember { mutableFloatStateOf(pigment) }
-  if (visible) {
-    renderedMode.value = mode
-    renderedHue.floatValue = hue
-    renderedDepth.floatValue = depth
-    renderedPigment.floatValue = pigment
+internal fun ColorValueHud(state: ColorHudState, isPanelOpen: () -> Boolean, overlayOriginInRoot: () -> Offset, containerColor: () -> Color, contentColor: () -> Color, modifier: Modifier = Modifier) {
+  val source = state.values ?: return
+  val isActive by remember(source) { derivedStateOf { source.value != null && isPanelOpen() } }
+
+  // Built once the panel has settled, so that neither opening it nor the first touch pays for it.
+  var isReady by remember(source) { mutableStateOf(false) }
+  LaunchedEffect(source) {
+    delay(400)
+    isReady = true
+  }
+  // Keeps the last values while fading out.
+  val shown = remember(source) { mutableStateOf(ColorHudValues(ColorHudMode.PAD, 0, 0, 0)) }
+  source.value?.let { shown.value = it }
+
+  val alpha = animateFloatAsState(if (isActive) 1f else 0f, CardNestMotion.fastEffects(), label = "hudAlpha")
+  // Not placed once it has faded: invisible or not, it would take the touches meant for the card under it.
+  val isPlaced by remember(source) { derivedStateOf { isActive || alpha.value > 0f } }
+  if (!isReady && !isPlaced) return
+
+  val lastColors = remember { arrayOf(Color.Transparent to Color.Transparent) }
+  val scale = remember { Animatable(0.88f) }
+  val scaleSpec = CardNestMotion.fastSpatial<Float>()
+  LaunchedEffect(isActive) {
+    if (isActive && alpha.value < 0.01f) scale.snapTo(0.88f)
+    scale.animateTo(if (isActive) 1f else 0.92f, scaleSpec)
   }
 
-  transitionState.targetState = visible
-  if (transitionState.isIdle && !transitionState.currentState && !transitionState.targetState) return
-
-  val gapPx = with(density) { 82.dp.toPx().roundToInt() }
-  val edgeMarginPx = with(density) { 12.dp.toPx().roundToInt() }
-  val positionProvider = remember(gapPx, edgeMarginPx) {
-    object : PopupPositionProvider {
-      override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize): IntOffset {
-        val x = (anchorBounds.left + (anchorBounds.width - popupContentSize.width) / 2)
-          .coerceIn(edgeMarginPx, (windowSize.width - popupContentSize.width - edgeMarginPx).coerceAtLeast(edgeMarginPx))
-
-        val y = (anchorBounds.top - popupContentSize.height - gapPx).coerceAtLeast(edgeMarginPx)
-        return IntOffset(x, y)
+  Box(
+    modifier
+      .layout { measurable, constraints ->
+        val bubble = measurable.measure(Constraints())
+        layout(constraints.maxWidth, constraints.maxHeight) {
+          if (!isPlaced) return@layout
+          val margin = 12.dp.roundToPx()
+          val anchor = state.anchor.translate(-overlayOriginInRoot())
+          val x = (anchor.center.x - bubble.width / 2f).roundToInt().coerceIn(margin, (constraints.maxWidth - bubble.width - margin).coerceAtLeast(margin))
+          val y = (anchor.top - bubble.height - 82.dp.toPx()).roundToInt().coerceAtLeast(margin)
+          bubble.place(x, y)
+        }
       }
-    }
+      .graphicsLayer {
+        this.alpha = alpha.value
+        scaleX = scale.value
+        scaleY = scale.value
+        clip = false
+      }
+      .clearAndSetSemantics {},
+  ) {
+    // While hidden it keeps its last colors, or every change of the room would rebuild it.
+    if (isPlaced) lastColors[0] = containerColor() to contentColor()
+    ColorHudBubble(shown.value, lastColors[0].first, lastColors[0].second)
   }
+}
 
-  val hudFadeSpec = CardNestMotion.fastEffects<Float>()
-  val hudScaleSpec = CardNestMotion.fastSpatial<Float>()
-  val enter = remember(hudFadeSpec, hudScaleSpec) { fadeIn(hudFadeSpec) + scaleIn(hudScaleSpec, initialScale = 0.88f) }
-  val exit = remember(hudFadeSpec, hudScaleSpec) { fadeOut(hudFadeSpec) + scaleOut(hudScaleSpec, targetScale = 0.92f) }
+@Composable
+private fun ColorHudBubble(values: ColorHudValues, containerColor: Color, contentColor: Color) {
+  val displayMode = values.mode
   val tabularStyle = remember { TextStyle(fontFeatureSettings = "tnum") }
 
-  Popup(popupPositionProvider = positionProvider, properties = PopupProperties(focusable = false, clippingEnabled = false)) {
-    AnimatedVisibility(visibleState = transitionState, enter = enter, exit = exit) {
-      val displayMode = renderedMode.value
-      val displayHue = renderedHue.floatValue
-      val displayDepth = renderedDepth.floatValue
-      val displayPigment = renderedPigment.floatValue
+  Surface(color = containerColor, contentColor = contentColor, shape = CircleShape, shadowElevation = 4.dp) {
+    Row(Modifier.padding(horizontal = 14.dp, vertical = 6.dp), Arrangement.spacedBy(5.dp), Alignment.CenterVertically) {
+      if (displayMode == ColorHudMode.PAD || displayMode == ColorHudMode.BOTH) {
+        Text(
+          text = "Hue",
+          fontFamily = CardFonts.appUi,
+          fontWeight = FontWeight.Medium,
+          fontSize = 12.sp,
+          letterSpacing = 0.01.em,
+          color = contentColor.copy(alpha = 0.86f),
+        )
 
-      Surface(color = containerColor, contentColor = contentColor, shape = CircleShape, shadowElevation = 4.dp) {
-        Row(Modifier.padding(horizontal = 14.dp, vertical = 6.dp), Arrangement.spacedBy(5.dp), Alignment.CenterVertically) {
-          if (displayMode == ColorHudMode.PAD || displayMode == ColorHudMode.BOTH) {
-            Text(
-              text = "Hue",
-              fontFamily = CardFonts.appUi,
-              fontWeight = FontWeight.Medium,
-              fontSize = 12.sp,
-              letterSpacing = 0.01.em,
-              color = contentColor.copy(alpha = 0.86f),
-            )
+        Text(
+          text = "${values.hue}°",
+          fontFamily = CardFonts.appUi,
+          fontWeight = FontWeight.SemiBold,
+          fontSize = 12.5.sp,
+          letterSpacing = 0.01.em,
+          color = contentColor,
+          style = tabularStyle,
+        )
 
-            Text(
-              text = "${displayHue.roundToInt()}°",
-              fontFamily = CardFonts.appUi,
-              fontWeight = FontWeight.SemiBold,
-              fontSize = 12.5.sp,
-              letterSpacing = 0.01.em,
-              color = contentColor,
-              style = tabularStyle,
-            )
+        Text(
+          text = "·",
+          fontFamily = CardFonts.appUi,
+          fontWeight = FontWeight.SemiBold,
+          fontSize = 12.sp,
+          color = contentColor.copy(alpha = 0.62f),
+        )
 
-            Text(
-              text = "·",
-              fontFamily = CardFonts.appUi,
-              fontWeight = FontWeight.SemiBold,
-              fontSize = 12.sp,
-              color = contentColor.copy(alpha = 0.62f),
-            )
+        Text(
+          text = "Depth",
+          fontFamily = CardFonts.appUi,
+          fontWeight = FontWeight.Medium,
+          fontSize = 12.sp,
+          letterSpacing = 0.01.em,
+          color = contentColor.copy(alpha = 0.86f),
+        )
 
-            Text(
-              text = "Depth",
-              fontFamily = CardFonts.appUi,
-              fontWeight = FontWeight.Medium,
-              fontSize = 12.sp,
-              letterSpacing = 0.01.em,
-              color = contentColor.copy(alpha = 0.86f),
-            )
+        Text(
+          text = "${values.depth}%",
+          fontFamily = CardFonts.appUi,
+          fontWeight = FontWeight.SemiBold,
+          fontSize = 12.5.sp,
+          letterSpacing = 0.01.em,
+          color = contentColor,
+          style = tabularStyle,
+        )
+      }
 
-            Text(
-              text = "${(displayDepth * 100f).roundToInt()}%",
-              fontFamily = CardFonts.appUi,
-              fontWeight = FontWeight.SemiBold,
-              fontSize = 12.5.sp,
-              letterSpacing = 0.01.em,
-              color = contentColor,
-              style = tabularStyle,
-            )
-          }
+      if (displayMode == ColorHudMode.BOTH) {
+        Text(
+          text = "·",
+          fontFamily = CardFonts.appUi,
+          fontWeight = FontWeight.SemiBold,
+          fontSize = 12.sp,
+          color = contentColor.copy(alpha = 0.62f),
+        )
+      }
 
-          if (displayMode == ColorHudMode.BOTH) {
-            Text(
-              text = "·",
-              fontFamily = CardFonts.appUi,
-              fontWeight = FontWeight.SemiBold,
-              fontSize = 12.sp,
-              color = contentColor.copy(alpha = 0.62f),
-            )
-          }
+      if (displayMode == ColorHudMode.PIGMENT || displayMode == ColorHudMode.BOTH) {
+        Text(
+          text = "Pigment",
+          fontFamily = CardFonts.appUi,
+          fontWeight = FontWeight.Medium,
+          fontSize = 12.sp,
+          letterSpacing = 0.01.em,
+          color = contentColor.copy(alpha = 0.86f),
+        )
 
-          if (displayMode == ColorHudMode.PIGMENT || displayMode == ColorHudMode.BOTH) {
-            Text(
-              text = "Pigment",
-              fontFamily = CardFonts.appUi,
-              fontWeight = FontWeight.Medium,
-              fontSize = 12.sp,
-              letterSpacing = 0.01.em,
-              color = contentColor.copy(alpha = 0.86f),
-            )
-
-            Text(
-              text = "${(displayPigment.coerceIn(0f, 1f) * 100f).roundToInt()}%",
-              fontFamily = CardFonts.appUi,
-              fontWeight = FontWeight.SemiBold,
-              fontSize = 12.5.sp,
-              letterSpacing = 0.01.em,
-              color = contentColor,
-              style = tabularStyle,
-            )
-          }
-        }
+        Text(
+          text = "${values.pigment}%",
+          fontFamily = CardFonts.appUi,
+          fontWeight = FontWeight.SemiBold,
+          fontSize = 12.5.sp,
+          letterSpacing = 0.01.em,
+          color = contentColor,
+          style = tabularStyle,
+        )
       }
     }
   }
@@ -1094,7 +1135,7 @@ private class TrackBrushCache {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun PigmentExpressiveSlider(pigmentValue: Float, neutralColor: Color, midColor: Color, accentColor: Color, tonalContainer: Color, onTonalContainer: Color, activeContainer: Color, haptics: CardNestHaptics, onInteractStateChange: (Boolean) -> Unit, onDragStateChange: (Boolean) -> Unit, onLivePigment: (Float) -> Unit, onCommitPigment: (Float, Boolean) -> Unit, onCancelPigment: () -> Unit) {
+private fun PigmentExpressiveSlider(pigmentValue: Float, neutralColor: Color, midColor: Color, accentColor: Color, tonalContainer: () -> Color, onTonalContainer: () -> Color, activeContainer: () -> Color, haptics: CardNestHaptics, onInteractStateChange: (Boolean) -> Unit, onDragStateChange: (Boolean) -> Unit, onLivePigment: (Float) -> Unit, onCommitPigment: (Float, Boolean) -> Unit, onCancelPigment: () -> Unit) {
   val interactionSource = remember { MutableInteractionSource() }
   val isPressed by interactionSource.collectIsPressedAsState()
   val isDragged by interactionSource.collectIsDraggedAsState()
@@ -1177,11 +1218,8 @@ private fun PigmentExpressiveSlider(pigmentValue: Float, neutralColor: Color, mi
     label = "pigmentThumbHalfWidth",
   )
 
-  val sliderColors = SliderDefaults.colors(
-    thumbColor = activeContainer,
-    activeTrackColor = activeContainer,
-    inactiveTrackColor = tonalContainer,
-  )
+  // The track draws itself, and the thumb is tinted while drawing.
+  val sliderColors = SliderDefaults.colors(thumbColor = Color.White)
 
   val trackPath = remember { Path() }
   val dropletPath = remember { Path() }
@@ -1261,6 +1299,7 @@ private fun PigmentExpressiveSlider(pigmentValue: Float, neutralColor: Color, mi
     thumb = {
       SliderDefaults.Thumb(
         interactionSource = interactionSource,
+        modifier = Modifier.graphicsLayer { colorFilter = ColorFilter.tint(activeContainer()) },
         colors = sliderColors,
         thumbSize = DpSize(4.dp, 38.dp),
       )
@@ -1295,12 +1334,12 @@ private fun PigmentExpressiveSlider(pigmentValue: Float, neutralColor: Color, mi
           )
 
           if (isRtl) {
-            drawPath(path = trackPath, color = tonalContainer)
+            drawPath(path = trackPath, color = tonalContainer())
 
             val stopX = size.height * 0.5f
             if (leftSegRight - stopX > 6.dp.toPx()) {
               drawCircle(
-                color = onTonalContainer.copy(alpha = 0.42f),
+                color = onTonalContainer().copy(alpha = 0.42f),
                 radius = 2.dp.toPx(),
                 center = Offset(stopX, size.height * 0.5f),
               )
@@ -1328,12 +1367,12 @@ private fun PigmentExpressiveSlider(pigmentValue: Float, neutralColor: Color, mi
           if (isRtl) {
             drawPath(path = trackPath, brush = activeBrush)
           } else {
-            drawPath(path = trackPath, color = tonalContainer)
+            drawPath(path = trackPath, color = tonalContainer())
 
             val stopX = size.width - size.height * 0.5f
             if (stopX - rightSegLeft > 6.dp.toPx()) {
               drawCircle(
-                color = onTonalContainer.copy(alpha = 0.42f),
+                color = onTonalContainer().copy(alpha = 0.42f),
                 radius = 2.dp.toPx(),
                 center = Offset(stopX, size.height * 0.5f),
               )
@@ -1359,7 +1398,7 @@ private fun PigmentExpressiveSlider(pigmentValue: Float, neutralColor: Color, mi
           drawPigmentDropletIcon(dropletPath, Offset(iconX, cy), ink, isRtl)
         } else if (inactiveLen >= minCapForIconPx) {
           val iconX = if (isRtl) leftSegRight - iconInsetPx else rightSegLeft + iconInsetPx
-          drawPigmentDropletIcon(dropletPath, Offset(iconX, cy), onTonalContainer.copy(alpha = 0.78f), isRtl)
+          drawPigmentDropletIcon(dropletPath, Offset(iconX, cy), onTonalContainer().copy(alpha = 0.78f), isRtl)
         }
       }
     },

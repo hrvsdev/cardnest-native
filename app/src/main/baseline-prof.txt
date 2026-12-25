@@ -1,0 +1,15 @@
+# Compiled ahead of time when the app is installed, so the first launch and the first use of every control run at full speed
+# instead of being interpreted. The libraries bring lists of their own, but those leave out much of what the studio uses.
+HSPLapp/cardnest/**->**(**)**
+Lapp/cardnest/**;
+HSPLandroidx/compose/**->**(**)**
+Landroidx/compose/**;
+HSPLandroidx/graphics/**->**(**)**
+Landroidx/graphics/**;
+HSPLandroidx/collection/**->**(**)**
+Landroidx/collection/**;
+HSPLandroidx/activity/**->**(**)**
+HSPLandroidx/lifecycle/**->**(**)**
+HSPLkotlinx/coroutines/**->**(**)**
+Lkotlinx/coroutines/**;
+HSPLkotlin/**->**(**)**

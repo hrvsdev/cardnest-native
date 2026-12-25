@@ -3,13 +3,13 @@ package app.cardnest.ui.screens.showcase
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.os.SystemClock
+import androidx.activity.BackEventCompat
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedContentTransitionScope
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.CubicBezierEasing
@@ -18,15 +18,9 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandHorizontally
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkHorizontally
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
@@ -40,10 +34,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -51,6 +48,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ButtonDefaults
@@ -72,8 +70,6 @@ import androidx.compose.material3.toPath
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.Stable
-import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -84,6 +80,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -98,17 +95,18 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Matrix
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
@@ -123,7 +121,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalViewConfiguration
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -146,6 +143,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.lerp as lerpDp
+import androidx.compose.ui.unit.offset
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.core.view.WindowCompat
@@ -158,37 +156,45 @@ import app.cardnest.domain.model.CardNetwork
 import app.cardnest.domain.model.CardRecord
 import app.cardnest.domain.model.CardShader
 import app.cardnest.domain.model.CardType
-import app.cardnest.ui.components.card.CardAtmosphere
+import app.cardnest.ui.components.ControlInk
 import app.cardnest.ui.components.card.CardColorRecipe
 import app.cardnest.ui.components.card.CardPreset
 import app.cardnest.ui.components.card.CardPresets
 import app.cardnest.ui.components.card.CardSurfaceSpec
+import app.cardnest.ui.components.card.ColorHudState
+import app.cardnest.ui.components.card.ColorValueHud
 import app.cardnest.ui.components.card.MoodPadInstrument
 import app.cardnest.ui.components.card.PaymentCard
 import app.cardnest.ui.components.card.finishSpecimenSurface
+import app.cardnest.ui.components.rememberIcon
 import app.cardnest.ui.motion.AnimatedMorphIcon
 import app.cardnest.ui.motion.CardNestHaptics
 import app.cardnest.ui.motion.CardNestMotion
 import app.cardnest.ui.motion.MorphPolygonShape
 import app.cardnest.ui.motion.rememberCardNestHaptics
+import app.cardnest.ui.motion.rememberTabArrival
 import app.cardnest.ui.motion.rememberTiltOffset
 import app.cardnest.ui.theme.CardFonts
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.roundToInt
-import kotlin.math.sign
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
+// Longer than any tab takes to slide in.
+private const val TAB_CHANGE_MS = 700L
+
 private val TITLE_EASING = CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f)
 
-private enum class StudioTab(val label: String) {
-  PRESETS("Presets"),
-  SHADER("Shader"),
-  FINISH("Finish"),
-  COLORS("Colors"),
+private enum class StudioTab(val label: String, val stageHeight: Dp) {
+  PRESETS("Presets", 166.dp),
+  SHADER("Shader", 160.dp),
+  FINISH("Finish", 160.dp),
+  COLORS("Colors", 304.dp),
 }
 
 private val DEMO_NETWORKS = listOf(
@@ -201,124 +207,6 @@ private val DEMO_NETWORKS = listOf(
   CardNetwork.JCB to "3528123456784821",
   CardNetwork.UNIONPAY to "6221260012344821",
 )
-
-@Stable
-private class AnimatedAtmosphere(
-  val stageTop: State<Color>,
-  val stageBottom: State<Color>,
-  val stageGlow: State<Color>,
-  val dockSurface: State<Color>,
-  val tonalContainer: State<Color>,
-  val onTonalContainer: State<Color>,
-  val activeContainer: State<Color>,
-  val onActiveContainer: State<Color>,
-  val onStage: State<Color>,
-  val onStageMuted: State<Color>,
-  val twoTone: State<Float>,
-  val stageStart: State<Color>,
-  val stageEnd: State<Color>,
-  val dockStart: State<Color>,
-  val dockEnd: State<Color>,
-  val tonalStart: State<Color>,
-  val tonalEnd: State<Color>,
-  // 0 = dark room, 1 = light room. Anything that differs between the two blends on this instead of switching.
-  val lightMix: State<Float>,
-  private val isRtl: Boolean,
-) {
-  // The button color at a horizontal position, 0 = where the row starts and 1 = where it ends. Rows mirror in right-to-left
-  // layouts but the room does not.
-  fun tonalAt(position: Float): Color {
-    val x = if (isRtl) 1f - position else position
-    return if (x < 0.5f) lerp(tonalStart.value, tonalContainer.value, x * 2f) else lerp(tonalContainer.value, tonalEnd.value, x * 2f - 1f)
-  }
-}
-
-@Composable
-private fun rememberAnimatedAtmosphere(target: CardAtmosphere, isLight: Boolean, fastFollow: Boolean): AnimatedAtmosphere {
-  // Every token shares one spring, so the room, dock, buttons and text change as a single light, not one after another.
-  val stiffness = if (fastFollow) 850f else 240f
-  val colorSpec = remember(stiffness) { spring<Color>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = stiffness) }
-  val mixSpec = remember(stiffness) { spring<Float>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = stiffness) }
-  // Text and icons hold, then swap while the room passes mid grey. Fading at the room's pace leaves them invisible halfway.
-  val inkSpec = remember(fastFollow) { if (fastFollow) colorSpec else tween<Color>(durationMillis = 80, delayMillis = 70) }
-
-  val stageTop = animateColorAsState(target.stageTop, colorSpec, label = "atStageTop")
-  val stageBottom = animateColorAsState(target.stageBottom, colorSpec, label = "atStageBottom")
-  val stageGlow = animateColorAsState(target.stageGlow, colorSpec, label = "atStageGlow")
-  val dockSurface = animateColorAsState(target.dockSurface, colorSpec, label = "atDockSurface")
-  val tonalContainer = animateColorAsState(target.tonalContainer, colorSpec, label = "atTonal")
-  val onTonalContainer = animateColorAsState(target.onTonalContainer, inkSpec, label = "atOnTonal")
-  val activeContainer = animateColorAsState(target.activeContainer, inkSpec, label = "atActive")
-  val onActiveContainer = animateColorAsState(target.onActiveContainer, inkSpec, label = "atOnActive")
-  val onStage = animateColorAsState(target.onStage, inkSpec, label = "atOnStage")
-  val onStageMuted = animateColorAsState(target.onStageMuted, inkSpec, label = "atOnStageMuted")
-  val twoTone = animateFloatAsState(target.twoTone, mixSpec, label = "atTwoTone")
-  val stageStart = animateColorAsState(target.stageStart, colorSpec, label = "atStageStart")
-  val stageEnd = animateColorAsState(target.stageEnd, colorSpec, label = "atStageEnd")
-  val dockStart = animateColorAsState(target.dockStart, colorSpec, label = "atDockStart")
-  val dockEnd = animateColorAsState(target.dockEnd, colorSpec, label = "atDockEnd")
-  val tonalStart = animateColorAsState(target.tonalStart, colorSpec, label = "atTonalStart")
-  val tonalEnd = animateColorAsState(target.tonalEnd, colorSpec, label = "atTonalEnd")
-  val lightMix = animateFloatAsState(if (isLight) 1f else 0f, mixSpec, label = "atLightMix")
-  val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-
-  return remember(isRtl, stageTop, stageBottom, stageGlow, dockSurface, tonalContainer, onTonalContainer, activeContainer, onActiveContainer, onStage, onStageMuted, twoTone, stageStart, stageEnd, dockStart, dockEnd, tonalStart, tonalEnd, lightMix) {
-    AnimatedAtmosphere(
-      stageTop = stageTop,
-      stageBottom = stageBottom,
-      stageGlow = stageGlow,
-      dockSurface = dockSurface,
-      tonalContainer = tonalContainer,
-      onTonalContainer = onTonalContainer,
-      activeContainer = activeContainer,
-      onActiveContainer = onActiveContainer,
-      onStage = onStage,
-      onStageMuted = onStageMuted,
-      twoTone = twoTone,
-      stageStart = stageStart,
-      stageEnd = stageEnd,
-      dockStart = dockStart,
-      dockEnd = dockEnd,
-      tonalStart = tonalStart,
-      tonalEnd = tonalEnd,
-      lightMix = lightMix,
-      isRtl = isRtl,
-    )
-  }
-}
-
-// Studio controls are composed in these stand-in colours, and roomControlColors swaps in the live ones while drawing.
-// Passing the animated colours to each button instead recomposes every button on every frame of a room change.
-private object ControlInk {
-  val TONAL = Color.Black
-  val ON_TONAL = Color.Red
-  val ACTIVE = Color.Green
-  val ON_ACTIVE = Color.Blue
-}
-
-// Black, red, green and blue each map to one room colour, and blends between them (soft edges, ripples) map to the same blend.
-// Each control stays one flat color. On a two-tone card, separate buttons pick it by where they sit on screen, while the
-// dock tabs are one control and share the middle color.
-private fun Modifier.roomControlColors(atmosphere: AnimatedAtmosphere, x: Float = 0.5f, backdropProvider: () -> Color): Modifier = graphicsLayer {
-  // The layer keeps each pixel's own alpha, so a translucent container is flattened onto what sits behind it.
-  val tonal = atmosphere.tonalAt(x).compositeOver(backdropProvider())
-  colorFilter = ColorFilter.colorMatrix(
-    controlColorMatrix(tonal, atmosphere.onTonalContainer.value, atmosphere.activeContainer.value, atmosphere.onActiveContainer.value),
-  )
-}
-
-internal fun controlColorMatrix(tonal: Color, onTonal: Color, active: Color, onActive: Color): ColorMatrix = ColorMatrix(
-  floatArrayOf(
-    onTonal.red - tonal.red, active.red - tonal.red, onActive.red - tonal.red, 0f, tonal.red * 255f,
-    onTonal.green - tonal.green, active.green - tonal.green, onActive.green - tonal.green, 0f, tonal.green * 255f,
-    onTonal.blue - tonal.blue, active.blue - tonal.blue, onActive.blue - tonal.blue, 0f, tonal.blue * 255f,
-    0f, 0f, 0f, 1f, 0f,
-  ),
-)
-
-private fun Modifier.roomInk(colorProvider: () -> Color): Modifier = graphicsLayer { colorFilter = ColorFilter.tint(colorProvider()) }
-
-private fun heroBackdrop(atmosphere: AnimatedAtmosphere): Color = lerp(atmosphere.stageTop.value, atmosphere.stageBottom.value, 0.56f)
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -401,7 +289,6 @@ fun CardShowcaseScreen(onLockNow: () -> Unit) {
 
   // Discrete threshold states (derivedStateOf) keep drag frames from recomposing CardShowcaseScreen root!
   val isCatalogOpening by remember { derivedStateOf { activeTab == StudioTab.PRESETS && presetExpandProgress.value > 0.02f } }
-  val isBackHandlerEnabled by remember { derivedStateOf { activeTab == StudioTab.PRESETS && presetExpandProgress.value > 0.05f } }
   val canShowNetworkTray by remember { derivedStateOf { activeTab != StudioTab.COLORS && presetExpandProgress.value < 0.08f } }
 
   LaunchedEffect(isCatalogOpening) {
@@ -418,7 +305,7 @@ fun CardShowcaseScreen(onLockNow: () -> Unit) {
     if (presetExpandProgress.value > 0f) presetExpandProgress.animateTo(0f, expandSpring)
   }
 
-  PredictiveBackHandler(enabled = isBackHandlerEnabled) { progressFlow ->
+  PresetGridBackHandler(isEnabled = { activeTab == StudioTab.PRESETS && presetExpandProgress.value > 0.05f }) { progressFlow ->
     val startProgress = presetExpandProgress.value
     finishPageGlide()
     try {
@@ -437,7 +324,8 @@ fun CardShowcaseScreen(onLockNow: () -> Unit) {
     val preset = activePresetId?.let { CardPresets.byId(it) } ?: return@remember false
     !activeRecipe.isAtOrigin || activeShader != preset.shader || activeFinish != preset.finish || abs(activeSeed - preset.seed) > 0.01f
   }
-  val activeTitle = remember(activePresetId, activeShader, activeFinish, activeRecipe) {
+  // Read by the title alone, so a new name does not rebuild the bar around it.
+  val titleProvider = {
     val preset = activePresetId?.let { CardPresets.byId(it) }
     when {
       preset == null -> "Custom Look"
@@ -446,6 +334,7 @@ fun CardShowcaseScreen(onLockNow: () -> Unit) {
       else -> "${preset.name} · Remix"
     }
   }
+  val subtitleProvider = { "${activeShader.label()}  ·  ${activeFinish.label()}" }
 
   val activeAppearance = remember(activeShader, activeFinish, activeColors, activeSeed, activeGrain) {
     CardAppearance.Custom(
@@ -462,15 +351,17 @@ fun CardShowcaseScreen(onLockNow: () -> Unit) {
   val selectedCardSpec = remember(isPresetEdited, activePresetId, surfaceSpec) {
     if (isPresetEdited) surfaceSpec else activePresetId?.let { CardPresets.byId(it) }?.let { CardPresets.fromPreset(it) } ?: surfaceSpec
   }
-  val liveDragColors = liveDragColorsState.value
-  val targetAtmosphere = remember(liveDragColors, surfaceSpec.atmosphere) {
-    if (liveDragColors != null) CardPresets.atmosphereForColors(liveDragColors, surfaceSpec.finish) else surfaceSpec.atmosphere
+  // Worked out and followed outside composition: a color drag changes it on every frame. It reads the choices themselves, not
+  // surfaceSpec, which is a frame behind when a drag is let go and would pull the room back for that frame.
+  val targetAtmosphere = remember {
+    derivedStateOf { CardPresets.atmosphereForColors(liveDragColorsState.value ?: activeRecipe.evaluateComposeColors(), activeFinish) }
   }
+  val atmosphere = rememberAnimatedAtmosphere(target = { targetAtmosphere.value }, isFast = { liveDragColorsState.value != null })
 
-  val atmosphere = rememberAnimatedAtmosphere(targetAtmosphere, isLight = targetAtmosphere.isLight, fastFollow = liveDragColors != null)
   // A drag can cross between light and dark before it is let go, and the text has to switch together with the room.
-  val heroSpec = remember(surfaceSpec, targetAtmosphere.isLight) {
-    if (surfaceSpec.useDarkInk == targetAtmosphere.isLight) surfaceSpec else surfaceSpec.copy(useDarkInk = targetAtmosphere.isLight)
+  val isTargetLight by remember { derivedStateOf { targetAtmosphere.value.isLight } }
+  val heroSpec = remember(surfaceSpec, isTargetLight) {
+    if (surfaceSpec.useDarkInk == isTargetLight) surfaceSpec else surfaceSpec.copy(useDarkInk = isTargetLight)
   }
   val (network, number) = DEMO_NETWORKS[networkIndex]
   val view = LocalView.current
@@ -506,7 +397,8 @@ fun CardShowcaseScreen(onLockNow: () -> Unit) {
     }
   }
 
-  val demoCard = remember(network, number, activeAppearance) {
+  // Always the same card, whatever it looks like, so a new look does not lay its text out again. Its look is passed separately.
+  val demoCard = remember(network, number) {
     CardRecord(
       id = "showcase",
       number = number,
@@ -519,7 +411,7 @@ fun CardShowcaseScreen(onLockNow: () -> Unit) {
       issuer = if (network == CardNetwork.AMEX) "Amex" else "HDFC",
       nickname = if (network == CardNetwork.AMEX) "Platinum" else "Millennia",
       type = CardType.CREDIT,
-      appearance = activeAppearance,
+      appearance = CardAppearance.Custom(shader = initialPreset.shader, finish = initialPreset.finish, colors = initialPreset.colors, seed = initialPreset.seed, grain = initialPreset.grain),
       createdAt = 0L,
       modifiedAt = 0L,
     )
@@ -562,38 +454,54 @@ fun CardShowcaseScreen(onLockNow: () -> Unit) {
       drawRect(stageBloom)
     }
 
-  val stageSizeSpec = CardNestMotion.defaultSpatial<IntSize>()
-  val stageFadeSpec = CardNestMotion.fastEffects<Float>()
   val networkTrayExpanded = isNetworkTrayOpen && canShowNetworkTray && !isFlipped
 
-  val baseTabHeight by animateDpAsState(
-    targetValue = when (activeTab) {
-      StudioTab.COLORS -> 304.dp
-      StudioTab.PRESETS -> 166.dp
-      StudioTab.SHADER, StudioTab.FINISH -> 160.dp
-    },
+  // Followed while measuring only: read here, they rebuilt the whole screen on every frame of a tab change.
+  val baseTabHeight = animateDpAsState(
+    targetValue = activeTab.stageHeight,
     animationSpec = CardNestMotion.defaultSpatial<Dp>(),
     label = "dockStageBaseHeight",
   )
-  val dockTopContentPad by animateDpAsState(
+  val dockTopContentPad = animateDpAsState(
     targetValue = if (activeTab == StudioTab.PRESETS) 25.dp else 14.dp,
     animationSpec = CardNestMotion.defaultSpatial<Dp>(),
     label = "dockTopContentPad",
   )
   var modeBarHeightPx by remember { mutableIntStateOf(with(density) { 48.dp.roundToPx() }) }
+  val colorHud = remember { ColorHudState() }
   var overlayOriginInRoot by remember { mutableStateOf(Offset.Zero) }
   val heroFlipAngle = remember { Animatable(if (isFlipped) 180f else 0f) }
   var heroRestBoundsInRoot by remember { mutableStateOf(Rect.Zero) }
 
+  val tabChangedAt = remember { longArrayOf(0L) }
+  LaunchedEffect(activeTab) { tabChangedAt[0] = SystemClock.uptimeMillis() }
+
+  // Building and compiling ahead of time happens only while nothing on screen moves.
+  val isAtRest = {
+    !isPresetGestureActive.value &&
+      liveDragColorsState.value == null &&
+      !presetExpandProgress.isRunning &&
+      !expandedPresetPagePos.isRunning &&
+      !presetStageBoundsHolder.isGliding() &&
+      !heroFlipAngle.isRunning &&
+      !shuffleRotation.isRunning &&
+      SystemClock.uptimeMillis() - tabChangedAt[0] > TAB_CHANGE_MS &&
+      atmosphere.isSettled
+  }
+
+  ShaderWarmUp(surfaceSpec, isAtRest)
   BoxWithConstraints(backgroundModifier.statusBarsPadding()) {
     val expandedStageHeight = (maxHeight - 256.dp).coerceIn(430.dp, 586.dp)
     val expandDragRangePx = with(density) { (expandedStageHeight - 166.dp).toPx().coerceAtLeast(200f) }
     val densityScale = density.density
-    val dirSign = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1f else 1f
+    val layoutDirection = LocalLayoutDirection.current
+    val dirSign = if (layoutDirection == LayoutDirection.Rtl) -1f else 1f
+    // On its side, the phone can have its navigation buttons next to the dock.
+    val sideInsets = WindowInsets.navigationBars.asPaddingValues().let { it.calculateLeftPadding(layoutDirection) + it.calculateRightPadding(layoutDirection) }
     val heroSlotIdx = activePresetIdx - presetSpans[activePresetFamilyIdx].startIdx
-    val gridGeometry = remember(maxWidth, expandedStageHeight) {
+    val gridGeometry = remember(maxWidth, sideInsets, expandedStageHeight) {
       ExpandedGridGeometry.compute(
-        stageWidthDp = maxWidth.value.coerceAtLeast(320f),
+        stageWidthDp = (maxWidth - sideInsets).value.coerceAtLeast(320f),
         expandedUpperHeightDp = (expandedStageHeight.value - StackedDeckMath.STAGE_RAIL_AND_CHROME_DP).coerceAtLeast(340f),
       )
     }
@@ -603,7 +511,6 @@ fun CardShowcaseScreen(onLockNow: () -> Unit) {
       return presetStageBoundsHolder.heroPose(openMotion, slot, densityScale, p)
     }
 
-    val compactDockNonNavHeightDp = dockTopContentPad + with(density) { modeBarHeightPx.toDp() } + 14.dp + baseTabHeight + 14.dp
     Box(
       Modifier
         .fillMaxSize()
@@ -624,12 +531,13 @@ fun CardShowcaseScreen(onLockNow: () -> Unit) {
       // Layer 0: Top bar + resting hero layout slot + hero actions (completely stationary during Presets expand so hero never jitters).
       Column(Modifier.fillMaxSize(), Arrangement.SpaceBetween) {
         StudioTopBar(
-          title = activeTitle,
-          subtitle = "${activeShader.label()}  ·  ${activeFinish.label()}",
+          titleProvider = titleProvider,
+          subtitleProvider = subtitleProvider,
           networkLabel = network.displayName,
           isNetworkTrayOpen = networkTrayExpanded,
           showNetworkToggle = canShowNetworkTray,
           showCompactRemix = activeTab == StudioTab.COLORS,
+          isAtRest = isAtRest,
           shuffleRotationProvider = { shuffleRotation.value },
           atmosphere = atmosphere,
           onLockNow = onLockNow,
@@ -658,15 +566,15 @@ fun CardShowcaseScreen(onLockNow: () -> Unit) {
               },
           )
 
-          AnimatedVisibility(
+          KeptVisibility(
             visible = activeTab != StudioTab.COLORS,
+            isAtRest = isAtRest,
+            buildDelayMs = 0L,
             modifier = Modifier.graphicsLayer {
               val p = presetExpandProgress.value.coerceIn(0f, 1f)
               alpha = (1f - (p / 0.25f).coerceIn(0f, 1f))
               translationY = -16.dp.toPx() * p
             },
-            enter = expandVertically(stageSizeSpec) + fadeIn(stageFadeSpec),
-            exit = shrinkVertically(stageSizeSpec) + fadeOut(stageFadeSpec),
           ) {
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
               Spacer(Modifier.height(18.dp))
@@ -687,12 +595,13 @@ fun CardShowcaseScreen(onLockNow: () -> Unit) {
                 onShuffle = { handleShuffle() },
               )
 
-              AnimatedVisibility(isNetworkTrayOpen && !isFlipped, enter = expandVertically(stageSizeSpec) + fadeIn(stageFadeSpec), exit = shrinkVertically(stageSizeSpec) + fadeOut(stageFadeSpec)) {
+              KeptVisibility(isNetworkTrayOpen && !isFlipped, isAtRest, buildDelayMs = 2_200L) {
                 Column(Modifier.fillMaxWidth()) {
                   Spacer(Modifier.height(14.dp))
 
                   NetworkPickerRail(
                     selectedIndex = networkIndex,
+                    isOpen = isNetworkTrayOpen && !isFlipped && activeTab != StudioTab.COLORS,
                     atmosphere = atmosphere,
                     onSelect = { index ->
                       haptics.segmentTick()
@@ -706,7 +615,13 @@ fun CardShowcaseScreen(onLockNow: () -> Unit) {
         }
 
         // Reserves compact dock height cleanly so Layer 0 never shifts when StudioDock expands upward over it.
-        Spacer(Modifier.fillMaxWidth().navigationBarsPadding().height(compactDockNonNavHeightDp))
+        Spacer(
+          Modifier.fillMaxWidth().navigationBarsPadding().layout { measurable, constraints ->
+            val height = modeBarHeightPx + (dockTopContentPad.value + 14.dp + baseTabHeight.value + 14.dp).roundToPx()
+            val placeable = measurable.measure(Constraints.fixed(constraints.maxWidth, height))
+            layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+          },
+        )
       }
 
       // Layer 1: Bottom-anchored StudioDock that expands smoothly upward to reveal full-height 2x4 family pages.
@@ -719,8 +634,10 @@ fun CardShowcaseScreen(onLockNow: () -> Unit) {
           selectedCardSpec = selectedCardSpec,
           isPresetEdited = isPresetEdited,
           presetExpandProgressProvider = { presetExpandProgress.value },
-          baseTabHeight = baseTabHeight,
-          topContentPad = dockTopContentPad,
+          baseTabHeight = { baseTabHeight.value },
+          topContentPad = { dockTopContentPad.value },
+          stageWidth = this@BoxWithConstraints.maxWidth - sideInsets,
+          isAtRest = isAtRest,
           expandedPresetStageHeight = expandedStageHeight,
           expandedPresetPagePos = expandedPresetPagePos,
           presetStageBoundsHolder = presetStageBoundsHolder,
@@ -731,6 +648,7 @@ fun CardShowcaseScreen(onLockNow: () -> Unit) {
           activeSeed = activeSeed,
           surfaceSpec = surfaceSpec,
           tiltProvider = { tiltState.value },
+          colorHud = colorHud,
           atmosphere = atmosphere,
           haptics = haptics,
           onModeBarHeightChange = { h -> if (h > 0 && h != modeBarHeightPx) modeBarHeightPx = h },
@@ -850,7 +768,8 @@ fun CardShowcaseScreen(onLockNow: () -> Unit) {
           tiltProvider = { tiltState.value },
           liveColorsProvider = { liveDragColorsState.value },
           snapToken = snapToken,
-          animateSurface = !isPresetGestureActive.value && !isCatalogOpening && activeShader != CardShader.METALLIC,
+          animateSurface = { !isPresetGestureActive.value && !isCatalogOpening && activeShader != CardShader.METALLIC },
+          isCoveredProvider = { presetExpandProgress.value >= 0.9995f },
           pxScaleProvider = {
             val p = presetExpandProgress.value.coerceIn(0f, 1f)
             (if (p > 0.0005f) heroPose(p) else null)?.let { it.width / heroRestBoundsInRoot.width } ?: 1f
@@ -863,8 +782,24 @@ fun CardShowcaseScreen(onLockNow: () -> Unit) {
         )
       }
 
+      ColorValueHud(
+        state = colorHud,
+        isPanelOpen = { activeTab == StudioTab.COLORS },
+        overlayOriginInRoot = { overlayOriginInRoot },
+        containerColor = { atmosphere.activeContainer.value },
+        contentColor = { atmosphere.onActiveContainer.value },
+        modifier = Modifier.zIndex(3f),
+      )
+
     }
   }
+}
+
+// On its own, so that switching it on mid-gesture does not rebuild the screen.
+@Composable
+private fun PresetGridBackHandler(isEnabled: () -> Boolean, onBack: suspend (Flow<BackEventCompat>) -> Unit) {
+  val enabled by remember { derivedStateOf { isEnabled() } }
+  PredictiveBackHandler(enabled = enabled, onBack = onBack)
 }
 
 // Just enough shade to lift a light card off the room. Its reach stays inside the gap above the buttons, so they are never
@@ -872,6 +807,8 @@ fun CardShowcaseScreen(onLockNow: () -> Unit) {
 @Composable
 private fun HeroRoomShadow(spec: CardSurfaceSpec, restBounds: () -> Rect, flipDegrees: () -> Float, heroOffset: () -> HandoverPose?, amount: () -> Float) {
   val shade = remember(spec) { lerp(lerp(lerp(spec.color0, spec.color1, 0.5f), spec.color2, 0.33f), Color(0xFF2B2018), 0.62f) }
+  val currentShade by rememberUpdatedState(shade)
+  val blurred = rememberGraphicsLayer()
 
   Spacer(
     Modifier
@@ -896,18 +833,25 @@ private fun HeroRoomShadow(spec: CardSurfaceSpec, restBounds: () -> Rect, flipDe
           }
         }
       }
-      .dropShadow(RoundedCornerShape(22.dp), Shadow(radius = 13.dp, spread = (-1).dp, color = shade.copy(alpha = 0.20f), offset = DpOffset(0.dp, 4.dp))),
+      // Blurred once and then only tinted. Blurring it again for every new card color took longer than a whole frame.
+      .drawWithContent {
+        val room = 32.dp.roundToPx()
+        blurred.record(size = IntSize(size.width.roundToInt() + room * 2, size.height.roundToInt() + room * 2)) {
+          translate(room.toFloat(), room.toFloat()) { this@drawWithContent.drawContent() }
+        }
+        blurred.topLeft = IntOffset(-room, -room)
+        blurred.colorFilter = ColorFilter.tint(currentShade)
+        drawLayer(blurred)
+      }
+      .dropShadow(RoundedCornerShape(22.dp), Shadow(radius = 13.dp, spread = (-1).dp, color = Color.Black.copy(alpha = 0.20f), offset = DpOffset(0.dp, 4.dp))),
   )
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun StudioTopBar(title: String, subtitle: String, networkLabel: String, isNetworkTrayOpen: Boolean, showNetworkToggle: Boolean, showCompactRemix: Boolean, shuffleRotationProvider: () -> Float, atmosphere: AnimatedAtmosphere, onLockNow: () -> Unit, onShuffle: () -> Unit, onToggleNetworkTray: () -> Unit) {
+private fun StudioTopBar(titleProvider: () -> String, subtitleProvider: () -> String, networkLabel: String, isNetworkTrayOpen: Boolean, showNetworkToggle: Boolean, showCompactRemix: Boolean, isAtRest: () -> Boolean, shuffleRotationProvider: () -> Float, atmosphere: AnimatedAtmosphere, onLockNow: () -> Unit, onShuffle: () -> Unit, onToggleNetworkTray: () -> Unit) {
   val lockColors = Modifier.roomControlColors(atmosphere, x = 0.09f) { atmosphere.stageTop.value }
   val networkColors = Modifier.roomControlColors(atmosphere, x = 0.86f) { atmosphere.stageTop.value }
-
-  val topBarSizeSpec = CardNestMotion.defaultSpatial<IntSize>()
-  val topBarFadeSpec = CardNestMotion.fastEffects<Float>()
 
   val chevronRotation by animateFloatAsState(
     targetValue = if (isNetworkTrayOpen) 180f else 0f,
@@ -941,65 +885,30 @@ private fun StudioTopBar(title: String, subtitle: String, networkLabel: String, 
     Row(Modifier.weight(1f), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
       FilledTonalIconButton(onLockNow, iconShapes, lockColors.size(44.dp), colors = iconButtonColors) {
         Icon(
-          painter = painterResource(R.drawable.ic_lock),
+          painter = rememberIcon(R.drawable.ic_lock),
           contentDescription = "Lock vault",
           modifier = Modifier.size(18.dp),
         )
       }
 
-      Column(Modifier.weight(1f)) {
-        // The old line clears before the new one rises in, so two names never overlap.
-        val textTransition: AnimatedContentTransitionScope<String>.() -> ContentTransform = {
-          val enter = fadeIn(tween(190, delayMillis = 70)) + slideInVertically(tween(260, delayMillis = 70, easing = TITLE_EASING)) { it / 4 }
-          val exit = fadeOut(tween(90)) + slideOutVertically(tween(90)) { -it / 8 }
-          (enter togetherWith exit).using(SizeTransform(clip = false))
-        }
-
-        AnimatedContent(title, transitionSpec = textTransition, label = "presetTitle") { label ->
-          Text(
-            text = label,
-            fontFamily = CardFonts.appUi,
-            fontWeight = FontWeight.SemiBold,
-            fontSize = 19.sp,
-            letterSpacing = 0.sp,
-            color = Color.White,
-            modifier = Modifier.roomInk { atmosphere.onStage.value },
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
-        }
-
-        AnimatedContent(subtitle, transitionSpec = textTransition, label = "presetSubtitle") { sub ->
-          Text(
-            text = sub,
-            fontFamily = CardFonts.appUi,
-            fontWeight = FontWeight.Normal,
-            fontSize = 12.5.sp,
-            letterSpacing = 0.005.em,
-            color = Color.White,
-            modifier = Modifier.roomInk { atmosphere.onStageMuted.value },
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-          )
-        }
-      }
+      StudioTitle(titleProvider, subtitleProvider, atmosphere, Modifier.weight(1f))
     }
 
     Spacer(Modifier.width(10.dp))
 
     Row(networkColors, Arrangement.Start, Alignment.CenterVertically) {
-      AnimatedVisibility(showCompactRemix, enter = expandHorizontally(topBarSizeSpec) + fadeIn(topBarFadeSpec), exit = shrinkHorizontally(topBarSizeSpec) + fadeOut(topBarFadeSpec)) {
+      KeptVisibility(showCompactRemix, isAtRest, buildDelayMs = 2_000L, isHorizontal = true) {
         val shuffleModifier = if (showNetworkToggle) Modifier.padding(end = 8.dp).size(44.dp) else Modifier.size(44.dp)
         FilledTonalIconButton(onShuffle, iconShapes, shuffleModifier, colors = iconButtonColors) {
           Icon(
-            painter = painterResource(R.drawable.ic_shuffle),
+            painter = rememberIcon(R.drawable.ic_shuffle),
             contentDescription = "Remix shader",
             modifier = Modifier.size(18.dp).graphicsLayer { rotationZ = shuffleRotationProvider() },
           )
         }
       }
 
-      AnimatedVisibility(showNetworkToggle, enter = expandHorizontally(topBarSizeSpec) + fadeIn(topBarFadeSpec), exit = shrinkHorizontally(topBarSizeSpec) + fadeOut(topBarFadeSpec)) {
+      KeptVisibility(showNetworkToggle, isAtRest, buildDelayMs = 0L, isHorizontal = true) {
         ToggleButton(isNetworkTrayOpen, { onToggleNetworkTray() }, shapes = networkToggleShapes, colors = networkToggleColors, contentPadding = networkPadding) {
           Text(
             text = networkLabel,
@@ -1030,9 +939,61 @@ private fun StudioTopBar(title: String, subtitle: String, networkLabel: String, 
   }
 }
 
+@Composable
+private fun StudioTitle(titleProvider: () -> String, subtitleProvider: () -> String, atmosphere: AnimatedAtmosphere, modifier: Modifier = Modifier) {
+  Column(modifier) {
+    // The old line clears before the new one rises in, so two names never overlap.
+    val textTransition: AnimatedContentTransitionScope<String>.() -> ContentTransform = {
+      val enter = fadeIn(tween(190, delayMillis = 70)) + slideInVertically(tween(260, delayMillis = 70, easing = TITLE_EASING)) { it / 4 }
+      val exit = fadeOut(tween(90)) + slideOutVertically(tween(90)) { -it / 8 }
+      (enter togetherWith exit).using(SizeTransform(clip = false))
+    }
+
+    AnimatedContent(nextFrame(titleProvider()), transitionSpec = textTransition, label = "presetTitle") { label ->
+      Text(
+        text = label,
+        fontFamily = CardFonts.appUi,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 19.sp,
+        letterSpacing = 0.sp,
+        color = Color.White,
+        modifier = Modifier.roomInk { atmosphere.onStage.value },
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
+    }
+
+    AnimatedContent(nextFrame(subtitleProvider()), transitionSpec = textTransition, label = "presetSubtitle") { sub ->
+      Text(
+        text = sub,
+        fontFamily = CardFonts.appUi,
+        fontWeight = FontWeight.Normal,
+        fontSize = 12.5.sp,
+        letterSpacing = 0.005.em,
+        color = Color.White,
+        modifier = Modifier.roomInk { atmosphere.onStageMuted.value },
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
+    }
+  }
+}
+
+// The same value one frame later. A tap has the most to do on its first frame, and nobody can tell when a slow fade starts there.
+@Composable
+private fun <T> nextFrame(value: T): T {
+  val shown = remember { mutableStateOf(value) }
+  LaunchedEffect(value) {
+    if (shown.value == value) return@LaunchedEffect
+    withFrameNanos {}
+    shown.value = value
+  }
+  return shown.value
+}
+
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun NetworkPickerRail(selectedIndex: Int, atmosphere: AnimatedAtmosphere, onSelect: (Int) -> Unit) {
+private fun NetworkPickerRail(selectedIndex: Int, isOpen: Boolean, atmosphere: AnimatedAtmosphere, onSelect: (Int) -> Unit) {
   val toggleColors = ToggleButtonDefaults.colors(
     containerColor = ControlInk.TONAL,
     contentColor = ControlInk.ON_TONAL,
@@ -1048,7 +1009,15 @@ private fun NetworkPickerRail(selectedIndex: Int, atmosphere: AnimatedAtmosphere
 
   val chipPadding = PaddingValues(horizontal = 14.dp, vertical = 7.dp)
 
-  LazyRow(Modifier.fillMaxWidth().roomControlColors(atmosphere) { heroBackdrop(atmosphere) }, contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+  // Opens at its start every time.
+  val listState = rememberLazyListState()
+  LaunchedEffect(isOpen) {
+    if (isOpen) return@LaunchedEffect
+    delay(500L)
+    listState.scrollToItem(0)
+  }
+
+  LazyRow(Modifier.fillMaxWidth().roomControlColors(atmosphere) { heroBackdrop(atmosphere) }, listState, contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
     items(DEMO_NETWORKS.size) { index ->
       val network = DEMO_NETWORKS[index].first
       val checked = index == selectedIndex
@@ -1166,7 +1135,7 @@ private fun HeroActionCluster(isMasked: Boolean, isFlipped: Boolean, shuffleRota
         val flipModifier = Modifier.height(58.dp).animateWidth(flipInteraction).roomControlColors(atmosphere) { heroBackdrop(atmosphere) }.semantics { stateDescription = if (isFlipped) "Showing card back" else "Showing card front" }
         ToggleButton(isFlipped, { onToggleFlip() }, flipModifier, shapes = flipShapes, colors = flipColors, contentPadding = flipPadding, interactionSource = flipInteraction) {
           Icon(
-            painter = painterResource(R.drawable.ic_flip),
+            painter = rememberIcon(R.drawable.ic_flip),
             contentDescription = null,
             modifier = Modifier.size(20.dp).graphicsLayer { rotationZ = flipIconRotation },
           )
@@ -1201,7 +1170,7 @@ private fun HeroActionCluster(isMasked: Boolean, isFlipped: Boolean, shuffleRota
       buttonGroupContent = {
         FilledTonalButton(onShuffle, sideShapes, Modifier.height(54.dp).animateWidth(shuffleInteraction).roomControlColors(atmosphere, x = 0.76f) { heroBackdrop(atmosphere) }, colors = sideColors, contentPadding = sidePadding, interactionSource = shuffleInteraction) {
           Icon(
-            painter = painterResource(R.drawable.ic_shuffle),
+            painter = rememberIcon(R.drawable.ic_shuffle),
             contentDescription = "Remix shader",
             modifier = Modifier.size(18.dp).graphicsLayer { rotationZ = shuffleRotationProvider() },
           )
@@ -1234,11 +1203,9 @@ private fun HeroActionCluster(isMasked: Boolean, isFlipped: Boolean, shuffleRota
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun StudioDock(demoCard: CardRecord, isMasked: Boolean, activeTab: StudioTab, activePresetId: String?, selectedCardSpec: CardSurfaceSpec, isPresetEdited: Boolean, presetExpandProgressProvider: () -> Float, baseTabHeight: Dp, topContentPad: Dp, expandedPresetStageHeight: Dp, expandedPresetPagePos: Animatable<Float, AnimationVector1D>, presetStageBoundsHolder: PresetStageBoundsHolder, openMotionProvider: () -> OpenMotion, activeShader: CardShader, activeFinish: CardFinish, activeRecipe: CardColorRecipe, activeSeed: Float, surfaceSpec: CardSurfaceSpec, tiltProvider: () -> Offset, atmosphere: AnimatedAtmosphere, haptics: CardNestHaptics, onModeBarHeightChange: (Int) -> Unit, onGestureActiveChange: (Boolean) -> Unit, onExpandDragDeltaPx: (Float) -> Unit, onExpandDragEndPx: (Float) -> Unit, onTogglePresetExpand: () -> Unit, onCollapsePresetExpand: () -> Unit, onSelectTab: (StudioTab) -> Unit, onSelectPreset: (CardPreset) -> Unit, onResetPreset: () -> Unit, onSelectShader: (CardShader) -> Unit, onSelectFinish: (CardFinish) -> Unit, onLiveRecipeChange: (CardColorRecipe) -> Unit, onCommitRecipe: (CardColorRecipe, Boolean) -> Unit, onCancelGesture: () -> Unit) {
+private fun StudioDock(demoCard: CardRecord, isMasked: Boolean, activeTab: StudioTab, activePresetId: String?, selectedCardSpec: CardSurfaceSpec, isPresetEdited: Boolean, presetExpandProgressProvider: () -> Float, baseTabHeight: () -> Dp, topContentPad: () -> Dp, stageWidth: Dp, isAtRest: () -> Boolean, expandedPresetStageHeight: Dp, expandedPresetPagePos: Animatable<Float, AnimationVector1D>, presetStageBoundsHolder: PresetStageBoundsHolder, openMotionProvider: () -> OpenMotion, activeShader: CardShader, activeFinish: CardFinish, activeRecipe: CardColorRecipe, activeSeed: Float, surfaceSpec: CardSurfaceSpec, tiltProvider: () -> Offset, colorHud: ColorHudState, atmosphere: AnimatedAtmosphere, haptics: CardNestHaptics, onModeBarHeightChange: (Int) -> Unit, onGestureActiveChange: (Boolean) -> Unit, onExpandDragDeltaPx: (Float) -> Unit, onExpandDragEndPx: (Float) -> Unit, onTogglePresetExpand: () -> Unit, onCollapsePresetExpand: () -> Unit, onSelectTab: (StudioTab) -> Unit, onSelectPreset: (CardPreset) -> Unit, onResetPreset: () -> Unit, onSelectShader: (CardShader) -> Unit, onSelectFinish: (CardFinish) -> Unit, onLiveRecipeChange: (CardColorRecipe) -> Unit, onCommitRecipe: (CardColorRecipe, Boolean) -> Unit, onCancelGesture: () -> Unit) {
   val dockShape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)
 
-  val tabSlideSpec = CardNestMotion.defaultSpatial<IntOffset>()
-  val tabFadeSpec = CardNestMotion.fastEffects<Float>()
   val viewConfig = LocalViewConfiguration.current
   val density = LocalDensity.current
   val dirSign = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1f else 1f
@@ -1256,7 +1223,7 @@ private fun StudioDock(demoCard: CardRecord, isMasked: Boolean, activeTab: Studi
     .layout { measurable, constraints ->
       val p = presetExpandProgressProvider().coerceIn(0f, 1f)
       val extraExpandPx = (expandedPresetStageHeight - 166.dp).toPx() * p
-      val targetH = (baseTabHeight.toPx() + extraExpandPx).roundToInt().coerceAtLeast(1)
+      val targetH = (baseTabHeight().toPx() + extraExpandPx).roundToInt().coerceAtLeast(1)
       val childConstraints = constraints.copy(minHeight = targetH, maxHeight = targetH)
       val placeable = measurable.measure(childConstraints)
       layout(placeable.width, targetH) {
@@ -1358,7 +1325,13 @@ private fun StudioDock(demoCard: CardRecord, isMasked: Boolean, activeTab: Studi
         }
         .then(dockChromeVerticalDragModifier),
     ) {
-      Column(Modifier.fillMaxWidth().padding(top = topContentPad, bottom = 14.dp)) {
+      Column(
+        Modifier.fillMaxWidth().padding(bottom = 14.dp).layout { measurable, constraints ->
+          val top = topContentPad().roundToPx()
+          val placeable = measurable.measure(constraints.offset(vertical = -top))
+          layout(placeable.width, placeable.height + top) { placeable.place(0, top) }
+        },
+      ) {
         Box(Modifier.fillMaxWidth().onSizeChanged { onModeBarHeightChange(it.height) }) {
           StudioModeButtonGroup(
             activeTab = activeTab,
@@ -1369,29 +1342,24 @@ private fun StudioDock(demoCard: CardRecord, isMasked: Boolean, activeTab: Studi
 
         Spacer(Modifier.height(14.dp))
 
-        val tabTransition: AnimatedContentTransitionScope<StudioTab>.() -> ContentTransform = {
-          val leavingExpandedPresets = initialState == StudioTab.PRESETS && presetExpandProgressProvider() > 0.05f
-          val contentTransform = if (leavingExpandedPresets) {
-            fadeIn(tween(150)) togetherWith fadeOut(tween(90))
-          } else {
-            val forward = targetState.ordinal >= initialState.ordinal
-            val sign = if (forward) 1 else -1
-            (slideInHorizontally(tabSlideSpec) { sign * it / 8 } + fadeIn(tabFadeSpec)) togetherWith
-              (slideOutHorizontally(tabSlideSpec) { -sign * it / 8 } + fadeOut(tabFadeSpec))
-          }
-          // Disable AnimatedContent's default SizeTransform so it never fights dynamicStageHeightModifier or centers oversized children over the tabs!
-          contentTransform.using(null)
-        }
-
-        AnimatedContent(activeTab, dynamicStageHeightModifier, tabTransition, label = "studioDockStage") { tab ->
+        StudioTabStage(
+          tabs = StudioTab.entries,
+          activeTab = activeTab,
+          // Leaving an open gallery, the sideways slide would fight the closing one.
+          fadesOnly = { leaving -> leaving == StudioTab.PRESETS && presetExpandProgressProvider() > 0.05f },
+          isAtRest = isAtRest,
+          modifier = dynamicStageHeightModifier,
+        ) { tab, isActive ->
           when (tab) {
             StudioTab.PRESETS -> PresetStudioStage(
               demoCard = demoCard,
               isMasked = isMasked,
+              isActive = isActive,
               selectedPresetId = activePresetId,
               selectedSpec = selectedCardSpec,
               isEdited = isPresetEdited,
               expandProgressProvider = presetExpandProgressProvider,
+              stageWidthDp = stageWidth.value.coerceAtLeast(320f),
               expandedStageHeightDp = expandedPresetStageHeight.value,
               expandedPagePos = expandedPresetPagePos,
               stageBoundsHolder = presetStageBoundsHolder,
@@ -1419,12 +1387,13 @@ private fun StudioDock(demoCard: CardRecord, isMasked: Boolean, activeTab: Studi
                   .graphicsLayer { alpha = 1f - (presetExpandProgressProvider() / 0.35f).coerceIn(0f, 1f) },
               ) {
                 ShaderVisualRail(
-                  selectedShader = activeShader,
-                  activeRecipe = activeRecipe,
-                  seed = activeSeed,
-                  useDarkInk = surfaceSpec.useDarkInk,
+                  selectedShader = heldWhileHidden(isActive) { activeShader },
+                  activeRecipe = heldWhileHidden(isActive) { activeRecipe },
+                  seed = heldWhileHidden(isActive) { activeSeed },
+                  useDarkInk = heldWhileHidden(isActive) { surfaceSpec.useDarkInk },
                   atmosphere = atmosphere,
                   haptics = haptics,
+                  isActive = isActive,
                   onSelect = onSelectShader,
                 )
               }
@@ -1438,10 +1407,11 @@ private fun StudioDock(demoCard: CardRecord, isMasked: Boolean, activeTab: Studi
                   .graphicsLayer { alpha = 1f - (presetExpandProgressProvider() / 0.35f).coerceIn(0f, 1f) },
               ) {
                 FinishTactileRuler(
-                  selectedFinish = activeFinish,
-                  baseSpec = surfaceSpec,
+                  selectedFinish = heldWhileHidden(isActive, catchUpDelayMs = 800L) { activeFinish },
+                  baseSpec = heldWhileHidden(isActive, catchUpDelayMs = 800L) { surfaceSpec },
                   atmosphere = atmosphere,
                   haptics = haptics,
+                  isActive = isActive,
                   onSelect = onSelectFinish,
                 )
               }
@@ -1455,12 +1425,14 @@ private fun StudioDock(demoCard: CardRecord, isMasked: Boolean, activeTab: Studi
                   .graphicsLayer { alpha = 1f - (presetExpandProgressProvider() / 0.35f).coerceIn(0f, 1f) },
               ) {
                 MoodPadInstrument(
-                  recipe = activeRecipe,
-                  tonalContainer = atmosphere.tonalContainer.value,
-                  onTonalContainer = atmosphere.onTonalContainer.value,
-                  activeContainer = atmosphere.activeContainer.value,
-                  onActiveContainer = atmosphere.onActiveContainer.value,
-                  onStage = atmosphere.onStage.value,
+                  recipe = heldWhileHidden(isActive, catchUpDelayMs = 950L) { activeRecipe },
+                  isActive = isActive,
+                  tonalContainer = { atmosphere.tonalContainer.value },
+                  onTonalContainer = { atmosphere.onTonalContainer.value },
+                  activeContainer = { atmosphere.activeContainer.value },
+                  onStage = { atmosphere.onStage.value },
+                  buttonColors = remember(atmosphere) { Modifier.roomControlColors(atmosphere) { atmosphere.dockSurface.value } },
+                  hud = colorHud,
                   onLiveRecipeChange = onLiveRecipeChange,
                   onCommitRecipe = onCommitRecipe,
                   onCancelGesture = onCancelGesture,
@@ -1609,7 +1581,7 @@ private fun StudioModeButtonGroup(activeTab: StudioTab, atmosphere: AnimatedAtmo
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun ShaderVisualRail(selectedShader: CardShader, activeRecipe: CardColorRecipe, seed: Float, useDarkInk: Boolean, atmosphere: AnimatedAtmosphere, haptics: CardNestHaptics, onSelect: (CardShader) -> Unit) {
+private fun ShaderVisualRail(selectedShader: CardShader, activeRecipe: CardColorRecipe, seed: Float, useDarkInk: Boolean, atmosphere: AnimatedAtmosphere, haptics: CardNestHaptics, isActive: Boolean, onSelect: (CardShader) -> Unit) {
   val shaders = CardShader.entries
   val specs = remember(activeRecipe, seed) {
     shaders.map { shader ->
@@ -1638,13 +1610,14 @@ private fun ShaderVisualRail(selectedShader: CardShader, activeRecipe: CardColor
     restingTilt = Offset(0.08f, -0.06f),
     magnify = 0.45f,
     semanticCategory = "Card shader",
+    isActive = isActive,
     onSelect = onSelect,
   )
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun FinishTactileRuler(selectedFinish: CardFinish, baseSpec: CardSurfaceSpec, atmosphere: AnimatedAtmosphere, haptics: CardNestHaptics, onSelect: (CardFinish) -> Unit) {
+private fun FinishTactileRuler(selectedFinish: CardFinish, baseSpec: CardSurfaceSpec, atmosphere: AnimatedAtmosphere, haptics: CardNestHaptics, isActive: Boolean, onSelect: (CardFinish) -> Unit) {
   val finishes = CardFinish.entries
   val specs = remember(baseSpec.shader, baseSpec.color0, baseSpec.color1, baseSpec.color2, baseSpec.color3, baseSpec.colorCount, baseSpec.seed, baseSpec.grain) {
     finishes.map { finish -> baseSpec.copy(finish = finish) }
@@ -1662,13 +1635,14 @@ private fun FinishTactileRuler(selectedFinish: CardFinish, baseSpec: CardSurface
     restingTilt = Offset.Zero,
     magnify = 1f,
     semanticCategory = "Card finish",
+    isActive = isActive,
     onSelect = onSelect,
   )
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun <T> CalibratedSpecimenRuler(items: List<T>, selectedItem: T, specimenSpecs: List<CardSurfaceSpec>, labelOf: (T) -> String, selectedPolygon: RoundedPolygon, useDarkInk: Boolean, atmosphere: AnimatedAtmosphere, haptics: CardNestHaptics, restingTilt: Offset, magnify: Float, semanticCategory: String, onSelect: (T) -> Unit) {
+private fun <T> CalibratedSpecimenRuler(items: List<T>, selectedItem: T, specimenSpecs: List<CardSurfaceSpec>, labelOf: (T) -> String, selectedPolygon: RoundedPolygon, useDarkInk: Boolean, atmosphere: AnimatedAtmosphere, haptics: CardNestHaptics, restingTilt: Offset, magnify: Float, semanticCategory: String, isActive: Boolean, onSelect: (T) -> Unit) {
   val scope = rememberCoroutineScope()
   val density = LocalDensity.current
   val dirSign = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1f else 1f
@@ -1677,9 +1651,8 @@ private fun <T> CalibratedSpecimenRuler(items: List<T>, selectedItem: T, specime
   val morph = remember(selectedPolygon) { Morph(MaterialShapes.Square, selectedPolygon) }
   val restingShape = remember(morph) { MorphPolygonShape(morph, 0f) }
 
-  val onStage = atmosphere.onStage.value
-  val onStageMuted = atmosphere.onStageMuted.value
-  val themedAccent = deriveThemedSelectionAccent(atmosphere.stageGlow.value, useDarkInk)
+  // Read only while drawing, so a changing room redraws the ruler without rebuilding it.
+  val accentState = remember(atmosphere, useDarkInk) { derivedStateOf { deriveThemedSelectionAccent(atmosphere.stageGlow.value, useDarkInk) } }
   val restingHairline = if (useDarkInk) Color.Black.copy(alpha = 0.07f) else Color.White.copy(alpha = 0.10f)
   val activeBorderWidth = 1.5.dp
 
@@ -1690,12 +1663,14 @@ private fun <T> CalibratedSpecimenRuler(items: List<T>, selectedItem: T, specime
   val scrollIndex = remember(items.size) { Animatable(items.indexOf(selectedItem).coerceAtLeast(0).toFloat()) }
   val isDragging = remember { mutableStateOf(false) }
 
+  val arrival = rememberTabArrival(isActive)
   LaunchedEffect(selectedItem) {
     val target = items.indexOf(selectedItem).coerceAtLeast(0).toFloat()
     if (!isDragging.value && abs(scrollIndex.targetValue - target) > 0.01f) {
-      scrollIndex.animateTo(target, snapSpec)
+      if (isActive && !arrival.isArriving) scrollIndex.animateTo(target, snapSpec) else scrollIndex.snapTo(target)
     }
   }
+  LaunchedEffect(arrival) { arrival.isArriving = false }
 
   val majorStepPx = with(density) { 98.dp.toPx() }
   val fadeWidthPx = with(density) { 44.dp.toPx() }
@@ -1906,7 +1881,7 @@ private fun <T> CalibratedSpecimenRuler(items: List<T>, selectedItem: T, specime
                   val easedProx = prox * prox * (3f - 2f * prox)
                   val bezelRotation = -offsetIndex * dirSign * prox * 26f
                   val strokePx = lerpDp(0.75.dp, activeBorderWidth, easedProx).toPx()
-                  val strokeColor = lerp(restingHairline, themedAccent, easedProx)
+                  val strokeColor = lerp(restingHairline, accentState.value, easedProx)
                   borderPath.rewind()
                   morph.toPath(easedProx, borderPath)
                   borderMatrix.reset()
@@ -1927,6 +1902,9 @@ private fun <T> CalibratedSpecimenRuler(items: List<T>, selectedItem: T, specime
       Spacer(Modifier.height(8.dp))
 
       Canvas(Modifier.fillMaxWidth().height(48.dp)) {
+        val onStage = atmosphere.onStage.value
+        val onStageMuted = atmosphere.onStageMuted.value
+        val themedAccent = accentState.value
         val centerX = size.width * 0.5f
         val currentPos = scrollIndex.value
         val tickCenterY = 9.dp.toPx()
@@ -1998,7 +1976,7 @@ private fun <T> CalibratedSpecimenRuler(items: List<T>, selectedItem: T, specime
       val tickCenterY = 9.dp.toPx()
       val needleHalfH = 7.5.dp.toPx()
       drawLine(
-        color = themedAccent,
+        color = accentState.value,
         start = Offset(centerX, tickCenterY - needleHalfH),
         end = Offset(centerX, tickCenterY + needleHalfH),
         strokeWidth = 2.dp.toPx(),

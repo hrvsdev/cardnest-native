@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <application>
+    <!-- Lets performance tools look inside a debug build that otherwise runs like a release one. -->
+    <profileable android:shell="true" />
+  </application>
+</manifest>

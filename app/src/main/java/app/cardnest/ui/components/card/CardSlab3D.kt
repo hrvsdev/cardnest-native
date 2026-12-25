@@ -391,7 +391,7 @@ internal object CardSlabProjection {
 }
 
 @Language("AGSL")
-private const val CARD_SLAB_EDGE_AGSL = """
+internal const val CARD_SLAB_EDGE_AGSL = """
 uniform float2 uSize;
 uniform float2 uTilt;
 uniform float uRotYRad;

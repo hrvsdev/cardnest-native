@@ -7,7 +7,7 @@ Product north star for CardNest v2. Remove a feature's bullets once it ships so 
 ## Now: Card Studio
 
 - **v1 theme mapping**: Point each v1 card theme at its nearest preset when importing, including the dropped Green, Teal, Cyan, Purple, Fuchsia, and Rose.
-- **Performance**: Fast cold start and a steady 120 fps across Card Studio, right after opening the app.
+- **Performance**: The app is ready about 0.23 s after launch, but Android's splash fade keeps it covered until about 0.7 s after the tap. Card Studio holds 120 fps apart from about 0.2% single late frames. Still open: the splash fade, those last frames, and the first open after a shader change, which takes about 0.55 s. Debug builds run at near release speed because the debugger is off; add `-Pdebuggable` to attach one.
 - **App-wide text & numeral transitions**: Replace clunky text swaps across the app (shader/finish/preset titles, masked-to-revealed card digits, CVV/PIN reveals, action labels) with fluid, calm transitions without bounce or clipping.
 - **Multi-color stop bar**: Support intentional multi-color card combinations cleanly inside the Colors workspace. Free color choices also need the room colors to cope with exact opposites, where the blended hue flips, and with a gray accent beside a bright body, where the top buttons fade into the room.
 
