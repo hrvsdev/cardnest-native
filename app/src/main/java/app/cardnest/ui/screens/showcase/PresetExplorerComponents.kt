@@ -64,6 +64,9 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.CompositingStrategy as LayerCompositingStrategy
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.shadow.Shadow
@@ -95,6 +98,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.IntSize
@@ -106,14 +110,15 @@ import androidx.compose.ui.zIndex
 import app.cardnest.domain.model.CardRecord
 import app.cardnest.ui.components.card.CardColorRecipe
 import app.cardnest.ui.components.card.CardFrontFaceThumbnail
+import app.cardnest.ui.components.card.CardPalette
 import app.cardnest.ui.components.card.CardPreset
 import app.cardnest.ui.components.card.CardPresets
 import app.cardnest.ui.components.card.CardSurfaceSpec
 import app.cardnest.ui.components.card.EngravingMask
 import app.cardnest.ui.components.card.PresetCollection
-import app.cardnest.ui.components.card.engravedMark
+import app.cardnest.ui.components.card.drawEngravedMark
+import app.cardnest.ui.components.card.drawStaticCardSlab
 import app.cardnest.ui.components.card.forgetEngravingMask
-import app.cardnest.ui.components.card.staticCardShaderSurface
 import app.cardnest.ui.motion.CardNestHaptics
 import app.cardnest.ui.theme.CardFonts
 import kotlin.math.abs
@@ -962,6 +967,10 @@ internal fun PresetStudioStage(
   val isExpanded by remember { derivedStateOf { expandProgressProvider() >= 0.5f } }
   val isMorphing by remember { derivedStateOf { expandProgressProvider().let { it > 0.001f && it < 0.9995f } } }
   val isMorphingOrExpanded by remember { derivedStateOf { expandProgressProvider() > 0.001f } }
+  val isExpandUnderFull by remember { derivedStateOf { expandProgressProvider() < 0.999f } }
+  val isPageSettled by remember {
+    derivedStateOf { expandProgressProvider() >= 0.9995f && abs(expandedPagePos.value - expandedPagePos.value.roundToInt()) < 0.001f }
+  }
 
   val scrollIndex = remember { Animatable(selectedIdx.toFloat()) }
   val holdFoldProgress = remember { Animatable(0f) }
@@ -971,6 +980,8 @@ internal fun PresetStudioStage(
   val familyFronts = remember(spans) { StackedDeckMath.defaultFamilyFronts(spans, selectedIdx) }
   val familyFrontsRev = remember { mutableIntStateOf(0) }
   val isHoldFolded = remember { mutableStateOf(false) }
+  val isHoldFoldActive by remember { derivedStateOf { isHoldFolded.value || holdFoldProgress.value > 0.01f } }
+  val holdFoldCenterFamily by remember(spans) { derivedStateOf { holdFoldPos.value.roundToInt().coerceIn(0, spans.lastIndex) } }
   val holdFoldSettleJob = remember { mutableStateOf<Job?>(null) }
 
   fun syncOpenFamilyFronts(u: Float) {
@@ -1045,35 +1056,36 @@ internal fun PresetStudioStage(
   }
 
   val builtCards = remember(presets) { mutableStateSetOf<Int>() }
+  val isPageCentered by remember {
+    derivedStateOf { abs(expandedPagePos.value - expandedPagePos.value.roundToInt()) < 0.01f }
+  }
   val cardsInView by remember(presets, spans) {
     derivedStateOf {
-      val p = expandProgressProvider()
-      val foldP = holdFoldProgress.value
       val set = LinkedHashSet<Int>(28)
+      val centerFam = expandedPagePos.value.roundToInt().coerceIn(0, spans.lastIndex)
       if (isFoldingPage) {
         familyFrontsRev.intValue
         for (f in spans.indices) {
           val s = spans[f]
           // They fly in from far outside the screen, so they can join a few cards per frame instead of all on the first.
-          val distance = abs(f - expandedPagePos.value.roundToInt())
+          val distance = abs(f - centerFam)
           if (distance > 1 && overviewProgress.value < 0.018f * distance && builtCards.size == presets.size) continue
           for (i in s.startIdx..s.endIdx) if (StackedDeckMath.foldedStackDepth(s, familyFronts[f], i) <= 2) set.add(i)
         }
       }
-      if (p > 0.001f) {
-        val centerFam = expandedPagePos.value.roundToInt().coerceIn(0, spans.lastIndex)
+      if (isMorphingOrExpanded) {
         // While folding, the other families show only the top of their decks, which are in already. While the grid opens or
         // closes, the neighbouring pages are off screen.
-        val reach = if (isFoldingPage || (p < 0.9995f && abs(expandedPagePos.value - centerFam) < 0.01f)) 0 else 1
+        val reach = if (isFoldingPage || (isMorphing && isPageCentered)) 0 else 1
         for (f in (centerFam - reach).coerceAtLeast(0)..(centerFam + reach).coerceAtMost(spans.lastIndex)) {
           for (i in spans[f].startIdx..spans[f].endIdx) set.add(i)
         }
       }
-      if (p < 0.999f) {
+      if (isExpandUnderFull) {
         // familyFronts is a plain array, so reading this is what makes the list follow it.
         familyFrontsRev.intValue
-        if (foldP > 0.01f) {
-          val foldFam = holdFoldPos.value.roundToInt().coerceIn(0, spans.lastIndex)
+        if (isHoldFoldActive) {
+          val foldFam = holdFoldCenterFamily
           for (f in (foldFam - 3).coerceAtLeast(0)..(foldFam + 3).coerceAtMost(spans.lastIndex)) {
             val s = spans[f]
             val front = familyFronts[f].coerceIn(s.startIdx, s.endIdx)
@@ -1106,9 +1118,15 @@ internal fun PresetStudioStage(
   // Building a card is the slow part, and a fast swipe used to build a row of them mid-flight. Built cards are kept and
   // simply not placed when out of view, and the rest are built one at a time while nothing moves.
   LaunchedEffect(presets) {
+    val visibleFlags = BooleanArray(presets.size)
     snapshotFlow { cardsInView }.collect { inView ->
       builtCards.addAll(inView)
-      for (i in cardVisibility.indices) cardVisibility[i].value = i in inView
+      visibleFlags.fill(false)
+      for (idx in inView) visibleFlags[idx] = true
+      for (i in cardVisibility.indices) {
+        val next = visibleFlags[i]
+        if (cardVisibility[i].value != next) cardVisibility[i].value = next
+      }
     }
   }
   LaunchedEffect(presets) {
@@ -2256,7 +2274,7 @@ internal fun PresetStudioStage(
         isInView = { i -> cardVisibility[i].value },
         pressScale = { i -> pressScales[i].value },
         printMask = { currentPrintMask },
-        isPageSettled = { expandProgressProvider() >= 0.9995f && abs(expandedPagePos.value - expandedPagePos.value.roundToInt()) < 0.001f },
+        isPageSettled = { isPageSettled },
         areNamesShown = { areNamesShown },
         isOnOpenPage = { family -> family == expandedCenterFamily },
         deckPress = { pose ->
@@ -2289,29 +2307,36 @@ internal fun PresetStudioStage(
           } else if (isDealingSelected && onOpenPage) {
             // A card that fades into the dock lies under the solid ones.
             if (openMotionProvider() == OpenMotion.COVER) 130f else 1f
+          } else if (isMorphingOrExpanded && fIdx != StackedDeckMath.familyIndexForPreset(spans, currentSelectedIdx) && (isExpanded || onOpenPage)) {
+            // This page closes into a deck, so it is in the deck's order from the start, while no two cards touch.
+            familyFrontsRev.intValue
+            (if (onOpenPage) 60f else 40f) - StackedDeckMath.foldedStackDepth(span, familyFronts[fIdx], i)
           } else if (isExpanded) {
             if (onOpenPage) 60f + row * 2f else 40f + row * 2f
           } else {
             // The fronts live in a plain array, so read its revision to be told when they change.
             familyFrontsRev.intValue
             val stableDepth = StackedDeckMath.foldedStackDepth(span, familyFronts[fIdx], i)
-            val centerFam = if (isHoldFolded.value || holdFoldProgress.value > 0.01f) {
-              holdFoldPos.value.roundToInt().coerceIn(0, spans.lastIndex)
+            val centerFam = if (isHoldFoldActive) {
+              holdFoldCenterFamily
             } else {
               StackedDeckMath.familyIndexForPreset(spans, compactCenterIdx)
             }
             when {
-              isMorphingOrExpanded && onOpenPage && fIdx != StackedDeckMath.familyIndexForPreset(spans, currentSelectedIdx) -> 60f - stableDepth
               isMorphingOrExpanded && onOpenPage -> 60f + row * 4f
-              !isHoldFolded.value && holdFoldProgress.value <= 0.001f && i == compactCenterIdx -> 120f
+              !isHoldFoldActive && i == compactCenterIdx -> 120f
               else -> 80f - abs(fIdx - centerFam) * 12f - stableDepth.toFloat()
             }
           }
         },
       )
     }
+    DisposableEffect(printMask, cellScene) {
+      onDispose { cellScene.forgetPrints() }
+    }
 
-    fun deckFadeStrength(): Float = (1f - expandProgressProvider() * 1.6f).coerceIn(0f, 1f)
+    // End edge fade early while opening so HWUI stops reallocating the full-width offscreen buffer at every height step.
+    fun deckFadeStrength(): Float = (1f - expandProgressProvider() / 0.16f).coerceIn(0f, 1f)
     val deckEdgeFadeModifier = Modifier
       .fillMaxSize()
       .graphicsLayer {
@@ -2376,21 +2401,15 @@ internal fun PresetStudioStage(
         contentAlignment = Alignment.BottomCenter,
       ) {
         Box(deckEdgeFadeModifier, contentAlignment = Alignment.BottomCenter) {
-          // Once every card is built, scrolling only places them and this never runs again.
-          val inView = if (builtCards.size < presets.size) cardsInView else emptyList()
-          for (i in presets.indices) {
-            if (i !in builtCards && i !in inView) continue
-            key(presets[i].id) {
-              PresetGalleryCell(
-                scene = cellScene,
-                index = i,
-                preset = presets[i],
-                span = spans[StackedDeckMath.familyIndexForPreset(spans, i)],
-                isSelected = i == selectedIdx,
-                editedSpec = if (i == selectedIdx) selectedSpec else null,
-              )
-            }
-          }
+          PresetGalleryCardField(
+            presets = presets,
+            spans = spans,
+            builtCards = builtCards,
+            cardsInViewProvider = { cardsInView },
+            cellScene = cellScene,
+            selectedIdx = selectedIdx,
+            selectedSpec = selectedSpec,
+          )
         }
       }
 
@@ -2608,124 +2627,326 @@ private class GalleryCellScene(
   val zIndex: (Int) -> Float,
 ) {
   val shape = RoundedCornerShape(cornerRadius)
+
+  // Cards whose saved picture has a card's print in it, so all of them can drop it when it changes, on screen or not.
+  val printedFaces = LinkedHashSet<CachedCardFace>()
+
+  fun forgetPrints() {
+    printedFaces.forEach { it.forget() }
+    printedFaces.clear()
+  }
+}
+
+@Composable
+private fun PresetGalleryCardField(
+  presets: List<CardPreset>,
+  spans: List<FamilySpan>,
+  builtCards: MutableSet<Int>,
+  cardsInViewProvider: () -> List<Int>,
+  cellScene: GalleryCellScene,
+  selectedIdx: Int,
+  selectedSpec: CardSurfaceSpec?,
+) {
+  // Isolated non-inline scope so background card pre-building does not recompose all of PresetStudioStage.
+  val inView = if (builtCards.size < presets.size) cardsInViewProvider() else emptyList()
+  for (i in presets.indices) {
+    if (i !in builtCards && i !in inView) continue
+    key(presets[i].id) {
+      PresetGalleryCell(
+        scene = cellScene,
+        index = i,
+        preset = presets[i],
+        span = spans[StackedDeckMath.familyIndexForPreset(spans, i)],
+        isSelected = i == selectedIdx,
+        editedSpec = if (i == selectedIdx) selectedSpec else null,
+      )
+    }
+  }
+}
+
+private data class CardDrawLook(
+  val focusProx: Float,
+  val familyIdx: Int,
+  val scale: Float,
+  val recessAlphaFactor: Float,
+  val fade: Float,
+  val backCardShade: Float,
+  val shadow: Float,
+  val visible: Boolean,
+  val isInReach: Boolean,
+)
+
+private class CachedCardFace(val layer: GraphicsLayer) {
+  var valid = false
+  var spec: CardSurfaceSpec? = null
+  var widthPx = 0
+  var heightPx = 0
+  var qTiltX = 0
+  var qTiltY = 0
+  var qPxScale = 0
+  var qRecessAlpha = 0
+  var recessColorArgb = 0
+  var qBackShade = 0
+  var nameMask: EngravingMask? = null
+  var qNameAmount = 0
+  var printMask: EngravingMask? = null
+  var qPrintAmount = 0
+
+  fun matchesOrUpdate(
+    spec: CardSurfaceSpec,
+    widthPx: Int,
+    heightPx: Int,
+    qTiltX: Int,
+    qTiltY: Int,
+    qPxScale: Int,
+    qRecessAlpha: Int,
+    recessColorArgb: Int,
+    qBackShade: Int,
+    nameMask: EngravingMask?,
+    qNameAmount: Int,
+    printMask: EngravingMask?,
+    qPrintAmount: Int,
+  ): Boolean {
+    if (
+      valid &&
+      this.spec == spec &&
+      this.widthPx == widthPx &&
+      this.heightPx == heightPx &&
+      this.qTiltX == qTiltX &&
+      this.qTiltY == qTiltY &&
+      this.qPxScale == qPxScale &&
+      this.qRecessAlpha == qRecessAlpha &&
+      this.recessColorArgb == recessColorArgb &&
+      this.qBackShade == qBackShade &&
+      this.nameMask === nameMask &&
+      this.qNameAmount == qNameAmount &&
+      this.printMask === printMask &&
+      this.qPrintAmount == qPrintAmount
+    ) {
+      return true
+    }
+    this.valid = true
+    this.spec = spec
+    this.widthPx = widthPx
+    this.heightPx = heightPx
+    this.qTiltX = qTiltX
+    this.qTiltY = qTiltY
+    this.qPxScale = qPxScale
+    this.qRecessAlpha = qRecessAlpha
+    this.recessColorArgb = recessColorArgb
+    this.qBackShade = qBackShade
+    this.nameMask = nameMask
+    this.qNameAmount = qNameAmount
+    this.printMask = printMask
+    this.qPrintAmount = qPrintAmount
+    return false
+  }
+
+  fun forget() {
+    valid = false
+    printMask = null
+    if (!layer.isReleased) layer.record(Density(1f), LayoutDirection.Ltr, IntSize(1, 1)) {}
+  }
 }
 
 @Composable
 private fun PresetGalleryCell(scene: GalleryCellScene, index: Int, preset: CardPreset, span: FamilySpan, isSelected: Boolean, editedSpec: CardSurfaceSpec?) {
   val presetSpec = remember(preset.id) { CardPresets.fromPreset(preset) }
   val spec = editedSpec ?: presetSpec
+  val palette = remember(spec) { CardPalette.of(spec) }
   val localIdx = (index - span.startIdx).coerceIn(0, 7)
 
   // 0 = plain card with its name, 1 = printed card. One value drives both, so a change of mind reverses cleanly.
   val selection = remember { Animatable(if (isSelected) 1f else 0f) }
   fun pose(): GalleryCardPose = scene.poses.value[index]
 
+  // Only surface-relevant properties invalidate draw recording; pure x/y sideways movement only updates graphicsLayer.
+  val drawLook = remember(scene, index) {
+    val reachDp = (scene.geometry.pagePitchDp + scene.geometry.cardWidthDp) * 0.5f
+    derivedStateOf {
+      val p = scene.poses.value[index]
+      CardDrawLook(
+        focusProx = p.focusProx,
+        familyIdx = p.familyIdx,
+        scale = p.scale,
+        recessAlphaFactor = p.recessAlphaFactor,
+        fade = p.fade,
+        backCardShade = p.backCardShade,
+        shadow = p.shadow,
+        visible = p.visible,
+        isInReach = abs(p.xDp) <= reachDp,
+      )
+    }
+  }
+
   LaunchedEffect(isSelected) {
     selection.animateTo(if (isSelected) 1f else 0f, tween(260, easing = LinearEasing))
   }
 
-  val tiltProvider: () -> Offset = remember(scene, localIdx) {
-    { StackedDeckMath.cardTilt(scene.tilt(), localIdx, pose().focusProx, scene.expandProgress().coerceIn(0f, 1f), scene.isOnOpenPage(pose().familyIdx)) }
-  }
-  val pxScaleProvider: () -> Float = remember(scene) { { pose().scale * scene.pressScale(index) } }
-
-  // Zero for every card on the open page, so those skip the room light and are not redrawn while it changes.
-  val recessAlphaProvider: () -> Float = remember(scene, spec) {
-    {
-      val resting = if (pose().recessAlphaFactor > 0f) pose().recessAlphaFactor * (0.22f - 0.06f * scene.lightMix()) else 0f
-      if (pose().fade > 0f) maxOf(resting, pose().fade * (1f - OpeningMath.traceShare(spec, scene.dockSurface()))) else resting
-    }
-  }
-  val backShadeProvider: () -> Float = remember(scene) {
-    { if (pose().backCardShade > 0f) pose().backCardShade * (1f - 0.45f * scene.lightMix()) else 0f }
-  }
-
-  // Engraving costs far more to draw than a plain card, so only a card that is on screen with something written on it does it.
-  // Mid-fold every family is on screen at once, so there only the open page keeps its names.
-  val engravingProvider: () -> Float = remember(scene, index) {
-    {
-      val reachDp = (scene.geometry.pagePitchDp + scene.geometry.cardWidthDp) * 0.5f
-      val q = scene.overview()
-      scene.openingPrint(index) ?: when {
-        !pose().visible || abs(pose().xDp) > reachDp -> 0f
-        q > 0.001f && q < 0.5f && !scene.isOnOpenPage(pose().familyIdx) -> 0f
-        q < 0.5f -> gridReveal(scene.expandProgress()) * pageDetail(q)
-        else -> 0f
-      }
-    }
-  }
-
+  val density = LocalDensity.current
+  val layoutDirection = LocalLayoutDirection.current
   val nameMask = rememberNameMask(preset.name, spec.useDarkInk, scene)
   val familyIdx = remember(scene, index) { Snapshot.withoutReadObservation { pose().familyIdx } }
 
-  @Composable
-  fun Modifier.engraving(mask: () -> EngravingMask?, share: () -> Float): Modifier = engravedMark(
-    mask = mask,
-    spec = spec,
-    tiltProvider = tiltProvider,
-    cornerRadius = scene.cornerRadius,
-    pxScaleProvider = pxScaleProvider,
-    amountProvider = { share().let { if (it <= 0.001f) 0f else it * engravingProvider() * detailAlpha(scene.overview()) } },
-    recessAlphaProvider = recessAlphaProvider,
-    recessColorProvider = { scene.dockSurface() },
-    backShadeProvider = backShadeProvider,
-  )
+  // Full-fidelity offscreen texture cache: runs the exact AGSL surface + engraving shaders only when surface inputs move,
+  // then blits a single cached Vulkan texture during swipes, folds, and settles.
+  val surfaceLayer = rememberGraphicsLayer().apply {
+    compositingStrategy = LayerCompositingStrategy.Offscreen
+  }
+  val cachedFace = remember(surfaceLayer) { CachedCardFace(surfaceLayer) }
+  DisposableEffect(scene, cachedFace) {
+    onDispose { scene.printedFaces.remove(cachedFace) }
+  }
 
   Box(
     Modifier
       .bottomAnchoredSize(scene.geometry.cardWidthDp.dp, scene.geometry.cardHeightDp.dp, isPlaced = { scene.isInView(index) }) { scene.zIndex(index) }
       .graphicsLayer {
-        val press = scene.deckPress(pose())
-        val pressX = when (pose().stackDepth) {
-          1 -> 3.2f * pose().sideSign * press
-          2 -> -2.8f * pose().sideSign * press
+        val p = pose()
+        val press = scene.deckPress(p)
+        val pressX = when (p.stackDepth) {
+          1 -> 3.2f * p.sideSign * press
+          2 -> -2.8f * p.sideSign * press
           else -> 0f
         }
-        val pressY = when (pose().stackDepth) {
+        val pressY = when (p.stackDepth) {
           0 -> 1.2f * press
           1 -> -2.0f * press
           else -> -2.8f * press
         }
-        val pressRot = when (pose().stackDepth) {
-          1 -> 2.4f * pose().sideSign * press
-          2 -> -2.2f * pose().sideSign * press
+        val pressRot = when (p.stackDepth) {
+          1 -> 2.4f * p.sideSign * press
+          2 -> -2.2f * p.sideSign * press
           else -> 0f
         }
-        val deckPressScale = if (pose().stackDepth == 0) 1f - 0.015f * press else 1f
+        val deckPressScale = if (p.stackDepth == 0) 1f - 0.015f * press else 1f
         val baseCenterFromBottomDp = scene.geometry.cardHeightDp * 0.5f
-        val yShiftFromBottomDp = -(pose().yFromBottomDp - baseCenterFromBottomDp)
-        val rawTx = (pose().xDp + pressX) * scene.densityScale * scene.dirSign
+        val yShiftFromBottomDp = -(p.yFromBottomDp - baseCenterFromBottomDp)
+        val rawTx = (p.xDp + pressX) * scene.densityScale * scene.dirSign
         val rawTy = (yShiftFromBottomDp + pressY) * scene.densityScale
         val settled = scene.isPageSettled()
 
         translationX = if (settled) rawTx.roundToInt().toFloat() else rawTx
         translationY = if (settled) rawTy.roundToInt().toFloat() else rawTy
-        rotationZ = (pose().rotationDeg + pressRot) * scene.dirSign
-        val combinedScale = pose().scale * deckPressScale * scene.pressScale(index)
+        rotationZ = (p.rotationDeg + pressRot) * scene.dirSign
+        val combinedScale = p.scale * deckPressScale * scene.pressScale(index)
         scaleX = combinedScale
         scaleY = combinedScale
-        alpha = if (pose().visible) pose().alpha else 0f
+        alpha = if (p.visible) p.alpha else 0f
       },
   ) {
-    PresetCardShadow(scene.shape, scene.lightMix) { pose().shadow }
+    PresetCardShadow(scene.shape, scene.lightMix) { drawLook.value.shadow }
 
     // Everything written on a card, its name included, is cut into the material by the same shader as the hero's print.
     Spacer(
       Modifier
         .fillMaxSize()
-        .staticCardShaderSurface(
-          spec = spec,
-          tiltProvider = tiltProvider,
-          cornerRadius = scene.cornerRadius,
-          pxScaleProvider = pxScaleProvider,
-          recessAlphaProvider = recessAlphaProvider,
-          recessColorProvider = { scene.dockSurface() },
-          backShadeProvider = backShadeProvider,
-        )
+        .drawBehind {
+          val look = drawLook.value
+          if (!look.visible || size.width <= 0f || size.height <= 0f) return@drawBehind
+          val wPx = size.width.roundToInt()
+          val hPx = size.height.roundToInt()
+          val p = scene.expandProgress().coerceIn(0f, 1f)
+          val q = scene.overview()
+          val tilt = StackedDeckMath.cardTilt(scene.tilt(), localIdx, look.focusProx, p, scene.isOnOpenPage(look.familyIdx))
+          val pxScale = look.scale * scene.pressScale(index)
+          val restingRecess = if (look.recessAlphaFactor > 0f) look.recessAlphaFactor * (0.22f - 0.06f * scene.lightMix()) else 0f
+          val recessAlpha = if (look.fade > 0f) maxOf(restingRecess, look.fade * (1f - OpeningMath.traceShare(spec, scene.dockSurface()))) else restingRecess
+          val recessColor = if (recessAlpha > 0f) scene.dockSurface() else Color.Black
+          val backShade = if (look.backCardShade > 0f) look.backCardShade * (1f - 0.45f * scene.lightMix()) else 0f
+
+          val engravingGain = scene.openingPrint(index) ?: when {
+            !look.isInReach -> 0f
+            q > 0.001f && q < 0.5f && !scene.isOnOpenPage(look.familyIdx) -> 0f
+            q < 0.5f -> gridReveal(p) * pageDetail(q)
+            else -> 0f
+          }
+          val detail = detailAlpha(q)
+          val sel = selection.value
+          val nameShare = StackedDeckMath.nameAlpha(sel)
+          val printShare = StackedDeckMath.printAlpha(sel)
+          val nameAmount = if (nameShare <= 0.001f || engravingGain <= 0.001f || detail <= 0f) 0f else nameShare * engravingGain * detail
+          val printAmount = if (printShare <= 0.001f || engravingGain <= 0.001f || detail <= 0f) 0f else printShare * engravingGain * detail
+          val activeNameMask = if (nameAmount > 0.001f) nameMask else null
+          val activePrintMask = if (printAmount > 0.001f) scene.printMask() else null
+
+          val qTiltX = (tilt.x * FACE_TILT_STEPS).roundToInt()
+          val qTiltY = (tilt.y * FACE_TILT_STEPS).roundToInt()
+          val qPxScale = (pxScale * FACE_SCALE_STEPS).roundToInt()
+          val qRecessAlpha = (recessAlpha * FACE_SHADE_STEPS).roundToInt()
+          val recessColorArgb = if (qRecessAlpha > 0) recessColor.toArgb() else 0
+          val qBackShade = (backShade * FACE_SHADE_STEPS).roundToInt()
+          val qNameAmount = (nameAmount * FACE_SHADE_STEPS).roundToInt()
+          val qPrintAmount = (printAmount * FACE_SHADE_STEPS).roundToInt()
+
+          if (
+            !cachedFace.matchesOrUpdate(
+              spec = spec,
+              widthPx = wPx,
+              heightPx = hPx,
+              qTiltX = qTiltX,
+              qTiltY = qTiltY,
+              qPxScale = qPxScale,
+              qRecessAlpha = qRecessAlpha,
+              recessColorArgb = recessColorArgb,
+              qBackShade = qBackShade,
+              nameMask = activeNameMask,
+              qNameAmount = qNameAmount,
+              printMask = activePrintMask,
+              qPrintAmount = qPrintAmount,
+            )
+          ) {
+            if (activePrintMask != null) scene.printedFaces.add(cachedFace) else scene.printedFaces.remove(cachedFace)
+            val cornerRadiusPx = scene.cornerRadius.toPx()
+            val snappedTilt = Offset(qTiltX / FACE_TILT_STEPS, qTiltY / FACE_TILT_STEPS)
+            val snappedPxScale = (qPxScale / FACE_SCALE_STEPS).coerceAtLeast(0.15f)
+            val snappedRecess = qRecessAlpha / FACE_SHADE_STEPS
+            val snappedBackShade = qBackShade / FACE_SHADE_STEPS
+            surfaceLayer.record(density = density, layoutDirection = layoutDirection, size = IntSize(wPx, hPx)) {
+              drawStaticCardSlab(
+                spec = spec,
+                palette = palette,
+                cornerRadiusPx = cornerRadiusPx,
+                tilt = snappedTilt,
+                pxScale = snappedPxScale,
+                recessAlpha = snappedRecess,
+                recessColor = recessColor,
+                backShade = snappedBackShade,
+              )
+              if (activeNameMask != null && qNameAmount > 0) {
+                drawEngravedMark(
+                  mark = activeNameMask,
+                  spec = spec,
+                  palette = palette,
+                  cornerRadiusPx = cornerRadiusPx,
+                  tilt = snappedTilt,
+                  pxScale = snappedPxScale,
+                  amount = qNameAmount / FACE_SHADE_STEPS,
+                  recessAlpha = snappedRecess,
+                  recessColor = recessColor,
+                  backShade = snappedBackShade,
+                )
+              }
+              if (activePrintMask != null && qPrintAmount > 0) {
+                drawEngravedMark(
+                  mark = activePrintMask,
+                  spec = spec,
+                  palette = palette,
+                  cornerRadiusPx = cornerRadiusPx,
+                  tilt = snappedTilt,
+                  pxScale = snappedPxScale,
+                  amount = qPrintAmount / FACE_SHADE_STEPS,
+                  recessAlpha = snappedRecess,
+                  recessColor = recessColor,
+                  backShade = snappedBackShade,
+                )
+              }
+            }
+          }
+          drawLayer(surfaceLayer)
+        }
         // Only while the name can be read, or a screen reader would stop at every card of the closed strip.
-        .semantics { if (scene.areNamesShown() && scene.isOnOpenPage(familyIdx)) text = AnnotatedString(preset.name) }
-        .engraving({ nameMask }) { StackedDeckMath.nameAlpha(selection.value) }
-        .engraving({ scene.printMask() }) { StackedDeckMath.printAlpha(selection.value) },
+        .semantics { if (scene.areNamesShown() && scene.isOnOpenPage(familyIdx)) text = AnnotatedString(preset.name) },
     )
 
     // The family name, on the front card of its deck only. Plain ink: engraving eight of them on every frame of a drag took
@@ -2962,6 +3183,11 @@ private fun BoxScope.RoomShadow(shape: Shape, color: Color, sizeFactor: Float, a
   )
 }
 
+// A card's saved picture is redrawn when its light, scale or shade moves by one of these. Each has to be too small to see: a
+// whole page of cards dims together, so coarser steps show as the brightness jumping.
+private const val FACE_TILT_STEPS = 400f
+private const val FACE_SCALE_STEPS = 128f
+private const val FACE_SHADE_STEPS = 512f
 private val DARK_ROOM_SHADOW = Color(0xFF04060A).copy(alpha = 0.40f)
 private val LIGHT_ROOM_SHADOW = Color(0xFF3A3229).copy(alpha = 0.13f)
 

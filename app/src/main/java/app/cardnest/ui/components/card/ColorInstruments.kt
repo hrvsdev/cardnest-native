@@ -66,6 +66,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -78,6 +79,7 @@ import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.StrokeCap
@@ -382,6 +384,16 @@ internal fun MoodPadInstrument(recipe: CardColorRecipe, isActive: Boolean, tonal
   }
 
   Column(modifier.fillMaxSize().padding(horizontal = 16.dp), Arrangement.spacedBy(12.dp)) {
+    val effectivePadPigment = remember {
+      derivedStateOf {
+        val raw = if (isDraggingPigmentState.value || isDraggingPadState.value) {
+          liveRecipeState.value.coordinates.pigment
+        } else {
+          animPigment.value
+        }
+        raw.coerceAtLeast(0.10f)
+      }
+    }
     val padModifier = Modifier
       .fillMaxWidth()
       .weight(1f)
@@ -389,18 +401,6 @@ internal fun MoodPadInstrument(recipe: CardColorRecipe, isActive: Boolean, tonal
       .drawWithContent {
         drawContent()
         drawOutline(padShape.createOutline(size, layoutDirection, this), onStage().copy(alpha = 0.20f), style = Stroke(2f * ceil(1.25.dp.toPx())))
-      }
-      .drawBehind {
-        if (size.width <= 0f || size.height <= 0f) return@drawBehind
-        val livePigment = if (isDraggingPigmentState.value || isDraggingPadState.value) {
-          liveRecipeState.value.coordinates.pigment
-        } else {
-          animPigment.value
-        }
-
-        padShader.setFloatUniform("uSize", size.width, size.height)
-        padShader.setFloatUniform("uPigment", livePigment.coerceAtLeast(0.10f))
-        drawRect(padBrush)
       }
       .then(padSemanticsModifier)
       .pointerInput(Unit) {
@@ -622,6 +622,18 @@ internal fun MoodPadInstrument(recipe: CardColorRecipe, isActive: Boolean, tonal
       }
 
     Box(padModifier.onGloballyPositioned { hud.anchor = Rect(it.positionInRoot(), it.size.toSize()) }) {
+      // Isolated cached GPU layer for the 8-step OKLCH gamut-search shader: hue/depth reticle drags do not re-run it when pigment is constant.
+      Spacer(
+        Modifier
+          .fillMaxSize()
+          .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+          .drawBehind {
+            if (size.width <= 0f || size.height <= 0f) return@drawBehind
+            padShader.setFloatUniform("uSize", size.width, size.height)
+            padShader.setFloatUniform("uPigment", effectivePadPigment.value)
+            drawRect(padBrush)
+          },
+      )
       Canvas(Modifier.fillMaxSize()) {
         val baseRecipe = liveRecipeState.value
         val visualRecipe = if (isDraggingPadState.value || isDraggingPigmentState.value) {
@@ -703,24 +715,25 @@ internal fun MoodPadInstrument(recipe: CardColorRecipe, isActive: Boolean, tonal
 
     }
 
-    val pigmentEndpointKey = liveRecipeState.value.withCoordinates(pigment = 0f)
-    val (neutralTrackColor, midTrackColor, accentTrackColor) = remember(pigmentEndpointKey) {
-      val fullStops = pigmentEndpointKey.withCoordinates(pigment = 1f).evaluateOklchStops()
-      val vividStop = fullStops.maxByOrNull { it.c } ?: fullStops[pigmentEndpointKey.bodyIndex.coerceIn(0, fullStops.lastIndex)]
-      val targetL = vividStop.l.coerceIn(0.48f, 0.72f)
-      val gamutMaxC = (CardColorRecipe.maxChromaInSrgb(targetL, vividStop.h) * 0.96f).coerceAtLeast(0.012f)
-      val targetC = vividStop.c.coerceAtLeast(0.12f).coerceAtMost(gamutMaxC)
-      val neutral = Color(CardColorRecipe.oklchToPackedArgb(targetL, 0.012f.coerceAtMost(gamutMaxC), vividStop.h))
-      val mid = Color(CardColorRecipe.oklchToPackedArgb(targetL, targetC * 0.5f, vividStop.h))
-      val vivid = Color(CardColorRecipe.oklchToPackedArgb(targetL, targetC, vividStop.h))
-      Triple(neutral, mid, vivid)
+    // Keep track endpoint colors and pigment value in draw/effect reads so pad & slider drags never recompose MoodPadInstrument.
+    val trackColorsState = remember {
+      derivedStateOf {
+        val pigmentEndpointKey = liveRecipeState.value.withCoordinates(pigment = 0f)
+        val fullStops = pigmentEndpointKey.withCoordinates(pigment = 1f).evaluateOklchStops()
+        val vividStop = fullStops.maxByOrNull { it.c } ?: fullStops[pigmentEndpointKey.bodyIndex.coerceIn(0, fullStops.lastIndex)]
+        val targetL = vividStop.l.coerceIn(0.48f, 0.72f)
+        val gamutMaxC = (CardColorRecipe.maxChromaInSrgb(targetL, vividStop.h) * 0.96f).coerceAtLeast(0.012f)
+        val targetC = vividStop.c.coerceAtLeast(0.12f).coerceAtMost(gamutMaxC)
+        val neutral = Color(CardColorRecipe.oklchToPackedArgb(targetL, 0.012f.coerceAtMost(gamutMaxC), vividStop.h))
+        val mid = Color(CardColorRecipe.oklchToPackedArgb(targetL, targetC * 0.5f, vividStop.h))
+        val vivid = Color(CardColorRecipe.oklchToPackedArgb(targetL, targetC, vividStop.h))
+        Triple(neutral, mid, vivid)
+      }
     }
 
     PigmentExpressiveSlider(
-      pigmentValue = if (isDraggingPigmentState.value) liveRecipeState.value.coordinates.pigment else animPigment.value,
-      neutralColor = neutralTrackColor,
-      midColor = midTrackColor,
-      accentColor = accentTrackColor,
+      pigmentValueProvider = { if (isDraggingPigmentState.value) liveRecipeState.value.coordinates.pigment else animPigment.value },
+      trackColorsProvider = { trackColorsState.value },
       tonalContainer = tonalContainer,
       onTonalContainer = onTonalContainer,
       activeContainer = activeContainer,
@@ -1135,7 +1148,7 @@ private class TrackBrushCache {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun PigmentExpressiveSlider(pigmentValue: Float, neutralColor: Color, midColor: Color, accentColor: Color, tonalContainer: () -> Color, onTonalContainer: () -> Color, activeContainer: () -> Color, haptics: CardNestHaptics, onInteractStateChange: (Boolean) -> Unit, onDragStateChange: (Boolean) -> Unit, onLivePigment: (Float) -> Unit, onCommitPigment: (Float, Boolean) -> Unit, onCancelPigment: () -> Unit) {
+private fun PigmentExpressiveSlider(pigmentValueProvider: () -> Float, trackColorsProvider: () -> Triple<Color, Color, Color>, tonalContainer: () -> Color, onTonalContainer: () -> Color, activeContainer: () -> Color, haptics: CardNestHaptics, onInteractStateChange: (Boolean) -> Unit, onDragStateChange: (Boolean) -> Unit, onLivePigment: (Float) -> Unit, onCommitPigment: (Float, Boolean) -> Unit, onCancelPigment: () -> Unit) {
   val interactionSource = remember { MutableInteractionSource() }
   val isPressed by interactionSource.collectIsPressedAsState()
   val isDragged by interactionSource.collectIsDraggedAsState()
@@ -1146,14 +1159,15 @@ private fun PigmentExpressiveSlider(pigmentValue: Float, neutralColor: Color, mi
   val currentCommit by rememberUpdatedState(onCommitPigment)
   val currentCancel by rememberUpdatedState(onCancelPigment)
 
+  val initialPigment = remember { pigmentValueProvider().coerceIn(0f, 1f) }
   val isActivelySliding = remember { mutableStateOf(false) }
   val didDragRef = remember { mutableStateOf(false) }
   val dragCancelledRef = remember { mutableStateOf(false) }
-  val latestPigmentRef = remember { mutableFloatStateOf(pigmentValue) }
-  val lastTickPigmentRef = remember { mutableFloatStateOf(pigmentValue) }
+  val latestPigmentRef = remember { mutableFloatStateOf(initialPigment) }
+  val lastTickPigmentRef = remember { mutableFloatStateOf(initialPigment) }
   val lastTickTimeMsRef = remember { mutableLongStateOf(0L) }
-  val lowArmedRef = remember { mutableStateOf(pigmentValue > 0.03f) }
-  val highArmedRef = remember { mutableStateOf(pigmentValue < 0.97f) }
+  val lowArmedRef = remember { mutableStateOf(initialPigment > 0.03f) }
+  val highArmedRef = remember { mutableStateOf(initialPigment < 0.97f) }
 
   val isInteracting = isPressed || isDragged || isActivelySliding.value
   LaunchedEffect(isInteracting) {
@@ -1198,18 +1212,19 @@ private fun PigmentExpressiveSlider(pigmentValue: Float, neutralColor: Color, mi
     }
   }
 
-  val clampedValue = pigmentValue.coerceIn(0f, 1f)
   val sliderState = rememberSliderState(
-    value = clampedValue,
+    value = initialPigment,
     trackRange = 0f..1f,
   )
 
-  if (!isActivelySliding.value) {
-    if (sliderState.value != clampedValue) {
-      sliderState.value = clampedValue
+  LaunchedEffect(sliderState) {
+    // Follows the end of a slide too, so a cancelled one goes back to where it was.
+    snapshotFlow { if (isActivelySliding.value) null else pigmentValueProvider().coerceIn(0f, 1f) }.collect { clampedValue ->
+      if (clampedValue != null) {
+        if (sliderState.value != clampedValue) sliderState.value = clampedValue
+        latestPigmentRef.floatValue = clampedValue
+      }
     }
-
-    latestPigmentRef.floatValue = clampedValue
   }
 
   val thumbHalfDp by animateDpAsState(
@@ -1313,6 +1328,7 @@ private fun PigmentExpressiveSlider(pigmentValue: Float, neutralColor: Color, mi
         val gapPx = 6.dp.toPx()
         val outerRadius = CornerRadius(size.height * 0.5f, size.height * 0.5f)
         val innerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx())
+        val (neutralColor, midColor, accentColor) = trackColorsProvider()
         val activeBrush = brushCache.resolve(neutralColor, midColor, accentColor, isRtl, size.width)
 
         val leftSegRight = (thumbCenterX - thumbHalfPx - gapPx).coerceAtLeast(0f)

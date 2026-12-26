@@ -27,7 +27,11 @@ object Icons {
 
   // Off the main thread, so no icon is first read while something moves.
   fun preload(resources: Resources) {
-    thread(name = "icons") { ALL.forEach { load(resources, it) } }
+    thread(name = "icons") { preloadSync(resources) }
+  }
+
+  fun preloadSync(resources: Resources) {
+    ALL.forEach { load(resources, it) }
   }
 
   fun load(resources: Resources, @DrawableRes id: Int): ImageVector = vectors.computeIfAbsent(id) { ImageVector.vectorResource(null, resources, id) }

@@ -1,6 +1,7 @@
 package app.cardnest.ui.components.card
 
 import android.graphics.RuntimeShader
+import java.util.concurrent.atomic.AtomicReference
 import androidx.compose.animation.Animatable as ColorAnimatable
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
@@ -23,6 +24,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.cardnest.domain.model.CardFinish
@@ -318,9 +320,48 @@ internal fun applyStaticCardSlabUniforms(
   palette.applyTo(shader)
 }
 
-// Drawing copies the uniforms, so every still card can share one compiled shader. Compiling one per card costs several
-// milliseconds each and shows up as a hitch when a card appears or is selected. Main thread only.
-private val staticSurfaceShader by lazy(LazyThreadSafetyMode.NONE) { RuntimeShader(CARD_SURFACE_ONLY_AGSL) }
+// Thread-safe lazy allows background startup pre-warming without racing the first frame.
+private val staticSurfaceShader by lazy { RuntimeShader(CARD_SURFACE_ONLY_AGSL) }
+private val prebuiltFrontUnifiedShader = AtomicReference<RuntimeShader?>(null)
+
+internal fun preloadFirstFrameShaders() {
+  runCatching {
+    staticSurfaceShader
+    prebuiltFrontUnifiedShader.compareAndSet(null, RuntimeShader(CARD_UNIFIED_FACE_AGSL))
+  }
+}
+
+internal fun takePrebuiltFrontUnifiedShader(): RuntimeShader =
+  prebuiltFrontUnifiedShader.getAndSet(null) ?: RuntimeShader(CARD_UNIFIED_FACE_AGSL)
+
+private val staticSurfaceBrush by lazy { ShaderBrush(staticSurfaceShader) }
+
+internal fun DrawScope.drawStaticCardSlab(
+  spec: CardSurfaceSpec,
+  palette: CardPalette,
+  cornerRadiusPx: Float,
+  tilt: Offset,
+  pxScale: Float = 1f,
+  recessAlpha: Float = 0f,
+  recessColor: Color = Color.Black,
+  backShade: Float = 0f,
+) {
+  if (size.width <= 0f || size.height <= 0f) return
+  applyStaticCardSlabUniforms(
+    shader = staticSurfaceShader,
+    spec = spec,
+    palette = palette,
+    widthPx = size.width,
+    heightPx = size.height,
+    cornerRadiusPx = cornerRadiusPx,
+    tilt = tilt,
+    pxScale = pxScale,
+    recessAlpha = recessAlpha,
+    recessColor = recessColor,
+    backShade = backShade,
+  )
+  drawRect(brush = staticSurfaceBrush)
+}
 
 @Composable
 fun Modifier.staticCardShaderSurface(
@@ -333,19 +374,14 @@ fun Modifier.staticCardShaderSurface(
   backShadeProvider: () -> Float = { 0f },
   isVisibleProvider: () -> Boolean = { true },
 ): Modifier {
-  val shader = staticSurfaceShader
   val palette = remember(spec) { CardPalette.of(spec) }
-  val brush = remember(shader) { ShaderBrush(shader) }
 
   return drawBehind {
     if (size.width <= 0f || size.height <= 0f || !isVisibleProvider()) return@drawBehind
     val recessAlpha = recessAlphaProvider()
-    applyStaticCardSlabUniforms(
-      shader = shader,
+    drawStaticCardSlab(
       spec = spec,
       palette = palette,
-      widthPx = size.width,
-      heightPx = size.height,
       cornerRadiusPx = cornerRadius.toPx(),
       tilt = tiltProvider(),
       pxScale = pxScaleProvider(),
@@ -354,7 +390,6 @@ fun Modifier.staticCardShaderSurface(
       recessColor = if (recessAlpha > 0f) recessColorProvider() else Color.Black,
       backShade = backShadeProvider(),
     )
-    drawRect(brush = brush)
   }
 }
 

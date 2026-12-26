@@ -5,6 +5,8 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.os.Handler
+import android.os.Looper
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.State
@@ -15,9 +17,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import java.util.concurrent.Executors
 import kotlin.math.abs
 
-private const val TILT_CHANGE_EPSILON = 0.002f
+private const val TILT_CHANGE_EPSILON = 0.004f
+
+// Single serial executor keeps SensorManager Binder calls off the main thread while guaranteeing register/unregister ordering.
+private val sensorExecutor by lazy { Executors.newSingleThreadExecutor { r -> Thread(r, "tilt-sensor").apply { isDaemon = true } } }
+private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
 
 @Composable
 fun rememberTiltOffset(enabled: Boolean = true): State<Offset> {
@@ -32,10 +39,7 @@ fun rememberTiltOffset(enabled: Boolean = true): State<Offset> {
     }
 
     val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
-    val sensor = sensorManager?.getDefaultSensor(Sensor.TYPE_GRAVITY)
-      ?: sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
-
-    if (sensorManager == null || sensor == null) {
+    if (sensorManager == null) {
       return@DisposableEffect onDispose {}
     }
 
@@ -44,11 +48,13 @@ fun rememberTiltOffset(enabled: Boolean = true): State<Offset> {
     var lastEmittedX = 0f
     var lastEmittedY = 0f
     var baselineY: Float? = null
-    var registered = false
+    var isListening = false
+    var registeredOnBg = false
 
     val listener = object : SensorEventListener {
       override fun onSensorChanged(event: SensorEvent) {
-        if (event.values.size < 2) return
+        // Unregistering happens on another thread, so a last reading can still arrive after stopping.
+        if (!isListening || event.values.size < 2) return
 
         val gx = event.values[0]
         val gy = event.values[1]
@@ -79,22 +85,31 @@ fun rememberTiltOffset(enabled: Boolean = true): State<Offset> {
     }
 
     fun startListening() {
-      if (!registered) {
-        baselineY = null
-        sensorManager.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_GAME)
-        registered = true
+      if (isListening) return
+      isListening = true
+      baselineY = null
+      sensorExecutor.execute {
+        if (registeredOnBg) return@execute
+        val sensor = sensorManager.getDefaultSensor(Sensor.TYPE_GRAVITY)
+          ?: sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+          ?: return@execute
+        sensorManager.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_GAME, mainHandler)
+        registeredOnBg = true
       }
     }
 
     fun stopListening() {
-      if (registered) {
+      if (!isListening) return
+      isListening = false
+      smoothX = 0f
+      smoothY = 0f
+      lastEmittedX = 0f
+      lastEmittedY = 0f
+      tiltState.value = Offset.Zero
+      sensorExecutor.execute {
+        if (!registeredOnBg) return@execute
         sensorManager.unregisterListener(listener)
-        registered = false
-        smoothX = 0f
-        smoothY = 0f
-        lastEmittedX = 0f
-        lastEmittedY = 0f
-        tiltState.value = Offset.Zero
+        registeredOnBg = false
       }
     }
 

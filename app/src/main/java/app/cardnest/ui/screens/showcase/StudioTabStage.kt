@@ -108,6 +108,7 @@ internal fun <T : Enum<T>> StudioTabStage(tabs: List<T>, activeTab: T, fadesOnly
       if (tab !in built) continue
       key(tab) {
         val motion = motions.getValue(tab)
+        val hasMeasured = remember { booleanArrayOf(false) }
         Box(
           Modifier
             // The open tab is on top, or the one fading out over it would swallow its first touches.
@@ -115,7 +116,13 @@ internal fun <T : Enum<T>> StudioTabStage(tabs: List<T>, activeTab: T, fadesOnly
             .layout { measurable, constraints ->
               if (motion.isPlaced) {
                 val placeable = measurable.measure(constraints)
+                hasMeasured[0] = true
                 layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+              } else if (!hasMeasured[0]) {
+                // Measure each pre-built hidden tab once so text layout never spikes the first visible frame.
+                measurable.measure(constraints)
+                hasMeasured[0] = true
+                layout(constraints.minWidth, constraints.minHeight) {}
               } else {
                 layout(constraints.minWidth, constraints.minHeight) {}
               }

@@ -170,6 +170,7 @@ import app.cardnest.ui.components.rememberIcon
 import app.cardnest.ui.motion.AnimatedMorphIcon
 import app.cardnest.ui.motion.CardNestHaptics
 import app.cardnest.ui.motion.CardNestMotion
+import app.cardnest.ui.motion.LocalLaunchReveal
 import app.cardnest.ui.motion.MorphPolygonShape
 import app.cardnest.ui.motion.rememberCardNestHaptics
 import app.cardnest.ui.motion.rememberTabArrival
@@ -476,9 +477,12 @@ fun CardShowcaseScreen(onLockNow: () -> Unit) {
   val tabChangedAt = remember { longArrayOf(0L) }
   LaunchedEffect(activeTab) { tabChangedAt[0] = SystemClock.uptimeMillis() }
 
+  val launchReveal = LocalLaunchReveal.current
+
   // Building and compiling ahead of time happens only while nothing on screen moves.
   val isAtRest = {
-    !isPresetGestureActive.value &&
+    launchReveal() >= 0.999f &&
+      !isPresetGestureActive.value &&
       liveDragColorsState.value == null &&
       !presetExpandProgress.isRunning &&
       !expandedPresetPagePos.isRunning &&
@@ -525,33 +529,41 @@ fun CardShowcaseScreen(onLockNow: () -> Unit) {
           val pose = presetExpandProgress.value.coerceIn(0f, 1f).let { p -> if (p > 0.0005f) heroPose(p) else null }
           if (pose == null) null else HandoverPose(pose.centerX - heroRestBoundsInRoot.center.x, pose.centerY - heroRestBoundsInRoot.center.y, pose.width / heroRestBoundsInRoot.width)
         },
-        amount = { atmosphere.lightMix.value.coerceIn(0f, 1f) * (1f - OpeningMath.ramp(0f, 0.30f, presetExpandProgress.value)) },
+        amount = { atmosphere.lightMix.value.coerceIn(0f, 1f) * (1f - OpeningMath.ramp(0f, 0.30f, presetExpandProgress.value)) * launchReveal().coerceIn(0f, 1f) },
       )
 
       // Layer 0: Top bar + resting hero layout slot + hero actions (completely stationary during Presets expand so hero never jitters).
       Column(Modifier.fillMaxSize(), Arrangement.SpaceBetween) {
-        StudioTopBar(
-          titleProvider = titleProvider,
-          subtitleProvider = subtitleProvider,
-          networkLabel = network.displayName,
-          isNetworkTrayOpen = networkTrayExpanded,
-          showNetworkToggle = canShowNetworkTray,
-          showCompactRemix = activeTab == StudioTab.COLORS,
-          isAtRest = isAtRest,
-          shuffleRotationProvider = { shuffleRotation.value },
-          atmosphere = atmosphere,
-          onLockNow = onLockNow,
-          onShuffle = { handleShuffle() },
-          onToggleNetworkTray = {
-            haptics.segmentTick()
-            if (isFlipped) {
-              isFlipped = false
-              isNetworkTrayOpen = true
-            } else {
-              isNetworkTrayOpen = !isNetworkTrayOpen
-            }
+        Box(
+          Modifier.graphicsLayer {
+            val r = launchReveal().coerceIn(0f, 1f)
+            alpha = (r * 1.35f).coerceIn(0f, 1f)
+            translationY = -8.dp.toPx() * (1f - r)
           },
-        )
+        ) {
+          StudioTopBar(
+            titleProvider = titleProvider,
+            subtitleProvider = subtitleProvider,
+            networkLabel = network.displayName,
+            isNetworkTrayOpen = networkTrayExpanded,
+            showNetworkToggle = canShowNetworkTray,
+            showCompactRemix = activeTab == StudioTab.COLORS,
+            isAtRest = isAtRest,
+            shuffleRotationProvider = { shuffleRotation.value },
+            atmosphere = atmosphere,
+            onLockNow = onLockNow,
+            onShuffle = { handleShuffle() },
+            onToggleNetworkTray = {
+              haptics.segmentTick()
+              if (isFlipped) {
+                isFlipped = false
+                isNetworkTrayOpen = true
+              } else {
+                isNetworkTrayOpen = !isNetworkTrayOpen
+              }
+            },
+          )
+        }
 
         Column(Modifier.weight(1f).fillMaxWidth(), Arrangement.Center, Alignment.CenterHorizontally) {
           // The hero's footprint. The card itself is drawn above the actions and below the dock.
@@ -572,8 +584,9 @@ fun CardShowcaseScreen(onLockNow: () -> Unit) {
             buildDelayMs = 0L,
             modifier = Modifier.graphicsLayer {
               val p = presetExpandProgress.value.coerceIn(0f, 1f)
-              alpha = (1f - (p / 0.25f).coerceIn(0f, 1f))
-              translationY = -16.dp.toPx() * p
+              val r = launchReveal().coerceIn(0f, 1f)
+              alpha = (1f - (p / 0.25f).coerceIn(0f, 1f)) * (r * 1.35f).coerceIn(0f, 1f)
+              translationY = -16.dp.toPx() * p + 10.dp.toPx() * (1f - r)
             },
           ) {
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -625,7 +638,16 @@ fun CardShowcaseScreen(onLockNow: () -> Unit) {
       }
 
       // Layer 1: Bottom-anchored StudioDock that expands smoothly upward to reveal full-height 2x4 family pages.
-      Box(Modifier.align(Alignment.BottomCenter).zIndex(1f)) {
+      Box(
+        Modifier
+          .align(Alignment.BottomCenter)
+          .zIndex(1f)
+          .graphicsLayer {
+            val r = launchReveal().coerceIn(0f, 1f)
+            alpha = (r * 1.35f).coerceIn(0f, 1f)
+            translationY = 18.dp.toPx() * (1f - r)
+          },
+      ) {
         StudioDock(
           demoCard = demoCard,
           isMasked = isMasked,
@@ -741,16 +763,18 @@ fun CardShowcaseScreen(onLockNow: () -> Unit) {
             layout(constraints.maxWidth, constraints.maxHeight) {
               placeable.placeWithLayer(placeX, placeY) {
                 val p = presetExpandProgress.value.coerceIn(0f, 1f)
+                val r = launchReveal().coerceIn(0f, 1f)
                 val pose = if (p > 0.0005f) heroPose(p) else null
+                val revealScale = 0.945f + 0.055f * r
                 if (pose == null) {
-                  scaleX = StackedDeckMath.coveredHeroScale(p)
+                  scaleX = StackedDeckMath.coveredHeroScale(p) * revealScale
                 } else {
                   translationX = pose.centerX - heroRestBoundsInRoot.center.x
                   translationY = pose.centerY - heroRestBoundsInRoot.center.y
-                  scaleX = pose.width / heroRestBoundsInRoot.width
+                  scaleX = (pose.width / heroRestBoundsInRoot.width) * revealScale
                 }
                 scaleY = scaleX
-                alpha = OpeningMath.heroAlpha(openMotion, p)
+                alpha = OpeningMath.heroAlpha(openMotion, p) * (r * 1.3f).coerceIn(0f, 1f)
               }
             }
           },

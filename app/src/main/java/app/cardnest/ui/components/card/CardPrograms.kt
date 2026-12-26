@@ -74,7 +74,7 @@ private const val PRE_BRUSH = """struct SlabSample {
   float pearlWeight;
 };
 
-SlabSample evalCardSlab(float2 fragCoord) {
+SlabSample evalCardSlab(float2 fragCoord, bool needsInkBrush) {
   float2 res = max(uSize, float2(1.0));
   float2 uv = fragCoord / res;
   float2 rawUv = uv;
@@ -143,15 +143,8 @@ SlabSample evalCardSlab(float2 fragCoord) {
 """
 
 @Language("AGSL")
-private const val BRUSH = """  float hairA = gnoise(float2(rawUv.x * 14.0 + uSeed * 5.0, rawUv.y * 260.0 + uSeed * 17.0));
-  float hairB = gnoise(float2(rawUv.x * 32.0, rawUv.y * 520.0));
-  float hair = (hairA * 0.62 + hairB * 0.38 - 0.5);
-
-"""
-
-@Language("AGSL")
 private const val CONDITIONAL_BRUSH = """  float hair = 0.0;
-  if (brushedW > 0.005) {
+  if (brushedW > 0.005 || needsInkBrush) {
     float hairA = gnoise(float2(rawUv.x * 14.0 + uSeed * 5.0, rawUv.y * 260.0 + uSeed * 17.0));
     float hairB = gnoise(float2(rawUv.x * 32.0, rawUv.y * 520.0));
     hair = (hairA * 0.62 + hairB * 0.38 - 0.5);
@@ -720,18 +713,34 @@ float3 networkFloor(float3 slabRgb, float3 textRgb) {
 }
 
 half4 main(float2 fragCoord) {
-  // Most of a mark's patch is empty, and working out the card under it is the slow part.
-  if (uMarkOnly > 0.5) {
-    float e = max(1.0, 0.45 * uDensity);
-    float near = float(content.eval(fragCoord).a);
-    near = max(near, float(content.eval(fragCoord - float2(e, 0.0)).a));
-    near = max(near, float(content.eval(fragCoord + float2(e, 0.0)).a));
-    near = max(near, float(content.eval(fragCoord - float2(0.0, e)).a));
-    near = max(near, float(content.eval(fragCoord + float2(0.0, e)).a));
-    if (near <= 0.0) return half4(0.0);
+  float printAmt = clamp(uPrintAmount, 0.0, 1.0);
+  half4 src = half4(0.0);
+  float cov = 0.0;
+  float eps = max(1.0, 0.45 * uDensity);
+  float aL = 0.0;
+  float aR = 0.0;
+  float aU = 0.0;
+  float aD = 0.0;
+
+  if (printAmt > 0.001) {
+    src = content.eval(fragCoord);
+    cov = float(src.a);
+    // Most of a mark's patch is empty, and working out the card under it is the slow part.
+    // Reuse these four neighbor taps for groove normals below instead of sampling twice.
+    if (uMarkOnly > 0.5) {
+      aL = float(content.eval(fragCoord - float2(eps, 0.0)).a);
+      aR = float(content.eval(fragCoord + float2(eps, 0.0)).a);
+      aU = float(content.eval(fragCoord - float2(0.0, eps)).a);
+      aD = float(content.eval(fragCoord + float2(0.0, eps)).a);
+      float near = max(cov, max(max(aL, aR), max(aU, aD)));
+      if (near <= 0.0) return half4(0.0);
+    }
+  } else if (uMarkOnly > 0.5) {
+    return half4(0.0);
   }
 
-  SlabSample slab = evalCardSlab(fragCoord);
+  bool needsInkBrush = printAmt > 0.001 && uLightCard < 0.999 && cov > 0.002;
+  SlabSample slab = evalCardSlab(fragCoord, needsInkBrush);
   float3 slabSrgb = linearToSrgb(slab.linearRgb);
 
   float2 res = max(uSize, float2(1.0));
@@ -741,13 +750,9 @@ half4 main(float2 fragCoord) {
     slabSrgb = applyMagneticStripe(slabSrgb, slab, uv, res);
   }
 
-  float printAmt = clamp(uPrintAmount, 0.0, 1.0);
-
   float3 combined = slabSrgb;
   float painted = 1.0;
   if (printAmt > 0.001) {
-    half4 src = content.eval(fragCoord);
-    float cov = float(src.a);
     // Premultiplied RGB selects marking mode: white (tone >= 0.5) = primary text/numerals,
     // black (tone < 0.5) = network mark sharing the text's engraved material at calibrated local contrast.
     float tone = (cov > 0.002) ? clamp(float(src.r) / cov, 0.0, 1.0) : 1.0;
@@ -755,13 +760,13 @@ half4 main(float2 fragCoord) {
     // which would fill them with gray, so on dark cards it gets a flat bright floor instead.
     float fineName = (cov > 0.002) ? clamp(tone - float(src.b) / cov, 0.0, 1.0) : 0.0;
 
-    // Continuous 3D height field H = 1.0 on card slab, H = 0.0 inside laser-cut marking.
-    // Central differences compute the true surface normal across the 1-pixel cut edge.
-    float eps = max(1.0, 0.45 * uDensity);
-    float aL = float(content.eval(fragCoord - float2(eps, 0.0)).a);
-    float aR = float(content.eval(fragCoord + float2(eps, 0.0)).a);
-    float aU = float(content.eval(fragCoord - float2(0.0, eps)).a);
-    float aD = float(content.eval(fragCoord + float2(0.0, eps)).a);
+    // Live light faces never use the dark groove central-difference taps.
+    if (uMarkOnly <= 0.5 && uLightCard < 0.999) {
+      aL = float(content.eval(fragCoord - float2(eps, 0.0)).a);
+      aR = float(content.eval(fragCoord + float2(eps, 0.0)).a);
+      aU = float(content.eval(fragCoord - float2(0.0, eps)).a);
+      aD = float(content.eval(fragCoord + float2(0.0, eps)).a);
+    }
 
     float gx = (aL - aR) * 0.5; // dH/dx since H = 1 - a
     float gy = (aU - aD) * 0.5; // dH/dy since H = 1 - a
@@ -772,12 +777,12 @@ half4 main(float2 fragCoord) {
       printAmt = 1.0;
     }
 
-    // Real 3D studio light vector driven live by phone tilt
-    float3 lightDir = normalize(float3(-0.22 + uTilt.x * 0.65, -0.52 + uTilt.y * 0.55, 0.82));
-    float3 halfVec = normalize(lightDir + float3(0.0, 0.0, 1.0));
-
     float3 darkResult = slabSrgb;
-    if (uLightCard < 0.999) {
+    if (uLightCard < 0.999 && (cov > 0.002 || gradMag > 0.05)) {
+      // Real 3D studio light vector driven live by phone tilt
+      float3 lightDir = normalize(float3(-0.22 + uTilt.x * 0.65, -0.52 + uTilt.y * 0.55, 0.82));
+      float3 halfVec = normalize(lightDir + float3(0.0, 0.0, 1.0));
+
       // 3D normal on the machined groove edge (flat (0,0,1) everywhere away from cut edges)
       float3 grooveN = normalize(float3(-gx * 2.1, -gy * 2.1, 1.0));
       float flatNdotL = max(lightDir.z, 0.001);
@@ -889,7 +894,7 @@ half4 main(float2 fragCoord) {
 
 @Language("AGSL")
 private const val SURFACE = """half4 main(float2 fragCoord) {
-  SlabSample slab = evalCardSlab(fragCoord);
+  SlabSample slab = evalCardSlab(fragCoord, false);
   float3 srgb = clamp(linearToSrgb(slab.linearRgb) + float3(slab.rimGlow), 0.0, 1.0);
   if (uRecessAlpha > 0.001) {
     srgb = mix(srgb, uRecessColor, clamp(uRecessAlpha, 0.0, 1.0));
@@ -1069,6 +1074,6 @@ half4 main(float2 fragCoord) {
 }
 """
 
-internal const val CARD_UNIFIED_FACE_AGSL = BASE + INK_LAB + COLOR_AND_NOISE + NORMAL + HUE + FIELD + MORPH + SHOULDER + PRE_BRUSH + BRUSH + POST_BRUSH + MARKINGS
+internal const val CARD_UNIFIED_FACE_AGSL = BASE + INK_LAB + COLOR_AND_NOISE + NORMAL + HUE + FIELD + MORPH + SHOULDER + PRE_BRUSH + CONDITIONAL_BRUSH + POST_BRUSH + MARKINGS
 internal const val CARD_SURFACE_ONLY_AGSL = BASE + COLOR_AND_NOISE + NORMAL + ROTATION + FIELD + MORPH + SHOULDER + PRE_BRUSH + CONDITIONAL_BRUSH + POST_BRUSH + SURFACE
 internal const val FINISH_SPECIMEN_AGSL = BASE + COLOR_AND_NOISE + BOX + NORMAL + ROTATION + FIELD + SHOULDER + SPECIMEN

@@ -54,6 +54,7 @@ private val OKLAB_VECTOR = Color.VectorConverter(ColorSpaces.Srgb)
 internal class AnimatedAtmosphere(initial: CardAtmosphere, private val isRtl: Boolean) {
   private val roomFrame = mutableIntStateOf(0)
   private val inkFrame = mutableIntStateOf(0)
+  private val mixFrame = mutableIntStateOf(0)
   private val tokens = ArrayList<Token>(17)
 
   private inner class Token(initial: Color, val isInk: Boolean, val pick: (CardAtmosphere) -> Color) : State<Color> {
@@ -143,7 +144,7 @@ internal class AnimatedAtmosphere(initial: CardAtmosphere, private val isRtl: Bo
   private inner class Mix(private val index: Int) : State<Float> {
     override val value: Float
       get() {
-        roomFrame.intValue
+        mixFrame.intValue
         return mix[index]
       }
   }
@@ -171,10 +172,11 @@ internal class AnimatedAtmosphere(initial: CardAtmosphere, private val isRtl: Bo
 
   // Returns true once everything has arrived.
   private fun step(seconds: Float, omega: Float): Boolean {
-    var hasRoomMoved = !isMixSettled
+    val hasMixMoved = !isMixSettled
+    var hasRoomMoved = hasMixMoved
     var hasInkMoved = false
     var isDone = true
-    if (!isMixSettled) isMixSettled = springStep(mix, mixVelocity, mixGoal, omega, seconds)
+    if (hasMixMoved) isMixSettled = springStep(mix, mixVelocity, mixGoal, omega, seconds)
     for (token in tokens) {
       if (token.isSettled) continue
       val before = token.current
@@ -185,6 +187,7 @@ internal class AnimatedAtmosphere(initial: CardAtmosphere, private val isRtl: Bo
     }
     if (hasRoomMoved) roomFrame.intValue++
     if (hasInkMoved) inkFrame.intValue++
+    if (hasMixMoved) mixFrame.intValue++
     return isDone && isMixSettled
   }
 

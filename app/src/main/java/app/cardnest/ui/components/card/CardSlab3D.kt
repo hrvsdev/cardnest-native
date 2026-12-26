@@ -581,7 +581,10 @@ internal fun CardSlabEdgeLayer(cornerRadius: Dp, thickness: Dp, surfaceSpec: Car
     val pose = poseProvider()
     val normY = ((pose.rotationYDeg % 180f) + 180f) % 180f
     val flatY = minOf(normY, 180f - normY)
-    if (flatY < 0.25f && abs(pose.rotationXDeg) < 0.25f) return@Canvas
+    // The phone's own tilt moves a resting card by a few degrees, so the wall eases in rather than switching on.
+    // Check exposure before matrix/perimeter/hull work so flat resting frames skip everything cleanly.
+    val exposure = smoothstep01((abs(pose.rotationXDeg) + flatY - 0.5f) / 7.5f)
+    if (exposure <= 0.005f) return@Canvas
 
     if (cache.size != size || cache.points.isEmpty()) {
       val pts = CardSlabProjection.buildPerimeter(
@@ -686,10 +689,6 @@ internal fun CardSlabEdgeLayer(cornerRadius: Dp, thickness: Dp, surfaceSpec: Car
     shader.setFloatUniform("uColor1", c1.red, c1.green, c1.blue)
     shader.setFloatUniform("uColor2", c2.red, c2.green, c2.blue)
     shader.setFloatUniform("uColor3", c3.red, c3.green, c3.blue)
-
-    // The phone's own tilt moves a resting card by a few degrees, so the wall eases in rather than switching on.
-    val exposure = smoothstep01((abs(pose.rotationXDeg) + flatY - 0.5f) / 7.5f)
-    if (exposure <= 0.005f) return@Canvas
 
     cache.edgePaint.shader = shader
     cache.edgePaint.alpha = (exposure * 255f).roundToInt().coerceIn(0, 255)

@@ -15,6 +15,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.asComposeRenderEffect
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
@@ -33,7 +34,9 @@ internal fun Modifier.cardUnifiedFaceSurface(
   driftAmountProvider: () -> Float = { 1f },
 ): Modifier {
   val density = LocalDensity.current.density
-  val shader = remember { RuntimeShader(CARD_UNIFIED_FACE_AGSL) }
+  val shader = remember(showStripe) {
+    if (!showStripe) takePrebuiltFrontUnifiedShader() else RuntimeShader(CARD_UNIFIED_FACE_AGSL)
+  }
 
   return graphicsLayer {
     // A hidden face reads nothing that moves, so it does not redo this work every frame.
@@ -78,6 +81,45 @@ private val noMark by lazy(LazyThreadSafetyMode.NONE) { BitmapShader(Bitmap.crea
 // The shared program holds on to the last mark it cut. Called when that may be a card number that is no longer shown.
 internal fun forgetEngravingMask() = maskEngravingShader.setInputShader("content", noMark)
 
+private val maskEngravingBrush by lazy(LazyThreadSafetyMode.NONE) { ShaderBrush(maskEngravingShader) }
+
+internal fun DrawScope.drawEngravedMark(
+  mark: EngravingMask,
+  spec: CardSurfaceSpec,
+  palette: CardPalette,
+  cornerRadiusPx: Float,
+  tilt: Offset,
+  pxScale: Float,
+  amount: Float,
+  recessAlpha: Float,
+  recessColor: Color,
+  backShade: Float,
+) {
+  val clamped = amount.coerceIn(0f, 1f)
+  if (clamped <= 0.001f || size.width <= 0f || size.height <= 0f) return
+  val shader = maskEngravingShader
+  applyStaticCardSlabUniforms(
+    shader = shader,
+    spec = spec,
+    palette = palette,
+    widthPx = size.width,
+    heightPx = size.height,
+    cornerRadiusPx = cornerRadiusPx,
+    tilt = tilt,
+    pxScale = pxScale,
+    recessAlpha = recessAlpha,
+    recessColor = if (recessAlpha > 0f) recessColor else Color.Black,
+    backShade = backShade,
+  )
+  shader.setInputShader("content", mark.shader)
+  shader.setFloatUniform("uDensity", density * 0.55f)
+  shader.setFloatUniform("uShowStripe", 0f)
+  // Leaves the card between the letters alone, so a mark coming in does not wipe out one still fading under it.
+  shader.setFloatUniform("uMarkOnly", 1f)
+  shader.setFloatUniform("uPrintAmount", clamped)
+  drawRect(brush = maskEngravingBrush, topLeft = mark.topLeft, size = mark.size)
+}
+
 // Engraves a small mark into a still card, drawn over that card's own surface: same program, material and light, so the patch
 // has no visible edge. A render effect would do it too, but each one costs the GPU half a millisecond whatever its size, and a
 // page of cards has twelve.
@@ -99,27 +141,18 @@ internal fun Modifier.engravedMark(
     val amount = amountProvider().coerceIn(0f, 1f)
     if (amount <= 0.001f || size.width <= 0f || size.height <= 0f) return@drawBehind
     val mark = mask() ?: return@drawBehind
-    val shader = maskEngravingShader
     val recessAlpha = recessAlphaProvider()
-    applyStaticCardSlabUniforms(
-      shader = shader,
+    drawEngravedMark(
+      mark = mark,
       spec = spec,
       palette = palette,
-      widthPx = size.width,
-      heightPx = size.height,
       cornerRadiusPx = cornerRadius.toPx(),
       tilt = tiltProvider(),
       pxScale = pxScaleProvider(),
+      amount = amount,
       recessAlpha = recessAlpha,
       recessColor = if (recessAlpha > 0f) recessColorProvider() else Color.Black,
       backShade = backShadeProvider(),
     )
-    shader.setInputShader("content", mark.shader)
-    shader.setFloatUniform("uDensity", density * 0.55f)
-    shader.setFloatUniform("uShowStripe", 0f)
-    // Leaves the card between the letters alone, so a mark coming in does not wipe out one still fading under it.
-    shader.setFloatUniform("uMarkOnly", 1f)
-    shader.setFloatUniform("uPrintAmount", amount)
-    drawRect(brush = ShaderBrush(shader), topLeft = mark.topLeft, size = mark.size)
   }
 }
