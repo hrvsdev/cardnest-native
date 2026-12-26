@@ -519,7 +519,7 @@ fun CardShowcaseScreen(onLockNow: () -> Unit) {
     }
     fun heroPose(p: Float): HandoverPose? {
       if (openMotion == OpenMotion.COVER || heroRestBoundsInRoot.width <= 1f || !presetStageBoundsHolder.hasBounds) return null
-      val slot = presetStageBoundsHolder.slotPose(gridGeometry, heroSlotIdx, densityScale, dirSign)
+      val slot = presetStageBoundsHolder.slotPose(gridGeometry, heroSlotIdx, densityScale, dirSign, pagesAway = activePresetFamilyIdx - expandedPresetPagePos.value)
       return presetStageBoundsHolder.heroPose(openMotion, slot, densityScale, p)
     }
 

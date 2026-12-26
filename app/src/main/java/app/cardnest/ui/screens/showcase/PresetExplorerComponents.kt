@@ -250,8 +250,9 @@ internal class PresetStageBoundsHolder {
   var heroRest: HandoverPose = HandoverPose(0f, 0f, 0f)
   var dockTopInRootY: Float = 0f
 
-  fun slotPose(geometry: ExpandedGridGeometry, localIdx: Int, density: Float, dirSign: Float): HandoverPose = HandoverPose(
-    centerX = centerX + geometry.slotCenterXDp(localIdx) * density * dirSign,
+  /** [pagesAway] is how far the slot's page is from the middle, so a swipe during the opening takes the chosen card along. */
+  fun slotPose(geometry: ExpandedGridGeometry, localIdx: Int, density: Float, dirSign: Float, pagesAway: Float = 0f): HandoverPose = HandoverPose(
+    centerX = centerX + (geometry.slotCenterXDp(localIdx) + pagesAway * geometry.pagePitchDp) * density * dirSign,
     centerY = bottomY - geometry.slotCenterYFromBottomDp(localIdx) * density,
     width = geometry.cardWidthDp * density,
   )
@@ -262,11 +263,11 @@ internal class PresetStageBoundsHolder {
   }
 
   // The selected thumbnail's own path, where it differs from its neighbours'.
-  fun thumbnailPose(motion: OpenMotion, open: GalleryCardPose, compact: StackedCardPose, geometry: ExpandedGridGeometry, localIdx: Int, density: Float, dirSign: Float, p: Float): GalleryCardPose {
+  fun thumbnailPose(motion: OpenMotion, open: GalleryCardPose, compact: StackedCardPose, geometry: ExpandedGridGeometry, localIdx: Int, density: Float, dirSign: Float, p: Float, pagesAway: Float = 0f): GalleryCardPose {
     if (motion == OpenMotion.COVER || !hasBounds || p <= 0.0005f || p >= 0.9995f) return open
     val fade = OpeningMath.thumbnailFade(motion, p)
     val shadow = OpeningMath.thumbnailShadow(p)
-    val slot = slotPose(geometry, localIdx, density, dirSign)
+    val slot = slotPose(geometry, localIdx, density, dirSign, pagesAway)
     val strip = HandoverPose(
       centerX = centerX + compact.xDp * density * dirSign,
       centerY = bottomY - (StackedDeckMath.COMPACT_ANCHOR_Y_FROM_BOTTOM_DP - compact.yDp) * density,
@@ -2319,7 +2320,7 @@ internal fun PresetStudioStage(
             timing = timing,
           )
           val open = if (i == selected && fIdx == openFamily) {
-            stageBoundsHolder.thumbnailPose(motion, dealt, compact, gridGeometry, i - spans[fIdx].startIdx, densityScale, dirSign, p)
+            stageBoundsHolder.thumbnailPose(motion, dealt, compact, gridGeometry, i - spans[fIdx].startIdx, densityScale, dirSign, p, pagesAway = fIdx - pagePos)
           } else {
             dealt
           }
