@@ -2,7 +2,6 @@ package app.cardnest.ui.screens.showcase
 
 import androidx.compose.animation.VectorConverter
 import androidx.compose.animation.core.AnimationVector4D
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableIntState
@@ -34,8 +33,6 @@ import kotlinx.coroutines.launch
 
 private const val ROOM_STIFFNESS = 240f
 private const val DRAG_STIFFNESS = 850f
-private const val INK_HOLD_MS = 70f
-private const val INK_SWAP_MS = 80f
 private const val INSTANT_SECONDS = 10f
 
 // A third of one step of an 8 bit color, so the snap at the end cannot be seen.
@@ -57,19 +54,12 @@ internal class AnimatedAtmosphere(initial: CardAtmosphere, private val isRtl: Bo
   private val mixFrame = mutableIntStateOf(0)
   private val tokens = ArrayList<Token>(17)
 
-  private inner class Token(initial: Color, val isInk: Boolean, val pick: (CardAtmosphere) -> Color) : State<Color> {
-    private val frame: MutableIntState = if (isInk) inkFrame else roomFrame
+  private abstract inner class Token(initial: Color, private val frame: MutableIntState, val pick: (CardAtmosphere) -> Color) : State<Color> {
+    val isInk get() = frame === inkFrame
     var current = initial
-      private set
-    private var goalColor = initial
-    private val goal = FloatArray(4).also { initial.writeTo(it) }
-    private val from = goal.copyOf()
-    private val now = goal.copyOf()
-    private val velocity = FloatArray(4)
-    private var isSwapping = false
-    private var swapMs = 0f
+      protected set
     var isSettled = true
-      private set
+      protected set
 
     override val value: Color
       get() {
@@ -81,38 +71,74 @@ internal class AnimatedAtmosphere(initial: CardAtmosphere, private val isRtl: Bo
       tokens.add(this)
     }
 
-    fun aim(target: CardAtmosphere, isFast: Boolean): Boolean {
+    // Returns whether it has somewhere new to go.
+    abstract fun aim(target: CardAtmosphere): Boolean
+
+    abstract fun step(seconds: Float, omega: Float)
+  }
+
+  private inner class RoomToken(initial: Color, pick: (CardAtmosphere) -> Color) : Token(initial, roomFrame, pick) {
+    private var goalColor = initial
+    private val spring = ColorSpring(initial)
+
+    override fun aim(target: CardAtmosphere): Boolean {
       val next = pick(target)
       if (next == goalColor) return false
       goalColor = next
-      next.writeTo(goal)
-      // Text and icons hold, then swap while the room passes mid grey. Fading at the room's pace leaves them invisible halfway.
-      isSwapping = isInk && !isFast
-      swapMs = 0f
-      now.copyInto(from)
+      spring.aim(next)
       isSettled = false
       return true
     }
 
-    fun step(seconds: Float, omega: Float) {
-      if (isSettled) return
-      if (isSwapping) {
-        swapMs += seconds * 1000f
-        val t = FastOutSlowInEasing.transform(((swapMs - INK_HOLD_MS) / INK_SWAP_MS).coerceIn(0f, 1f))
-        for (i in now.indices) {
-          now[i] = from[i] + (goal[i] - from[i]) * t
-          velocity[i] = 0f
-        }
-        isSettled = t >= 1f
-      } else {
-        isSettled = springStep(now, velocity, goal, omega, seconds)
-      }
-      current = if (isSettled) goalColor else OKLAB_VECTOR.convertFromVector(AnimationVector4D(now[0], now[1], now[2], now[3]))
+    override fun step(seconds: Float, omega: Float) {
+      isSettled = spring.step(seconds, omega)
+      current = if (isSettled) goalColor else colorOf(spring.now)
     }
   }
 
-  private fun room(initial: CardAtmosphere, pick: (CardAtmosphere) -> Color): State<Color> = Token(pick(initial), isInk = false, pick)
-  private fun ink(initial: CardAtmosphere, pick: (CardAtmosphere) -> Color): State<Color> = Token(pick(initial), isInk = true, pick)
+  // Text and icons are light in a dark room and dark in a light one. Fading between the two at the room's pace leaves them
+  // invisible halfway, so each room has its own color and they swap quickly, right as the room itself passes the middle.
+  private inner class InkToken(initial: Color, isLight: Boolean, pick: (CardAtmosphere) -> Color) : Token(initial, inkFrame, pick) {
+    private var goalColor = initial
+    private var isGoalLight = isLight
+    private val inDark = ColorSpring(initial)
+    private val inLight = ColorSpring(initial)
+    private val blend = FloatArray(4)
+
+    override fun aim(target: CardAtmosphere): Boolean {
+      val next = pick(target)
+      if (next == goalColor && target.isLight == isGoalLight) return false
+      goalColor = next
+      isGoalLight = target.isLight
+      val side = if (isGoalLight) inLight else inDark
+      val shown = if (isGoalLight) lightShare() else 1f - lightShare()
+      if (shown <= 0f) side.snapTo(next) else side.aim(next)
+      isSettled = false
+      return true
+    }
+
+    override fun step(seconds: Float, omega: Float) {
+      val isDarkDone = inDark.step(seconds, omega)
+      val isLightDone = inLight.step(seconds, omega)
+      isSettled = isDarkDone && isLightDone && isMixSettled
+      val share = lightShare()
+      for (i in blend.indices) blend[i] = inDark.now[i] + (inLight.now[i] - inDark.now[i]) * share
+      current = if (isSettled) goalColor else colorOf(blend)
+    }
+
+    private fun lightShare(): Float {
+      val t = ((mix[1] - 0.42f) / 0.16f).coerceIn(0f, 1f)
+      return t * t * (3f - 2f * t)
+    }
+  }
+
+  private val mixGoal = floatArrayOf(initial.twoTone, if (initial.isLight) 1f else 0f)
+  private val mix = mixGoal.copyOf()
+  private val mixVelocity = FloatArray(2)
+  private var isMixSettled = true
+
+  private fun room(initial: CardAtmosphere, pick: (CardAtmosphere) -> Color): State<Color> = RoomToken(pick(initial), pick)
+  private fun ink(initial: CardAtmosphere, pick: (CardAtmosphere) -> Color): State<Color> = InkToken(pick(initial), initial.isLight, pick)
 
   val stageTop = room(initial) { it.stageTop }
   val stageBottom = room(initial) { it.stageBottom }
@@ -130,11 +156,6 @@ internal class AnimatedAtmosphere(initial: CardAtmosphere, private val isRtl: Bo
   val dockEnd = room(initial) { it.dockEnd }
   val tonalStart = room(initial) { it.tonalStart }
   val tonalEnd = room(initial) { it.tonalEnd }
-
-  private val mixGoal = floatArrayOf(initial.twoTone, if (initial.isLight) 1f else 0f)
-  private val mix = mixGoal.copyOf()
-  private val mixVelocity = FloatArray(2)
-  private var isMixSettled = true
 
   val twoTone: State<Float> = Mix(0)
 
@@ -157,9 +178,9 @@ internal class AnimatedAtmosphere(initial: CardAtmosphere, private val isRtl: Bo
   }
 
   // Returns whether anything has somewhere new to go.
-  private fun aim(target: CardAtmosphere, isFast: Boolean): Boolean {
+  private fun aim(target: CardAtmosphere): Boolean {
     var hasChanged = false
-    for (token in tokens) if (token.aim(target, isFast)) hasChanged = true
+    for (token in tokens) if (token.aim(target)) hasChanged = true
     val light = if (target.isLight) 1f else 0f
     if (mixGoal[0] != target.twoTone || mixGoal[1] != light) {
       mixGoal[0] = target.twoTone
@@ -181,7 +202,7 @@ internal class AnimatedAtmosphere(initial: CardAtmosphere, private val isRtl: Bo
       if (token.isSettled) continue
       val before = token.current
       token.step(seconds, omega)
-      // Text and icons hold still at first. Nothing needs drawing again for that.
+      // Text and icons hold still until the room is halfway. Nothing needs drawing again for that.
       if (token.current != before) if (token.isInk) hasInkMoved = true else hasRoomMoved = true
       if (!token.isSettled) isDone = false
     }
@@ -201,7 +222,7 @@ internal class AnimatedAtmosphere(initial: CardAtmosphere, private val isRtl: Bo
     launch {
       snapshotFlow { target() to isFast() }.collect { (atmosphere, fast) ->
         // Letting go of a color changes nothing about where the room is heading, so it also keeps its pace.
-        if (aim(atmosphere, fast)) {
+        if (aim(atmosphere)) {
           omega = sqrt(if (fast) DRAG_STIFFNESS else ROOM_STIFFNESS)
           changed.trySend(Unit)
         }
@@ -224,6 +245,24 @@ internal class AnimatedAtmosphere(initial: CardAtmosphere, private val isRtl: Bo
 // Follows the phone's animation speed setting. With animations off everything arrives at once.
 internal fun motionSeconds(elapsedNanos: Long, durationScale: Float): Float =
   if (durationScale <= 0f) INSTANT_SECONDS else (elapsedNanos / 1_000_000_000f / durationScale).coerceAtMost(INSTANT_SECONDS)
+
+private class ColorSpring(initial: Color) {
+  private val goal = FloatArray(4).also { initial.writeTo(it) }
+  private val velocity = FloatArray(4)
+  val now = goal.copyOf()
+
+  fun aim(color: Color) = color.writeTo(goal)
+
+  fun snapTo(color: Color) {
+    color.writeTo(goal)
+    goal.copyInto(now)
+    velocity.fill(0f)
+  }
+
+  fun step(seconds: Float, omega: Float): Boolean = springStep(now, velocity, goal, omega, seconds)
+}
+
+private fun colorOf(v: FloatArray): Color = OKLAB_VECTOR.convertFromVector(AnimationVector4D(v[0], v[1], v[2], v[3]))
 
 private fun Color.writeTo(out: FloatArray) {
   val v = OKLAB_VECTOR.convertToVector(this)

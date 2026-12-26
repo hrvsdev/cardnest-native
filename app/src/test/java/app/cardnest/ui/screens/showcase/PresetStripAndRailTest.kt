@@ -397,21 +397,100 @@ class PresetStripAndRailTest {
   }
 
   @Test
-  fun travellingLabelsGlideEvenlyAndPassEachFamilyUnderTheNeedle() {
+  fun labelsHoldStillInsideAFamilyAndGlideBetweenThem() {
     val spans = StackedDeckMath.computeFamilySpans(CardPresets.deckOrder)
-    spans.forEachIndexed { f, span ->
-      assertEquals(f.toFloat(), StackedDeckMath.travelLabelPosition(spans, span.centerIdx), 0.001f)
+    val frame = 1f / 120f
+    val glide = LabelGlide(0f)
+
+    // Every frame of a swipe, as (from, to, frames), after which the labels get time to rest.
+    fun swipe(from: Float, to: Float, frames: Int, rest: Int = 0): List<Float> = (1..frames + rest).map { n ->
+      val u = from + (to - from) * (n / frames.toFloat()).coerceAtMost(1f)
+      glide.advance(StackedDeckMath.compactLabelPositionForScroll(spans, u), { glide.position }, frame)
+      glide.position
     }
 
-    val step = 0.25f
-    var previous = StackedDeckMath.travelLabelPosition(spans, 0f)
-    var u = step
-    while (u <= CardPresets.deckOrder.lastIndex) {
-      val next = StackedDeckMath.travelLabelPosition(spans, u)
-      assertTrue("Label moved ${next - previous} families at $u", next - previous in 0f..0.04f)
-      previous = next
-      u += step
+    val inside = swipe(spans[0].startIdx.toFloat(), spans[0].endIdx.toFloat(), 4) + swipe(spans[0].endIdx.toFloat(), spans[0].startIdx.toFloat(), 4)
+    assertTrue(inside.all { it == 0f })
+
+    val edge = spans[0].endIdx.toFloat()
+    val path = listOf(0f) + swipe(edge, edge + 1f, 6) + swipe(edge + 1f, edge, 6) + swipe(edge, edge + 1f, 6, rest = 120)
+    path.zipWithNext { a, b -> assertTrue("Jumped from $a to $b", abs(b - a) < 0.09f) }
+    assertTrue(path.all { it in 0f..1.001f })
+    assertEquals(1f, path.last(), 0f)
+  }
+
+  @Test
+  fun skippingAFamilyNeverParksItsName() {
+    val spans = StackedDeckMath.computeFamilySpans(CardPresets.deckOrder)
+    val path = LabelPath(spans)
+    val from = spans[0].endIdx.toFloat()
+    val to = spans[2].startIdx
+    path.fly(from, 0f, to)
+    val labels = (0..100).map { path.labelAt(from + (to - from) * it / 100f, isDragging = false, flightTarget = to) }
+    labels.zipWithNext { a, b -> assertEquals(0.02f, b - a, 0.001f) }
+    assertEquals(2f, labels.last(), 0.001f)
+
+    // Caught halfway, the names wait there and only move the way the finger does.
+    val caughtAt = from + (to - from) * 0.4f
+    val caught = path.labelAt(caughtAt, isDragging = false, flightTarget = to)
+    path.grab(caughtAt, caught)
+    assertEquals(caught, path.labelAt(caughtAt, isDragging = true, flightTarget = null), 0.001f)
+    val onward = (0..200).map { path.labelAt(caughtAt + (to - caughtAt) * it / 200f, isDragging = true, flightTarget = null) }
+    val back = (0..200).map { path.labelAt(caughtAt + (from - caughtAt) * it / 200f, isDragging = true, flightTarget = null) }
+    onward.zipWithNext { a, b -> assertTrue(b >= a - 0.0001f) }
+    back.zipWithNext { a, b -> assertTrue(b <= a + 0.0001f) }
+    assertEquals(2f, onward.last(), 0.001f)
+    assertEquals(0f, back.last(), 0.001f)
+  }
+
+  @Test
+  fun aQuickDragAlongTheTicksDoesNotStopAtEachName() {
+    val spans = StackedDeckMath.computeFamilySpans(CardPresets.deckOrder)
+    val frame = 1f / 120f
+    fun drag(cardsPerSec: Float, onRail: Boolean): List<Float> {
+      val path = LabelPath(spans)
+      val glide = LabelGlide(0f)
+      path.grab(0f, 0f, onRail)
+      return (1..(spans[3].startIdx / cardsPerSec / frame).toInt()).map { n ->
+        val u = n * frame * cardsPerSec
+        path.follow(u, true, frame)
+        glide.advance(path.labelAt(u, true, null), { glide.position }, frame)
+        glide.position
+      }
     }
+    // The slowest the names get between the first and last family they pass, in families per second.
+    fun slowest(labels: List<Float>) = labels.zipWithNext().filter { (a, _) -> a in 0.6f..2.4f }.minOf { (a, b) -> (b - a) / frame }
+    assertTrue(slowest(drag(28f, onRail = true)) > 1.2f)
+    assertTrue(slowest(drag(28f, onRail = false)) < 0.6f)
+    assertEquals(0f, slowest(drag(5f, onRail = true)), 0.05f)
+  }
+
+  @Test
+  fun openCardsAreEquallySpacedWhicheverIsChosen() {
+    val presets = CardPresets.deckOrder
+    val spans = StackedDeckMath.computeFamilySpans(presets)
+    val span = spans[1]
+    for (chosen in span.startIdx..span.endIdx) {
+      val poses = StackedDeckMath.computeCardPoses(presets, spans, chosen.toFloat())
+      fun half(i: Int) = poses[i].scale * StackedDeckMath.BASE_CARD_WIDTH_DP * 0.5f
+      for (i in (chosen - 2).coerceAtLeast(span.startIdx - 1)..(chosen + 1).coerceAtMost(span.endIdx)) {
+        val gap = (poses[i + 1].xDp - half(i + 1)) - (poses[i].xDp + half(i))
+        assertEquals("Between $i and ${i + 1} with $chosen chosen", StackedDeckMath.CARD_GAP_DP, gap, 0.1f)
+      }
+    }
+  }
+
+  @Test
+  fun namesDimOnlyWhileALongRushLasts() {
+    val glide = LabelGlide(0f)
+    fun lowestFocus(target: (Int) -> Float): Float = (1..240).minOf { n ->
+      glide.advance(target(n), { glide.position }, 1f / 120f)
+      glide.focus
+    }
+    assertEquals(1f, lowestFocus { n -> if (n / 12 % 2 == 0) 1f else 0f }, 0f)
+    glide.snapTo(0f)
+    assertTrue(lowestFocus { n -> (n / 20f).coerceAtMost(6f) } < 0.5f)
+    assertEquals(1f, glide.focus, 0f)
   }
 
   @Test

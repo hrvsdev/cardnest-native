@@ -13,6 +13,7 @@ import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -106,7 +107,8 @@ class MainActivity : FragmentActivity() {
         applyFlagSecure(preferences.flagSecureEnabled)
       }
 
-      LaunchedEffect(darkTheme) {
+      // Runs before any screen's own effect, so a screen that colors its bars differently has the last word.
+      DisposableEffect(darkTheme) {
         val style = if (darkTheme) {
           SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         } else {
@@ -114,6 +116,7 @@ class MainActivity : FragmentActivity() {
         }
 
         enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+        onDispose {}
       }
 
       val launchReveal = remember { Animatable(if (startHiddenForSplash) 0f else 1f) }

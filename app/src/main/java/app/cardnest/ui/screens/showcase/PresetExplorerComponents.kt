@@ -46,8 +46,10 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.dropShadow
@@ -122,6 +124,8 @@ import app.cardnest.ui.components.card.forgetEngravingMask
 import app.cardnest.ui.motion.CardNestHaptics
 import app.cardnest.ui.theme.CardFonts
 import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.exp
 import kotlin.math.floor
 import kotlin.math.roundToInt
 import kotlin.math.sign
@@ -131,6 +135,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
@@ -144,7 +149,6 @@ internal data class FamilySpan(
   val endIdx: Int,
 ) {
   val count: Int get() = endIdx - startIdx + 1
-  val centerIdx: Float get() = (startIdx + endIdx) * 0.5f
 }
 
 internal data class StackedCardPose(
@@ -302,22 +306,26 @@ internal object StackedDeckMath {
   }
 
   // A selected face and its name label share one line of the card, so they trade places without overlapping.
-  fun printAlpha(selection: Float): Float = smoothstep((selection - 0.22f) / 0.78f)
+  fun printAlpha(selection: Float): Float = smoothstep((selection - 0.42f) / 0.58f)
 
-  fun nameAlpha(selection: Float): Float = 1f - smoothstep(selection / 0.55f)
+  fun nameAlpha(selection: Float): Float = 1f - smoothstep(selection / 0.38f)
 
   // Compact deck geometry (preserved cleanly from committed 57115d0).
   const val BASE_CARD_WIDTH_DP = 84f
   const val BASE_CARD_HEIGHT_DP = 53f
   const val COMPACT_ANCHOR_Y_FROM_BOTTOM_DP = 47f
-  const val OPEN_STEP_DP = 106f
-  const val FIRST_DECK_STEP_DP = 111f
+  const val FOCUSED_CARD_WIDTH_DP = 104f
+  const val FOLDED_CARD_WIDTH_DP = 78f
+  const val CARD_GAP_DP = 12f
   const val FOLDED_DECK_STEP_DP = 97f
+
+  // From the chosen card to the next one.
+  const val OPEN_STEP_DP = (FOCUSED_CARD_WIDTH_DP + BASE_CARD_WIDTH_DP) * 0.5f + CARD_GAP_DP
   const val UNFOLD_WINDOW = 1.0f
   const val DEAL_FULL_RADIUS = 2.1f
   const val DEAL_TAPER_SPAN = 1.0f
-  const val FOCUS_SCALE = 104f / BASE_CARD_WIDTH_DP
-  const val FOLDED_FRONT_SCALE = 78f / BASE_CARD_WIDTH_DP
+  const val FOCUS_SCALE = FOCUSED_CARD_WIDTH_DP / BASE_CARD_WIDTH_DP
+  const val FOLDED_FRONT_SCALE = FOLDED_CARD_WIDTH_DP / BASE_CARD_WIDTH_DP
 
   // Hold-to-fold family scrubber constants (smooth 1:1 hard-clamped scrubbing across 0..7 with all 64 ticks preserved).
   const val HOLD_FOLD_DELAY_MS = 240L
@@ -398,16 +406,6 @@ internal object StackedDeckMath {
       }
     }
     return spans.lastIndex.toFloat()
-  }
-
-  // Family labels rest centered, so a fast swipe would make them jump a whole label at each family edge. In travel they
-  // glide evenly instead, passing each family's middle exactly under the needle.
-  fun travelLabelPosition(spans: List<FamilySpan>, u: Float): Float {
-    if (spans.isEmpty()) return 0f
-    if (u <= spans.first().centerIdx) return 0f
-    if (u >= spans.last().centerIdx) return spans.lastIndex.toFloat()
-    val lo = spans.indexOfLast { it.centerIdx <= u }.coerceIn(0, spans.lastIndex - 1)
-    return lo + (u - spans[lo].centerIdx) / (spans[lo + 1].centerIdx - spans[lo].centerIdx)
   }
 
   // Browsing rests the needle on the family's own tall mark. Its middle falls between two ticks, which looks like a miss.
@@ -517,6 +515,14 @@ internal object StackedDeckMath {
       opennessForFamily(spans[f], clampedU) * (1f - foldAll)
     }
 
+    val focusGain = (1f - travelSuppression.coerceIn(0f, 1f)) * (1f - foldAll)
+
+    // Cards are spaced by the width they are drawn at, so the gap beside a small card equals the one beside the chosen card.
+    fun widthDp(i: Int, open: Float): Float {
+      val resting = lerpF(FOLDED_CARD_WIDTH_DP, BASE_CARD_WIDTH_DP, open)
+      return lerpF(resting, FOCUSED_CARD_WIDTH_DP, smoothstep(1f - abs(i - clampedU).coerceIn(0f, 1f)) * focusGain)
+    }
+
     val rawX = FloatArray(n)
     var cursor = 0f
     for (i in 0 until n) {
@@ -531,14 +537,12 @@ internal object StackedDeckMath {
           } else {
             0f
           }
-          cursor += OPEN_STEP_DP * o * localDeal
+          cursor += ((widthDp(i - 1, o) + widthDp(i, o)) * 0.5f + CARD_GAP_DP) * o * localDeal
         } else {
           val a = openness[prevFam]
           val b = openness[curFam]
-          val boundaryStep = FOLDED_DECK_STEP_DP +
-            (FIRST_DECK_STEP_DP - FOLDED_DECK_STEP_DP) * minOf(1f, a + b) -
-            (FIRST_DECK_STEP_DP - OPEN_STEP_DP) * minOf(a, b)
-          cursor += boundaryStep
+          val gap = lerpF(FOLDED_DECK_STEP_DP - FOLDED_CARD_WIDTH_DP, CARD_GAP_DP, minOf(1f, a + b))
+          cursor += (widthDp(i - 1, a) + widthDp(i, b)) * 0.5f + gap
         }
       }
       rawX[i] = cursor
@@ -560,7 +564,6 @@ internal object StackedDeckMath {
       (foldedFamilyAnchor - clampedFam) * FOLDED_DECK_STEP_DP
     val anchorX = lerpF(normalAnchorX, foldedAnchorX, foldAll)
 
-    val focusGain = (1f - travelSuppression.coerceIn(0f, 1f)) * (1f - foldAll)
     val normalCenterFam = familyIndexForPreset(spans, clampedU.roundToInt().coerceIn(0, n - 1)).toFloat()
     val centerFamFloat = lerpF(normalCenterFam, foldedFamilyAnchor, foldAll)
 
@@ -935,8 +938,10 @@ internal fun PresetStudioStage(
   onGestureActiveChange: (Boolean) -> Unit,
   onExpandDragDeltaPx: (Float) -> Unit,
   onExpandDragEndPx: (Float) -> Unit,
+  onExpandDragCancel: (Boolean) -> Unit,
   onCollapseExpand: () -> Unit,
   onSelectPreset: (CardPreset) -> Unit,
+  onRestoreLook: () -> Unit,
   onResetPreset: () -> Unit,
 ) {
   val presets = CardPresets.deckOrder
@@ -1161,30 +1166,24 @@ internal fun PresetStudioStage(
     )
   }
 
-  // No family name lights up while names rush past the needle. This stays off for one-step taps and single page turns.
-  val areLabelsInTravel by remember {
-    derivedStateOf {
-      val target = flightTargetIdx.value
-      val pagesLeft = if (expandedPagePos.isRunning) abs(expandedPagePos.value - expandedPagePos.targetValue) else 0f
-      when {
-        isHoldFolded.value || overviewProgress.value > 0.0005f -> false
-        isFastDragging.value -> true
-        isExpanded -> pagesLeft > 1.2f
-        else -> target != null && abs(scrollIndex.value - target) > 2.5f
-      }
+  val labelGlide = remember(spans) { LabelGlide(StackedDeckMath.compactLabelPositionForScroll(spans, scrollIndex.value)) }
+  fun shownLabelPosition(): Float {
+    val p = expandProgressProvider().coerceIn(0f, 1f)
+    return labelGlide.position + (expandedPagePos.value - labelGlide.position) * p
+  }
+  val labelPath = remember(spans) { LabelPath(spans) }
+  fun labelTarget(): Float = labelPath.labelAt(scrollIndex.value, isDragging.value, flightTargetIdx.value)
+  LaunchedEffect(labelGlide) {
+    labelGlide.run(target = ::labelTarget, shown = ::shownLabelPosition, isHeld = { isDragging.value }) { seconds ->
+      labelPath.follow(scrollIndex.value, isDragging.value, seconds)
     }
   }
-  val labelTravel = remember { Animatable(0f) }
-  LaunchedEffect(areLabelsInTravel) {
-    labelTravel.animateTo(
-      targetValue = if (areLabelsInTravel) 1f else 0f,
-      animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = if (areLabelsInTravel) 4000f else 300f, visibilityThreshold = 0.002f),
-    )
-  }
-  fun compactLabelPosition(): Float {
-    val rest = StackedDeckMath.compactLabelPositionForScroll(spans, scrollIndex.value)
-    val travel = labelTravel.value
-    return if (travel <= 0f) rest else rest + (StackedDeckMath.travelLabelPosition(spans, scrollIndex.value) - rest) * travel
+
+  // Touching the row catches it. The names carry on from where they were.
+  fun catchFlight(onRail: Boolean) {
+    labelPath.grab(scrollIndex.value, labelTarget(), onRail)
+    flightTargetIdx.value = null
+    isDragging.value = true
   }
 
   val pressedDeckFamily = remember { mutableStateOf<Int?>(null) }
@@ -1195,14 +1194,18 @@ internal fun PresetStudioStage(
   val currentSelectedIdx by rememberUpdatedState(selectedIdx)
   val currentIsEdited by rememberUpdatedState(isEdited)
   val currentOnSelect by rememberUpdatedState(onSelectPreset)
+  val currentOnRestore by rememberUpdatedState(onRestoreLook)
+  val currentIsActive by rememberUpdatedState(isActive)
   val currentOnReset by rememberUpdatedState(onResetPreset)
   val currentOnExpandDelta by rememberUpdatedState(onExpandDragDeltaPx)
   val currentOnExpandEnd by rememberUpdatedState(onExpandDragEndPx)
+  val currentOnExpandCancel by rememberUpdatedState(onExpandDragCancel)
   val currentOnCollapse by rememberUpdatedState(onCollapseExpand)
   val currentOnGestureActive by rememberUpdatedState(onGestureActiveChange)
 
-  fun launchScrollFlight(targetIdx: Int, initialVelocityPresetsPerSec: Float = 0f, onArrive: () -> Unit = {}) {
+  fun launchScrollFlight(targetIdx: Int, initialVelocityPresetsPerSec: Float = 0f, startLabel: Float = labelTarget(), onArrive: () -> Unit = {}) {
     val jumpDist = abs(scrollIndex.value - targetIdx)
+    labelPath.fly(scrollIndex.value, startLabel, targetIdx)
     flightTargetIdx.value = targetIdx
     scope.launch {
       try {
@@ -1469,7 +1472,10 @@ internal fun PresetStudioStage(
         try {
           val before = currentCompactPoses()
           val startU = scrollIndex.value
+          val startLabel = labelGlide.position
           scrollIndex.snapTo(dest.toFloat())
+          labelPath.clear()
+          labelGlide.snapTo(targetFam.toFloat())
           isHoldFolded.value = false
           val after = compactPoseCache.get(dest.toFloat(), travelSuppression.value, holdFoldProgress.value, holdFoldPos.value, familyFronts, familyFrontsRev.intValue)
           val unfolded = 1f - holdFoldProgress.value.coerceIn(0f, 1f)
@@ -1477,7 +1483,7 @@ internal fun PresetStudioStage(
             before = before,
             after = after,
             railJumpDp = (StackedDeckMath.railDpForContinuousIndex(railPosDp, dest.toFloat()) - StackedDeckMath.railDpForContinuousIndex(railPosDp, startU)) * unfolded,
-            labelJumpFamilies = (StackedDeckMath.compactLabelPositionForScroll(spans, startU) - StackedDeckMath.compactLabelPositionForScroll(spans, dest.toFloat())) * unfolded,
+            labelJumpFamilies = (startLabel - targetFam) * unfolded,
           )
 
           if (dest != currentSelectedIdx) {
@@ -1545,6 +1551,7 @@ internal fun PresetStudioStage(
           var prevSampleMillis = down.uptimeMillis
           val caughtFlight = !expandedAtStart && isFlightInTheAir()
           var holdFoldJob: Job? = null
+          val startSelectedIdx = currentSelectedIdx.coerceIn(0, presets.lastIndex)
           var lastDispatchedIdx = currentSelectedIdx
           var lastCenterIdx = scrollIndex.value.roundToInt().coerceIn(0, presets.lastIndex)
           var rawCompactU = scrollIndex.value
@@ -1581,8 +1588,7 @@ internal fun PresetStudioStage(
               haptics.sliderTick(progress = 0.16f, velocityFactor = 0.10f)
               scope.launch { deckPressProgress.animateTo(1f, deckPressSpec) }
             }
-            flightTargetIdx.value = null
-            isDragging.value = true
+            catchFlight(onRail = false)
             isFastDragging.value = false
             scope.launch { scrollIndex.stop() }
 
@@ -1771,6 +1777,7 @@ internal fun PresetStudioStage(
             swipe.cancel()
             holdFoldJob?.cancel()
             if (activeGestureOwner.value === ownerToken) {
+              val releaseLabel = labelTarget()
               isDragging.value = false
               isFastDragging.value = false
               pressedExpandedIdx.value = null
@@ -1791,9 +1798,8 @@ internal fun PresetStudioStage(
                 activeGestureOwner.value = null
                 finishHoldFold(startFoldFam, completedCleanly, -(vx * dirSign) / holdFoldDeckStepPx)
               } else if (verticalMorphMode) {
-                val vy = if (completedCleanly) screenVelocityTracker.calculateVelocity().y else 0f
                 activeGestureOwner.value = null
-                currentOnExpandEnd(vy)
+                if (completedCleanly) currentOnExpandEnd(screenVelocityTracker.calculateVelocity().y) else currentOnExpandCancel(expandedAtStart)
               } else if (expandedAtStart) {
                 val heldStill = releaseUptimeMillis - lastMoveUptimeMillis > 80L
                 val vxPx = if (horizontalMoved && completedCleanly && !cancelledByOtherAxis && !heldStill) {
@@ -1819,7 +1825,9 @@ internal fun PresetStudioStage(
                     currentOnCollapse()
                   }
                 } else {
-                  val targetPage = if (!completedCleanly || cancelledByOtherAxis || !horizontalMoved) {
+                  val targetPage = if (horizontalMoved && !completedCleanly) {
+                    startPageIdx
+                  } else if (!completedCleanly || cancelledByOtherAxis || !horizontalMoved) {
                     expandedPagePos.value.roundToInt().coerceIn(0, spans.lastIndex)
                   } else {
                     val step = when {
@@ -1848,10 +1856,19 @@ internal fun PresetStudioStage(
                 val releaseVxPx = if (horizontalMoved && completedCleanly && !cancelledByOtherAxis && !heldStill) velocityTracker.calculateVelocity().x else 0f
                 val releaseVelocityPresetsPerSec = -(releaseVxPx * dirSign) / deckStepPx
 
-                val targetIdx = if (caughtFlight && !horizontalMoved) {
+                val isTakenAway = !completedCleanly && !cancelledByOtherAxis
+                if (isTakenAway && currentIsActive && lastDispatchedIdx != startSelectedIdx) {
+                  lastDispatchedIdx = startSelectedIdx
+                  currentOnRestore()
+                }
+
+                val targetIdx = if (isTakenAway) {
+                  // If the tab was left, the card stays as it is.
+                  if (currentIsActive) startSelectedIdx else lastDispatchedIdx.coerceIn(0, presets.lastIndex)
+                } else if (caughtFlight && !horizontalMoved) {
                   lastCenterIdx
-                } else if (!completedCleanly || cancelledByOtherAxis) {
-                  currentSelectedIdx.coerceIn(0, presets.lastIndex)
+                } else if (cancelledByOtherAxis) {
+                  startSelectedIdx
                 } else if (!horizontalMoved) {
                   downHit?.presetIdx ?: currentSelectedIdx.coerceIn(0, presets.lastIndex)
                 } else {
@@ -1876,7 +1893,7 @@ internal fun PresetStudioStage(
                 }
 
                 activeGestureOwner.value = null
-                launchScrollFlight(targetIdx, if (horizontalMoved) releaseVelocityPresetsPerSec else 0f, if (landsLater) landing(targetIdx, ::choose) else ({}))
+                launchScrollFlight(targetIdx, if (horizontalMoved) releaseVelocityPresetsPerSec else 0f, releaseLabel, if (landsLater) landing(targetIdx, ::choose) else ({}))
               }
             }
           }
@@ -1916,6 +1933,7 @@ internal fun PresetStudioStage(
           var prevSampleMillis = down.uptimeMillis
           val caughtFlight = !expandedAtStart && isFlightInTheAir()
           var holdFoldJob: Job? = null
+          val startSelectedIdx = currentSelectedIdx.coerceIn(0, presets.lastIndex)
           var lastDispatchedIdx = currentSelectedIdx
           var lastTickIdx = scrollIndex.value.roundToInt().coerceIn(0, presets.lastIndex)
           var rawCompactU = scrollIndex.value
@@ -1945,8 +1963,7 @@ internal fun PresetStudioStage(
             choose = { if (!expandedAtStart) choose(it) },
           )
 
-          flightTargetIdx.value = null
-          isDragging.value = true
+          catchFlight(onRail = true)
           isFastDragging.value = false
           if (expandedAtStart) {
             scope.launch { expandedPagePos.stop() }
@@ -2029,6 +2046,10 @@ internal fun PresetStudioStage(
                   holdFoldJob?.cancel()
                   verticalMorphMode = true
                   if (caughtFlight) choose(lastTickIdx)
+                  if (expandedAtStart) {
+                    val page = expandedPagePos.value.roundToInt().coerceIn(0, spans.lastIndex).toFloat()
+                    scope.launch { expandedPagePos.animateTo(page, pageSpring, initialVelocity = 0f) }
+                  }
                 } else if (totalDy >= viewConfig.touchSlop && totalDy > totalDx) {
                   holdFoldJob?.cancel()
                   cancelledByVertical = true
@@ -2095,6 +2116,7 @@ internal fun PresetStudioStage(
             swipe.cancel()
             holdFoldJob?.cancel()
             if (activeGestureOwner.value === ownerToken) {
+              val releaseLabel = labelTarget()
               isDragging.value = false
               isFastDragging.value = false
               pressedExpandedIdx.value = null
@@ -2109,9 +2131,8 @@ internal fun PresetStudioStage(
                 activeGestureOwner.value = null
                 finishHoldFold(startFoldFam, completedCleanly, -(vx * dirSign) / holdFoldRailStepPx)
               } else if (verticalMorphMode) {
-                val vy = if (completedCleanly) screenVelocityTracker.calculateVelocity().y else 0f
                 activeGestureOwner.value = null
-                currentOnExpandEnd(vy)
+                if (completedCleanly) currentOnExpandEnd(screenVelocityTracker.calculateVelocity().y) else currentOnExpandCancel(expandedAtStart)
               } else if (expandedAtStart) {
                 val heldStill = releaseUptimeMillis - lastMoveUptimeMillis > 80L
                 val vxDpPerSec = if (moved && completedCleanly && !cancelledByVertical && !heldStill) {
@@ -2121,7 +2142,9 @@ internal fun PresetStudioStage(
                 }
                 val velFamiliesPerSec = -(vxDpPerSec * dirSign) / StackedDeckMath.RAIL_EXPANDED_FAMILY_STEP_DP
 
-                val targetFamily = if (!completedCleanly || cancelledByVertical) {
+                val targetFamily = if (moved && !completedCleanly) {
+                  startPageIdx
+                } else if (!completedCleanly || cancelledByVertical) {
                   expandedPagePos.value.roundToInt().coerceIn(0, spans.lastIndex)
                 } else if (!moved) {
                   val tapOffsetDp = ((startX - trackWidth * 0.5f) / densityScale) * dirSign
@@ -2162,15 +2185,24 @@ internal fun PresetStudioStage(
                 }
                 val releaseVelocityPresetsPerSec = -(vxDpPerSec * dirSign) / StackedDeckMath.RAIL_DRAG_STEP_DP
 
-                val targetIdx = if (caughtFlight && !moved) {
+                val isTakenAway = !completedCleanly && !cancelledByVertical
+                if (isTakenAway && currentIsActive && lastDispatchedIdx != startSelectedIdx) {
+                  lastDispatchedIdx = startSelectedIdx
+                  currentOnRestore()
+                }
+
+                val targetIdx = if (isTakenAway) {
+                  // If the tab was left, the card stays as it is.
+                  if (currentIsActive) startSelectedIdx else lastDispatchedIdx.coerceIn(0, presets.lastIndex)
+                } else if (caughtFlight && !moved) {
                   lastTickIdx
-                } else if (!completedCleanly || cancelledByVertical) {
-                  currentSelectedIdx.coerceIn(0, presets.lastIndex)
+                } else if (cancelledByVertical) {
+                  startSelectedIdx
                 } else if (!moved) {
                   val tapOffsetDp = ((startX - trackWidth * 0.5f) / densityScale) * dirSign
                   val tappedLowerLabelRow = startY > size.height * 0.50f
                   if (tappedLowerLabelRow) {
-                    val labelXs = StackedDeckMath.computeFamilyLabelX(spans, compactLabelPosition())
+                    val labelXs = StackedDeckMath.computeFamilyLabelX(spans, labelGlide.position)
                     val hitFamily = hitTestVisibleFamilyLabel(labelXs, tapOffsetDp)
                     val currentFamily = StackedDeckMath.familyIndexForPreset(spans, lastDispatchedIdx)
                     if (hitFamily != null && hitFamily != currentFamily) {
@@ -2199,7 +2231,7 @@ internal fun PresetStudioStage(
                 }
 
                 activeGestureOwner.value = null
-                launchScrollFlight(targetIdx, if (moved) releaseVelocityPresetsPerSec else 0f, if (landsLater) landing(targetIdx, ::choose) else ({}))
+                launchScrollFlight(targetIdx, if (moved) releaseVelocityPresetsPerSec else 0f, releaseLabel, if (landsLater) landing(targetIdx, ::choose) else ({}))
               }
             }
           }
@@ -2427,8 +2459,7 @@ internal fun PresetStudioStage(
           val currentExpandedU = StackedDeckMath.continuousPresetIndexForFamilyPage(spans, expandedPagePos.value, selectedIdx)
           val activeRailU = currentCompactU + (currentExpandedU - currentCompactU) * p
 
-          val compactLabelPos = compactLabelPosition()
-          val normalLabelFamily = compactLabelPos + (expandedPagePos.value - compactLabelPos) * p
+          val normalLabelFamily = shownLabelPosition()
           val foldDisplayPos = if (overviewP > 0f) overviewPos.value else holdFoldPos.value
           val labelCenterFamily = normalLabelFamily + (foldDisplayPos - normalLabelFamily) * foldP + releaseOffset.labelOffsetFamilies
           val lightMix = inkMix(lightMixProvider())
@@ -2504,7 +2535,7 @@ internal fun PresetStudioStage(
             (StackedDeckMath.HOLD_FOLD_LABEL_FADE_END_DP - StackedDeckMath.LABEL_FADE_END_DP) * foldP
           val fadeSpan = (fadeEndDp - fadeStartDp).coerceAtLeast(1f)
           val labelXs = StackedDeckMath.computeFamilyLabelX(spans, labelCenterFamily, labelPitchDp)
-          val labelFocusGain = 1f - labelTravel.value * (1f - foldP)
+          val labelFocusGain = labelGlide.focus + (1f - labelGlide.focus) * foldP
 
           for (f in spans.indices) {
             val xDp = labelXs[f]
@@ -2558,7 +2589,7 @@ internal fun PresetStudioStage(
 
 // Decides when a swipe along the row or the rail picks a card. A slow drag picks each card as it passes. A fast one picks
 // nothing until the finger has stopped rushing, so the hero, room, and labels are not dragged through every card on the way.
-private class SwipeSelection(
+internal class SwipeSelection(
   private val scope: CoroutineScope,
   private val fastPresetsPerSec: Float,
   private val isFast: MutableState<Boolean>,
@@ -3065,6 +3096,165 @@ private fun rememberNameMask(name: String, useDarkInk: Boolean, scene: GalleryCe
     }
   }
   return mask
+}
+
+// Where the family names belong while the row moves. Under a finger they follow the family at the needle. Once the row is
+// heading for a card, they go straight to that card's family with it, without stopping at the families in between.
+internal class LabelPath(private val spans: List<FamilySpan>) {
+  private var fromU = 0f
+  private var fromLabel = 0f
+  private var isAnchored = false
+  private var destination: Int? = null
+
+  // A quick drag along the ticks crosses a whole family in a blink. The names then glide evenly instead of stopping at each
+  // one, by averaging over the cards around the needle. Short nudges and slow drags average over nothing.
+  private val familySize = if (spans.isEmpty()) 0f else spans.sumOf { it.count } / spans.size.toFloat()
+  private var isOnRail = false
+  private var spread = 0f
+  private var speed = 0f
+  private var travelled = 0f
+  private var direction = 0f
+  private var lastU = 0f
+
+  fun follow(u: Float, isDragging: Boolean, seconds: Float) {
+    if (seconds <= 0f) return
+    val moved = u - lastU
+    lastU = u
+    if (moved != 0f && sign(moved) != direction) {
+      direction = sign(moved)
+      travelled = 0f
+    }
+    travelled += abs(moved)
+    speed += (abs(moved) / seconds - speed) * (1f - exp(-seconds / 0.08f))
+    val wanted = if (isOnRail && isDragging) minOf(familySize * ((speed - 8f) / 12f).coerceIn(0f, 1f), travelled) else 0f
+    spread += (wanted - spread) * (1f - exp(-seconds / (if (wanted > spread) 0.05f else 0.16f)))
+    if (spread < 0.01f && wanted == 0f) spread = 0f
+  }
+
+  fun fly(u: Float, label: Float, targetIdx: Int) {
+    fromU = u
+    fromLabel = label
+    isAnchored = true
+    destination = targetIdx
+  }
+
+  fun grab(u: Float, label: Float, onRail: Boolean = false) {
+    isOnRail = onRail
+    spread = 0f
+    speed = 0f
+    travelled = 0f
+    lastU = u
+    fromU = u
+    fromLabel = label
+    isAnchored = true
+    destination = null
+  }
+
+  fun clear() {
+    isAnchored = false
+    destination = null
+  }
+
+  fun labelAt(u: Float, isDragging: Boolean, flightTarget: Int?): Float {
+    val to = destination
+    return when {
+      !isAnchored -> restingLabel(u)
+      to != null && to == flightTarget -> between(u, to.toFloat())
+      to == null && isDragging && spread > 0f -> {
+        var sum = 0f
+        for (k in 0..SPREAD_STEPS) sum += draggedLabel(u + spread * (k / SPREAD_STEPS.toFloat() - 0.5f))
+        sum / (SPREAD_STEPS + 1)
+      }
+      to == null && isDragging -> draggedLabel(u)
+      else -> restingLabel(u)
+    }
+  }
+
+  // A row caught between two families keeps its names there, and joins the usual path at the next family either way.
+  private fun draggedLabel(u: Float): Float {
+    if (abs(fromLabel - restingLabel(fromU)) < 0.001f) return restingLabel(u)
+    val ahead = maxOf(fromU + 1f, spans[ceil(fromLabel).toInt().coerceIn(0, spans.lastIndex)].startIdx.toFloat())
+    val behind = minOf(fromU - 1f, spans[floor(fromLabel).toInt().coerceIn(0, spans.lastIndex)].endIdx.toFloat())
+    return when {
+      u >= ahead || u <= behind -> restingLabel(u)
+      u >= fromU -> between(u, ahead)
+      else -> between(u, behind)
+    }
+  }
+
+  private fun between(u: Float, toU: Float): Float {
+    if (abs(toU - fromU) < 0.001f) return restingLabel(toU)
+    return fromLabel + (restingLabel(toU) - fromLabel) * ((u - fromU) / (toU - fromU)).coerceIn(0f, 1f)
+  }
+
+  private fun restingLabel(u: Float): Float = StackedDeckMath.compactLabelPositionForScroll(spans, u)
+
+  private companion object {
+    const val SPREAD_STEPS = 16
+  }
+}
+
+// Moves the family names. They hold still inside a family and glide when the needle enters another one, on one spring at
+// every speed, so nothing switches halfway through a swipe or when it turns back.
+internal class LabelGlide(start: Float) {
+  private val positionState = mutableFloatStateOf(start)
+  private val focusState = mutableFloatStateOf(1f)
+  private var trail = start
+  private var speed = 0f
+  private var trailSpeed = 0f
+
+  val position: Float get() = positionState.floatValue
+
+  // How strongly the name under the needle lights up. The trail lags further behind the longer a rush lasts. Up to one family
+  // it changes nothing, past that the names stay dim.
+  val focus: Float get() = focusState.floatValue
+
+  fun snapTo(family: Float) {
+    positionState.floatValue = family
+    trail = family
+    focusState.floatValue = 1f
+    speed = 0f
+    trailSpeed = 0f
+  }
+
+  fun advance(target: Float, shown: () -> Float, seconds: Float) {
+    follow(position, speed, target, GLIDE_RATE, seconds) { p, v -> positionState.floatValue = p; speed = v }
+    val shownNow = shown()
+    follow(trail, trailSpeed, shownNow, TRAIL_RATE, seconds) { p, v -> trail = p; trailSpeed = v }
+    val t = ((abs(shownNow - trail) - 1f) / 0.8f).coerceIn(0f, 1f)
+    focusState.floatValue = 1f - t * t * (3f - 2f * t)
+  }
+
+  suspend fun run(target: () -> Float, shown: () -> Float, isHeld: () -> Boolean, onFrame: (Float) -> Unit) {
+    val durationScale = currentCoroutineContext()[MotionDurationScale]
+    while (true) {
+      snapshotFlow { isHeld() || position != target() || trail != shown() }.first { it }
+      var last = 0L
+      while (isHeld() || position != target() || trail != shown()) {
+        withFrameNanos { now ->
+          val seconds = if (last == 0L) 1f / 120f else ((now - last) / 1e9f).coerceIn(0f, 0.034f)
+          last = now
+          onFrame(seconds)
+          advance(target(), shown, motionSeconds((seconds * 1e9f).toLong(), durationScale?.scaleFactor ?: 1f))
+        }
+      }
+    }
+  }
+
+  // Exact critically damped spring, so it feels the same at any frame rate.
+  private inline fun follow(from: Float, velocity: Float, to: Float, rate: Float, seconds: Float, set: (Float, Float) -> Unit) {
+    val offset = from - to
+    val carry = velocity + rate * offset
+    val decay = exp(-rate * seconds)
+    val nextOffset = (offset + carry * seconds) * decay
+    val nextVelocity = (velocity - rate * carry * seconds) * decay
+    if (abs(nextOffset) < 0.0005f && abs(nextVelocity) < 0.02f) set(to, 0f) else set(to + nextOffset, nextVelocity)
+  }
+
+  private companion object {
+    const val GLIDE_RATE = 22f
+    const val TRAIL_RATE = 8f
+  }
 }
 
 // Letting go before the fold has finished switches the strip to a new resting layout. This carries the difference between

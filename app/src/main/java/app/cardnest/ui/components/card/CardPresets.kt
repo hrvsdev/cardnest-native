@@ -562,7 +562,7 @@ object CardPresets {
       shader = CardShader.METALLIC,
       finish = CardFinish.ANODIZED_GRAIN,
       colors = listOf(0xFF210F0B, 0xFF57291E, 0xFFA65E46),
-      seed = 1.38f,
+      seed = 0.38f,
       grain = 0.22f,
     ),
 

@@ -5,10 +5,12 @@ import android.os.SystemClock
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationSpec
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -46,7 +48,6 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.ToggleButtonDefaults
@@ -72,6 +73,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -124,6 +126,7 @@ import kotlin.math.ceil
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -232,6 +235,8 @@ internal fun MoodPadInstrument(recipe: CardColorRecipe, isActive: Boolean, tonal
   val padDragGen = remember { mutableIntStateOf(0) }
   val padPeekGen = remember { mutableIntStateOf(0) }
   val pigmentGestureGen = remember { mutableIntStateOf(0) }
+  // A quick drag let go while the marker is still gliding to the finger. It counts once the marker is there.
+  val unfinishedDrag = remember { arrayOfNulls<() -> Unit>(1) }
 
   // Critically-damped glide for taps and harmony switches so reticle + ghost dots move in unison without bounce-back.
   val glideSpring = remember { spring<Float>(dampingRatio = 0.96f, stiffness = 540f) }
@@ -408,6 +413,7 @@ internal fun MoodPadInstrument(recipe: CardColorRecipe, isActive: Boolean, tonal
           val down = awaitFirstDown(requireUnconsumed = false)
           val width = size.width.coerceAtLeast(1)
           val height = size.height.coerceAtLeast(1)
+          unfinishedDrag[0]?.invoke()
           val useLiveVisual = isDraggingPadState.value || isDraggingPigmentState.value
           val visualHue = if (useLiveVisual) liveRecipeState.value.coordinates.hue else animHue.value
           val visualDepth = if (useLiveVisual) liveRecipeState.value.coordinates.depth else animDepth.value
@@ -437,6 +443,20 @@ internal fun MoodPadInstrument(recipe: CardColorRecipe, isActive: Boolean, tonal
           var topEdgeY = Float.NaN
           var bottomEdgeY = Float.NaN
 
+          // A drag that starts away from the marker lets it, and the color, glide to the finger instead of jumping there.
+          var pointer = down.position
+          var lag = Offset.Zero
+          var lagShare = 0f
+          var catchUp: Job? = null
+
+          fun padTarget() = clampPadPos(pointer + grabOffset + lag * lagShare, width.toFloat(), height.toFloat())
+          fun movePad(target: Offset): CardColorRecipe {
+            val updated = mapPadTouch(target, width, height, liveRecipeState.value)
+            liveRecipeState.value = updated
+            currentOnLive(updated)
+            return updated
+          }
+
           try {
             while (true) {
               val event = awaitPointerEvent()
@@ -465,8 +485,17 @@ internal fun MoodPadInstrument(recipe: CardColorRecipe, isActive: Boolean, tonal
                   animSeparation.stop()
                 }
 
+                pointer = change.position
                 if (!grabbedReticle) {
                   haptics.sliderGrab()
+                  lag = reticleCenter - pointer
+                  lagShare = 1f
+                  catchUp = scope.launch {
+                    animate(1f, 0f, animationSpec = tween(150)) { share, _ ->
+                      lagShare = share
+                      movePad(padTarget())
+                    }
+                  }
                 }
 
                 val startDepth = liveRecipeState.value.coordinates.depth
@@ -475,10 +504,8 @@ internal fun MoodPadInstrument(recipe: CardColorRecipe, isActive: Boolean, tonal
                 topEdgeY = if (topEdgeArmed) Float.NaN else down.position.y
                 bottomEdgeY = if (bottomEdgeArmed) Float.NaN else down.position.y
 
-                val startTarget = clampPadPos(change.position + grabOffset, width.toFloat(), height.toFloat())
-
-                val updated = mapPadTouch(startTarget, width, height, liveRecipeState.value)
-                liveRecipeState.value = updated
+                val startTarget = padTarget()
+                val updated = movePad(startTarget)
                 lastTickPos = startTarget
                 lastTickTimeMs = SystemClock.uptimeMillis()
 
@@ -493,17 +520,14 @@ internal fun MoodPadInstrument(recipe: CardColorRecipe, isActive: Boolean, tonal
                   bottomEdgeY = startTarget.y
                 }
 
-                currentOnLive(updated)
                 change.consume()
                 continue
               }
 
               change.consume()
-              val clampedPos = clampPadPos(change.position + grabOffset, width.toFloat(), height.toFloat())
-
-              val updated = mapPadTouch(clampedPos, width, height, liveRecipeState.value)
-              liveRecipeState.value = updated
-              currentOnLive(updated)
+              pointer = change.position
+              val clampedPos = padTarget()
+              val updated = movePad(clampedPos)
 
               val depth = updated.coordinates.depth
               if (depth >= 0.995f && topEdgeArmed) {
@@ -540,6 +564,7 @@ internal fun MoodPadInstrument(recipe: CardColorRecipe, isActive: Boolean, tonal
           } finally {
             isPeekingPadState.value = false
             peekCoordsState.value = null
+            if (!completedCleanly) catchUp?.cancel()
 
             if (isDragging) {
               if (!completedCleanly) {
@@ -570,26 +595,47 @@ internal fun MoodPadInstrument(recipe: CardColorRecipe, isActive: Boolean, tonal
                   currentOnCancel()
                 }
               } else {
-                val padCoords = liveRecipeState.value.coordinates
-                val committed = committedRecipeState.value.withCoordinates(hue = padCoords.hue, depth = padCoords.depth)
-                val pigmentStillHeld = isDraggingPigmentState.value
-                committedRecipeState.value = committed
+                val glide = catchUp?.takeIf { it.isActive }
+                fun finishDrag() {
+                  val padCoords = liveRecipeState.value.coordinates
+                  val committed = committedRecipeState.value.withCoordinates(hue = padCoords.hue, depth = padCoords.depth)
+                  val pigmentStillHeld = isDraggingPigmentState.value
+                  committedRecipeState.value = committed
 
-                scope.launch {
-                  val j1 = launch { animHue.snapTo(padCoords.hue) }
-                  val j2 = launch { animDepth.snapTo(padCoords.depth) }
-                  val j3 = launch { animSeparation.snapTo(committed.coordinates.separation) }
-                  j1.join()
-                  j2.join()
-                  j3.join()
-                  if (padDragGen.intValue == myDragGen) {
-                    isDraggingPadState.value = false
+                  scope.launch {
+                    val j1 = launch { animHue.snapTo(padCoords.hue) }
+                    val j2 = launch { animDepth.snapTo(padCoords.depth) }
+                    val j3 = launch { animSeparation.snapTo(committed.coordinates.separation) }
+                    j1.join()
+                    j2.join()
+                    j3.join()
+                    if (padDragGen.intValue == myDragGen) {
+                      isDraggingPadState.value = false
+                    }
+                  }
+
+                  currentOnCommit(committed, true)
+                  if (pigmentStillHeld) {
+                    currentOnLive(liveRecipeState.value)
                   }
                 }
 
-                currentOnCommit(committed, true)
-                if (pigmentStillHeld) {
-                  currentOnLive(liveRecipeState.value)
+                if (glide == null) {
+                  finishDrag()
+                } else {
+                  fun finishOnce() {
+                    unfinishedDrag[0] = null
+                    glide.cancel()
+                    lagShare = 0f
+                    movePad(padTarget())
+                    finishDrag()
+                  }
+                  val finish = ::finishOnce
+                  unfinishedDrag[0] = finish
+                  scope.launch {
+                    glide.join()
+                    if (unfinishedDrag[0] === finish) finish()
+                  }
                 }
               }
             } else if (grabbedReticle) {
@@ -739,11 +785,14 @@ internal fun MoodPadInstrument(recipe: CardColorRecipe, isActive: Boolean, tonal
       activeContainer = activeContainer,
       haptics = haptics,
       onInteractStateChange = { interacting -> isInteractingPigmentState.value = interacting },
-      onDragStateChange = { dragging ->
+      onDragStateChange = { dragging, hasDragged ->
         val myGen = ++pigmentGestureGen.intValue
         if (dragging) {
           scope.launch { animPigment.stop() }
           isDraggingPigmentState.value = true
+        } else if (!hasDragged) {
+          // A tap leaves the thumb where it was and lets the new color carry it over.
+          isDraggingPigmentState.value = false
         } else {
           val targetPigment = liveRecipeState.value.coordinates.pigment
           scope.launch {
@@ -770,6 +819,8 @@ internal fun MoodPadInstrument(recipe: CardColorRecipe, isActive: Boolean, tonal
         }
 
         currentOnCommit(committed, fromDrag)
+        // The touch stopped the thumb. A second tap on the same spot changes no color, so nothing else would send it on.
+        if (!fromDrag) scope.launch { animPigment.animateTo(p, glideSpring) }
         if (padStillHeld) {
           currentOnLive(liveRecipeState.value)
         }
@@ -887,7 +938,11 @@ private fun HarmonyButtonRow(separation: Float, showReset: Boolean, buttonColors
       }
     }
 
-    AnimatedVisibility(showReset, enter = expandHorizontally(CardNestMotion.visualEffectSpring()) + fadeIn(), exit = shrinkHorizontally(CardNestMotion.visualEffectSpring()) + fadeOut()) {
+    AnimatedVisibility(
+      visible = showReset,
+      enter = expandHorizontally(CardNestMotion.layoutSpring(), expandFrom = Alignment.End, clip = false) + fadeIn(tween(120, delayMillis = 100)),
+      exit = shrinkHorizontally(CardNestMotion.layoutSpring(), shrinkTowards = Alignment.End, clip = false) + fadeOut(tween(90)),
+    ) {
       FilledTonalIconButton(onReset, iconShapes, Modifier.padding(start = 8.dp).size(40.dp), colors = iconColors) {
         Icon(
           painter = rememberIcon(R.drawable.ic_reset),
@@ -992,7 +1047,6 @@ internal fun ColorValueHud(state: ColorHudState, isPanelOpen: () -> Boolean, ove
   val isPlaced by remember(source) { derivedStateOf { isActive || alpha.value > 0f } }
   if (!isReady && !isPlaced) return
 
-  val lastColors = remember { arrayOf(Color.Transparent to Color.Transparent) }
   val scale = remember { Animatable(0.88f) }
   val scaleSpec = CardNestMotion.fastSpatial<Float>()
   LaunchedEffect(isActive) {
@@ -1021,19 +1075,18 @@ internal fun ColorValueHud(state: ColorHudState, isPanelOpen: () -> Boolean, ove
       }
       .clearAndSetSemantics {},
   ) {
-    // While hidden it keeps its last colors, or every change of the room would rebuild it.
-    if (isPlaced) lastColors[0] = containerColor() to contentColor()
-    ColorHudBubble(shown.value, lastColors[0].first, lastColors[0].second)
+    ColorHudBubble(shown.value, containerColor, contentColor)
   }
 }
 
 @Composable
-private fun ColorHudBubble(values: ColorHudValues, containerColor: Color, contentColor: Color) {
+private fun ColorHudBubble(values: ColorHudValues, containerColor: () -> Color, contentColor: () -> Color) {
   val displayMode = values.mode
   val tabularStyle = remember { TextStyle(fontFeatureSettings = "tnum") }
 
-  Surface(color = containerColor, contentColor = contentColor, shape = CircleShape, shadowElevation = 4.dp) {
-    Row(Modifier.padding(horizontal = 14.dp, vertical = 6.dp), Arrangement.spacedBy(5.dp), Alignment.CenterVertically) {
+  // Colored while drawing: a color drag moves the room, and with it these colors, on every frame.
+  Box(Modifier.shadow(4.dp, CircleShape).drawBehind { drawRect(containerColor()) }) {
+    Row(Modifier.graphicsLayer { colorFilter = ColorFilter.tint(contentColor()) }.padding(horizontal = 14.dp, vertical = 6.dp), Arrangement.spacedBy(5.dp), Alignment.CenterVertically) {
       if (displayMode == ColorHudMode.PAD || displayMode == ColorHudMode.BOTH) {
         Text(
           text = "Hue",
@@ -1041,7 +1094,7 @@ private fun ColorHudBubble(values: ColorHudValues, containerColor: Color, conten
           fontWeight = FontWeight.Medium,
           fontSize = 12.sp,
           letterSpacing = 0.01.em,
-          color = contentColor.copy(alpha = 0.86f),
+          color = Color.White.copy(alpha = 0.86f),
         )
 
         Text(
@@ -1050,7 +1103,7 @@ private fun ColorHudBubble(values: ColorHudValues, containerColor: Color, conten
           fontWeight = FontWeight.SemiBold,
           fontSize = 12.5.sp,
           letterSpacing = 0.01.em,
-          color = contentColor,
+          color = Color.White,
           style = tabularStyle,
         )
 
@@ -1059,7 +1112,7 @@ private fun ColorHudBubble(values: ColorHudValues, containerColor: Color, conten
           fontFamily = CardFonts.appUi,
           fontWeight = FontWeight.SemiBold,
           fontSize = 12.sp,
-          color = contentColor.copy(alpha = 0.62f),
+          color = Color.White.copy(alpha = 0.62f),
         )
 
         Text(
@@ -1068,7 +1121,7 @@ private fun ColorHudBubble(values: ColorHudValues, containerColor: Color, conten
           fontWeight = FontWeight.Medium,
           fontSize = 12.sp,
           letterSpacing = 0.01.em,
-          color = contentColor.copy(alpha = 0.86f),
+          color = Color.White.copy(alpha = 0.86f),
         )
 
         Text(
@@ -1077,7 +1130,7 @@ private fun ColorHudBubble(values: ColorHudValues, containerColor: Color, conten
           fontWeight = FontWeight.SemiBold,
           fontSize = 12.5.sp,
           letterSpacing = 0.01.em,
-          color = contentColor,
+          color = Color.White,
           style = tabularStyle,
         )
       }
@@ -1088,7 +1141,7 @@ private fun ColorHudBubble(values: ColorHudValues, containerColor: Color, conten
           fontFamily = CardFonts.appUi,
           fontWeight = FontWeight.SemiBold,
           fontSize = 12.sp,
-          color = contentColor.copy(alpha = 0.62f),
+          color = Color.White.copy(alpha = 0.62f),
         )
       }
 
@@ -1099,7 +1152,7 @@ private fun ColorHudBubble(values: ColorHudValues, containerColor: Color, conten
           fontWeight = FontWeight.Medium,
           fontSize = 12.sp,
           letterSpacing = 0.01.em,
-          color = contentColor.copy(alpha = 0.86f),
+          color = Color.White.copy(alpha = 0.86f),
         )
 
         Text(
@@ -1108,7 +1161,7 @@ private fun ColorHudBubble(values: ColorHudValues, containerColor: Color, conten
           fontWeight = FontWeight.SemiBold,
           fontSize = 12.5.sp,
           letterSpacing = 0.01.em,
-          color = contentColor,
+          color = Color.White,
           style = tabularStyle,
         )
       }
@@ -1148,7 +1201,7 @@ private class TrackBrushCache {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun PigmentExpressiveSlider(pigmentValueProvider: () -> Float, trackColorsProvider: () -> Triple<Color, Color, Color>, tonalContainer: () -> Color, onTonalContainer: () -> Color, activeContainer: () -> Color, haptics: CardNestHaptics, onInteractStateChange: (Boolean) -> Unit, onDragStateChange: (Boolean) -> Unit, onLivePigment: (Float) -> Unit, onCommitPigment: (Float, Boolean) -> Unit, onCancelPigment: () -> Unit) {
+private fun PigmentExpressiveSlider(pigmentValueProvider: () -> Float, trackColorsProvider: () -> Triple<Color, Color, Color>, tonalContainer: () -> Color, onTonalContainer: () -> Color, activeContainer: () -> Color, haptics: CardNestHaptics, onInteractStateChange: (Boolean) -> Unit, onDragStateChange: (dragging: Boolean, hasDragged: Boolean) -> Unit, onLivePigment: (Float) -> Unit, onCommitPigment: (Float, Boolean) -> Unit, onCancelPigment: () -> Unit) {
   val interactionSource = remember { MutableInteractionSource() }
   val isPressed by interactionSource.collectIsPressedAsState()
   val isDragged by interactionSource.collectIsDraggedAsState()
@@ -1204,7 +1257,7 @@ private fun PigmentExpressiveSlider(pigmentValueProvider: () -> Float, trackColo
             if (isActivelySliding.value) {
               isActivelySliding.value = false
               currentCancel()
-              currentDragState(false)
+              currentDragState(false, true)
             }
           }
         }
@@ -1250,7 +1303,7 @@ private fun PigmentExpressiveSlider(pigmentValueProvider: () -> Float, trackColo
       if (!isActivelySliding.value) {
         val preGestureValue = latestPigmentRef.floatValue
         isActivelySliding.value = true
-        currentDragState(true)
+        currentDragState(true, false)
         haptics.sliderGrab()
         lastTickPigmentRef.floatValue = clamped
         lastTickTimeMsRef.longValue = nowMs
@@ -1300,7 +1353,9 @@ private fun PigmentExpressiveSlider(pigmentValueProvider: () -> Float, trackColo
 
       if (isActivelySliding.value) {
         isActivelySliding.value = false
-        currentDragState(false)
+        currentDragState(false, fromDrag || wasCancelled)
+        // The slider has already moved its thumb to the tap. Put it back, or it shows there for a frame before it glides over.
+        if (!fromDrag && !wasCancelled) sliderState.value = pigmentValueProvider().coerceIn(0f, 1f)
 
         if (wasCancelled) {
           currentCancel()
@@ -1396,25 +1451,27 @@ private fun PigmentExpressiveSlider(pigmentValueProvider: () -> Float, trackColo
           }
         }
 
-        // Strict single-side inset chroma droplet: switches cleanly at the threshold so it never ghosts on both sides.
+        // The droplet sits on one side of the thumb only: it fades out on one before it fades in on the other.
         val activeLen = if (isRtl) size.width - rightSegLeft else leftSegRight
         val inactiveLen = if (isRtl) leftSegRight else size.width - rightSegLeft
         val minCapForIconPx = 26.dp.toPx()
         val iconInsetPx = 14.dp.toPx()
         val cy = size.height * 0.5f
 
+        val iconAlpha = (abs(activeLen - minCapForIconPx) / 4.dp.toPx()).coerceAtMost(1f)
+
         if (activeLen >= minCapForIconPx) {
           val iconX = if (isRtl) size.width - iconInsetPx else iconInsetPx
           val ink = if (neutralColor.luminance() > 0.20f) {
-            Color(0xFF14171D).copy(alpha = 0.84f)
+            Color(0xFF14171D).copy(alpha = 0.84f * iconAlpha)
           } else {
-            Color(0xFFF8FAFC).copy(alpha = 0.90f)
+            Color(0xFFF8FAFC).copy(alpha = 0.90f * iconAlpha)
           }
 
           drawPigmentDropletIcon(dropletPath, Offset(iconX, cy), ink, isRtl)
         } else if (inactiveLen >= minCapForIconPx) {
           val iconX = if (isRtl) leftSegRight - iconInsetPx else rightSegLeft + iconInsetPx
-          drawPigmentDropletIcon(dropletPath, Offset(iconX, cy), onTonalContainer().copy(alpha = 0.78f), isRtl)
+          drawPigmentDropletIcon(dropletPath, Offset(iconX, cy), onTonalContainer().copy(alpha = 0.78f * iconAlpha), isRtl)
         }
       }
     },

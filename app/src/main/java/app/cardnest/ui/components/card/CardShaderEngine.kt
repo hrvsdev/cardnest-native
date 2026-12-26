@@ -5,6 +5,7 @@ import java.util.concurrent.atomic.AtomicReference
 import androidx.compose.animation.Animatable as ColorAnimatable
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.spring
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -38,10 +39,58 @@ import kotlinx.coroutines.launch
 private const val SHADER_DRIFT_RANGE_SEC = 14f
 private const val SHADER_DRIFT_PAUSE_MS = 10L
 
-private fun <T> fluidMorphSpring() = spring<T>(
-  dampingRatio = Spring.DampingRatioNoBouncy,
-  stiffness = 135f,
-)
+// As fast as the room, so card and room change color as one light.
+private fun <T> colorSpring() = spring<T>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 240f)
+
+private fun <T> patternSpring() = spring<T>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 180f)
+
+private fun <T> catchUpSpring() = spring<T>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 1400f)
+
+/**
+ * How far a remix has turned the light on metal, and where its second reflection lies. Every preset stays below the first seed
+ * that changes anything. Worked out here and not from the seed in the shader, where a seed on its way to another look swung the
+ * light back and forth.
+ */
+private fun metalLight(seed: Float): Offset {
+  val remix = (seed - 0.90f).coerceAtLeast(0f)
+  return Offset(0.42f * sin(remix * 2.8f), 0.14f + 0.16f * sin(remix * 1.9f))
+}
+
+/** Blends from one shader or finish to the next. The card can blend only two at a time. */
+@Stable
+internal class ModeMorph<T>(initial: T) {
+  var from by mutableStateOf(initial)
+    private set
+  var to by mutableStateOf(initial)
+    private set
+  val amount = Animatable(1f)
+
+  fun shows(mode: T): Boolean = to == mode || (from == mode && amount.value < 1f)
+
+  suspend fun snapTo(mode: T) {
+    from = mode
+    to = mode
+    amount.snapTo(1f)
+  }
+
+  suspend fun morphTo(mode: T) {
+    if (mode != to) {
+      if (mode == from) {
+        // Back to where it came from: turn around in place.
+        from = to
+        to = mode
+        amount.snapTo(1f - amount.value)
+      } else {
+        // A third look has to wait until this one is in. Starting over from halfway would jump.
+        if (amount.value < 1f) amount.animateTo(1f, catchUpSpring())
+        from = to
+        to = mode
+        amount.snapTo(0f)
+      }
+    }
+    if (amount.value < 1f) amount.animateTo(1f, patternSpring())
+  }
+}
 
 @Stable
 internal class CardShaderState(
@@ -51,18 +100,16 @@ internal class CardShaderState(
   val color2Anim: Animatable<Color, *>,
   val color3Anim: Animatable<Color, *>,
   val seedState: State<Float>,
+  private val metalLightAnim: Animatable<Offset, *>,
   val grainState: State<Float>,
   val colorCountState: State<Float>,
   val lightCardState: State<Float>,
-  val prevShader: CardShader,
-  val currShader: CardShader,
-  val shaderMorph: Animatable<Float, *>,
-  val prevFinish: CardFinish,
-  val currFinish: CardFinish,
-  val finishMorph: Animatable<Float, *>,
+  val shaderMorph: ModeMorph<CardShader>,
+  val finishMorph: ModeMorph<CardFinish>,
   val timeState: State<Float>,
   val snapToken: Int,
   val appliedSnapToken: Int,
+  private val snapsColorsOnly: Boolean,
   private val paletteCache: CardPaletteCache,
 ) {
   // The slab edge follows the same morphing colors as the face instead of snapping to the next spec.
@@ -96,16 +143,18 @@ internal class CardShaderState(
     shader.setFloatUniform("uTilt", tilt.x, tilt.y)
     shader.setFloatUniform("uTime", timeState.value * driftAmount)
     shader.setFloatUniform("uSeed", if (useImmediateSpec) spec.seed else seedState.value)
+    val metal = if (useImmediateSpec) metalLight(spec.seed) else metalLightAnim.value
+    shader.setFloatUniform("uMetalLight", metal.x, metal.y)
     shader.setFloatUniform("uGrain", if (useImmediateSpec) spec.grain else grainState.value)
     shader.setFloatUniform("uCornerRadius", cornerRadiusPx)
     shader.setFloatUniform("uColorCount", count)
-    shader.setFloatUniform("uPrevShader", shaderModeIndex(if (useImmediateSpec) spec.shader else prevShader))
-    shader.setFloatUniform("uShaderMode", shaderModeIndex(if (useImmediateSpec) spec.shader else currShader))
-    shader.setFloatUniform("uShaderMorph", if (useImmediateSpec) 1f else shaderMorph.value)
-    shader.setFloatUniform("uPrevFinish", finishModeIndex(if (useImmediateSpec) spec.finish else prevFinish))
-    shader.setFloatUniform("uFinishMode", finishModeIndex(if (useImmediateSpec) spec.finish else currFinish))
-    shader.setFloatUniform("uFinishMorph", if (useImmediateSpec) 1f else finishMorph.value)
-    shader.setFloatUniform("uLightCard", if (useImmediateSpec) (if (spec.useDarkInk) 1f else 0f) else lightCardState.value)
+    shader.setFloatUniform("uPrevShader", shaderModeIndex(if (useImmediateSpec) spec.shader else shaderMorph.from))
+    shader.setFloatUniform("uShaderMode", shaderModeIndex(if (useImmediateSpec) spec.shader else shaderMorph.to))
+    shader.setFloatUniform("uShaderMorph", if (useImmediateSpec) 1f else shaderMorph.amount.value)
+    shader.setFloatUniform("uPrevFinish", finishModeIndex(if (useImmediateSpec) spec.finish else finishMorph.from))
+    shader.setFloatUniform("uFinishMode", finishModeIndex(if (useImmediateSpec) spec.finish else finishMorph.to))
+    shader.setFloatUniform("uFinishMorph", if (useImmediateSpec) 1f else finishMorph.amount.value)
+    shader.setFloatUniform("uLightCard", if (useImmediateSpec && !snapsColorsOnly) (if (spec.useDarkInk) 1f else 0f) else lightCardState.value)
     shader.setFloatUniform("uPxScale", pxScale.coerceAtLeast(0.15f))
     shader.setFloatUniform("uRecessAlpha", recessAlpha.coerceIn(0f, 1f))
     shader.setFloatUniform("uRecessColor", recessColor.red, recessColor.green, recessColor.blue)
@@ -126,16 +175,16 @@ internal fun rememberCardShaderState(spec: CardSurfaceSpec, animateTime: () -> B
   val color2Anim = remember { ColorAnimatable(spec.color2) }
   val color3Anim = remember { ColorAnimatable(spec.color3) }
   val seedAnim = remember { Animatable(spec.seed) }
+  val metalLightAnim = remember { Animatable(metalLight(spec.seed), Offset.VectorConverter) }
   val grainAnim = remember { Animatable(spec.grain) }
   val colorCountAnim = remember { Animatable(spec.colorCount.toFloat()) }
   val lightCardAnim = remember { Animatable(if (spec.useDarkInk) 1f else 0f) }
-  var prevShader by remember { mutableStateOf(spec.shader) }
-  var currShader by remember { mutableStateOf(spec.shader) }
-  val shaderMorph = remember { Animatable(1f) }
-  var prevFinish by remember { mutableStateOf(spec.finish) }
-  var currFinish by remember { mutableStateOf(spec.finish) }
-  val finishMorph = remember { Animatable(1f) }
+  val shaderMorph = remember { ModeMorph(spec.shader) }
+  val finishMorph = remember { ModeMorph(spec.finish) }
   var appliedSnapToken by remember { mutableIntStateOf(snapToken) }
+
+  // Letting go of a color snaps only the colors, which the finger has already brought there. Print still changing over carries on.
+  val snapsColorsOnly = spec.shader == shaderMorph.to && spec.finish == finishMorph.to && spec.seed == seedAnim.targetValue
 
   LaunchedEffect(spec, morphTransitions, snapToken) {
     val shouldSnap = !morphTransitions || snapToken != appliedSnapToken
@@ -148,47 +197,34 @@ internal fun rememberCardShaderState(spec: CardSurfaceSpec, animateTime: () -> B
       seedAnim.snapTo(spec.seed)
       grainAnim.snapTo(spec.grain)
       colorCountAnim.snapTo(spec.colorCount.toFloat())
-      lightCardAnim.snapTo(targetLight)
-      prevShader = spec.shader
-      currShader = spec.shader
-      shaderMorph.snapTo(1f)
-      prevFinish = spec.finish
-      currFinish = spec.finish
-      finishMorph.snapTo(1f)
+      metalLightAnim.snapTo(metalLight(spec.seed))
+      if (snapsColorsOnly && morphTransitions) {
+        launch { lightCardAnim.animateTo(targetLight, colorSpring()) }
+        launch { shaderMorph.morphTo(spec.shader) }
+        launch { finishMorph.morphTo(spec.finish) }
+      } else {
+        lightCardAnim.snapTo(targetLight)
+        shaderMorph.snapTo(spec.shader)
+        finishMorph.snapTo(spec.finish)
+      }
       appliedSnapToken = snapToken
     } else {
-      val colorSpec = fluidMorphSpring<Color>()
-      val floatSpec = fluidMorphSpring<Float>()
+      val colorSpec = colorSpring<Color>()
+      val floatSpec = colorSpring<Float>()
       launch { color0Anim.animateTo(spec.color0, colorSpec) }
       launch { color1Anim.animateTo(spec.color1, colorSpec) }
       launch { color2Anim.animateTo(spec.color2, colorSpec) }
       launch { color3Anim.animateTo(spec.color3, colorSpec) }
-      launch { seedAnim.animateTo(spec.seed, floatSpec) }
+      launch { seedAnim.animateTo(spec.seed, patternSpring()) }
+      if (spec.shader == CardShader.METALLIC) {
+        // Metal that is already showing turns its light. Metal just coming in starts with its own.
+        if (shaderMorph.shows(CardShader.METALLIC)) launch { metalLightAnim.animateTo(metalLight(spec.seed), patternSpring()) } else metalLightAnim.snapTo(metalLight(spec.seed))
+      }
       launch { grainAnim.animateTo(spec.grain, floatSpec) }
       launch { colorCountAnim.animateTo(spec.colorCount.toFloat(), floatSpec) }
       launch { lightCardAnim.animateTo(targetLight, floatSpec) }
-      if (spec.shader != currShader) {
-        prevShader = currShader
-        currShader = spec.shader
-        launch {
-          shaderMorph.snapTo(0f)
-          shaderMorph.animateTo(1f, floatSpec)
-        }
-      } else if (shaderMorph.value < 1f) {
-        // A newer look with the same shader cancelled this morph. Finish it, or the card stays half blended.
-        launch { shaderMorph.animateTo(1f, floatSpec) }
-      }
-      if (spec.finish != currFinish) {
-        prevFinish = currFinish
-        currFinish = spec.finish
-        launch {
-          finishMorph.snapTo(0f)
-          finishMorph.animateTo(1f, floatSpec)
-        }
-      } else if (finishMorph.value < 1f) {
-        // A newer look with the same finish cancelled this morph. Finish it, or the card stays half blended.
-        launch { finishMorph.animateTo(1f, floatSpec) }
-      }
+      launch { shaderMorph.morphTo(spec.shader) }
+      launch { finishMorph.morphTo(spec.finish) }
     }
   }
 
@@ -226,18 +262,16 @@ internal fun rememberCardShaderState(spec: CardSurfaceSpec, animateTime: () -> B
     color2Anim = color2Anim,
     color3Anim = color3Anim,
     seedState = seedState,
+    metalLightAnim = metalLightAnim,
     grainState = grainState,
     colorCountState = colorCountState,
     lightCardState = lightCardState,
-    prevShader = prevShader,
-    currShader = currShader,
     shaderMorph = shaderMorph,
-    prevFinish = prevFinish,
-    currFinish = currFinish,
     finishMorph = finishMorph,
     timeState = timeState,
     snapToken = snapToken,
     appliedSnapToken = appliedSnapToken,
+    snapsColorsOnly = snapsColorsOnly,
     paletteCache = paletteCache,
   )
 }
@@ -299,6 +333,7 @@ internal fun applyStaticCardSlabUniforms(
   shader.setFloatUniform("uTilt", tilt.x, tilt.y)
   shader.setFloatUniform("uTime", 0f)
   shader.setFloatUniform("uSeed", spec.seed)
+  metalLight(spec.seed).let { shader.setFloatUniform("uMetalLight", it.x, it.y) }
   shader.setFloatUniform("uGrain", spec.grain)
   shader.setFloatUniform("uCornerRadius", cornerRadiusPx)
   shader.setFloatUniform("uColorCount", spec.colorCount.toFloat())
@@ -416,6 +451,7 @@ private fun applyStaticSpecimenUniforms(shader: RuntimeShader, spec: CardSurface
   shader.setFloatUniform("uTilt", tilt.x, tilt.y)
   shader.setFloatUniform("uTime", 0f)
   shader.setFloatUniform("uSeed", spec.seed)
+  metalLight(spec.seed).let { shader.setFloatUniform("uMetalLight", it.x, it.y) }
   shader.setFloatUniform("uGrain", spec.grain)
   shader.setFloatUniform("uCornerRadius", cornerRadiusPx)
   shader.setFloatUniform("uColorCount", spec.colorCount.toFloat())

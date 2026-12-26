@@ -117,7 +117,8 @@ SlabSample evalCardSlab(float2 fragCoord, bool needsInkBrush) {
     float2 iridShift = float2(cos(film), sin(film + 0.65)) * (0.030 * (0.55 + 0.45 * fresnelBand));
     lab.y += iridShift.x * pearlW;
     lab.z += iridShift.y * pearlW;
-    lab.x = clamp(lab.x + fresnelBand * 0.038 * pearlW, 0.04, 0.96);
+    // The cap fades with the pearl. Left whole to the end, it let go all at once and the bright parts of the card jumped.
+    lab.x = mix(lab.x, clamp(lab.x + fresnelBand * 0.038, 0.04, 0.96), pearlW);
   }
 
   float3 rgb = linearToSrgb(max(oklabToLinear(lab), float3(0.0)));
@@ -298,6 +299,7 @@ uniform float2 uSize;
 uniform float2 uTilt;
 uniform float uTime;
 uniform float uSeed;
+uniform float2 uMetalLight;
 uniform float uGrain;
 uniform float uCornerRadius;
 uniform float uColorCount;
@@ -529,6 +531,9 @@ float3 evalShader(float mode, float2 uv, float2 p, float3 o0, float3 o1, float3 
   } else {
     // Clean sculptural studio light sweep (directional brushed hairlines belong exclusively to Brushed finish).
     float2 c = uv - float2(0.5 + uTilt.x * 0.22, 0.5 + uTilt.y * 0.18);
+    // Remix turns the light.
+    float turn = uMetalLight.x;
+    c = float2(c.x * cos(turn) - c.y * sin(turn), c.x * sin(turn) + c.y * cos(turn));
     float diagA = c.x * 0.86 + c.y * 0.51;
     float diagB = c.x * 0.42 - c.y * 0.90;
 
@@ -536,7 +541,7 @@ float3 evalShader(float mode, float2 uv, float2 p, float3 o0, float3 o1, float3 
     float beamTight = mix(22.0, 21.0, uLightCard);
     float primaryBeam = exp(-diagA * diagA * beamTight);
     float sharpCore = exp(-diagA * diagA * 68.0) * mix(0.32, 0.36, uLightCard);
-    float counterSweep = exp(-(diagB + 0.14) * (diagB + 0.14) * 24.0) * mix(0.24, 0.26, uLightCard);
+    float counterSweep = exp(-(diagB + uMetalLight.y) * (diagB + uMetalLight.y) * 24.0) * mix(0.24, 0.26, uLightCard);
     float baseGrad = smoothstep(0.0, 1.0, uv.x * 0.55 + uv.y * 0.45);
 
     float highlightMix = clamp(primaryBeam * 0.66 + sharpCore + counterSweep, 0.0, mix(1.0, 0.92, uLightCard));
@@ -739,7 +744,7 @@ half4 main(float2 fragCoord) {
     return half4(0.0);
   }
 
-  bool needsInkBrush = printAmt > 0.001 && uLightCard < 0.999 && cov > 0.002;
+  bool needsInkBrush = printAmt > 0.001 && uLightCard < 0.58 && cov > 0.002;
   SlabSample slab = evalCardSlab(fragCoord, needsInkBrush);
   float3 slabSrgb = linearToSrgb(slab.linearRgb);
 
@@ -761,7 +766,7 @@ half4 main(float2 fragCoord) {
     float fineName = (cov > 0.002) ? clamp(tone - float(src.b) / cov, 0.0, 1.0) : 0.0;
 
     // Live light faces never use the dark groove central-difference taps.
-    if (uMarkOnly <= 0.5 && uLightCard < 0.999) {
+    if (uMarkOnly <= 0.5 && uLightCard < 0.58) {
       aL = float(content.eval(fragCoord - float2(eps, 0.0)).a);
       aR = float(content.eval(fragCoord + float2(eps, 0.0)).a);
       aU = float(content.eval(fragCoord - float2(0.0, eps)).a);
@@ -778,7 +783,7 @@ half4 main(float2 fragCoord) {
     }
 
     float3 darkResult = slabSrgb;
-    if (uLightCard < 0.999 && (cov > 0.002 || gradMag > 0.05)) {
+    if (uLightCard < 0.58 && (cov > 0.002 || gradMag > 0.05)) {
       // Real 3D studio light vector driven live by phone tilt
       float3 lightDir = normalize(float3(-0.22 + uTilt.x * 0.65, -0.52 + uTilt.y * 0.55, 0.82));
       float3 halfVec = normalize(lightDir + float3(0.0, 0.0, 1.0));
@@ -820,7 +825,7 @@ half4 main(float2 fragCoord) {
     }
 
     float3 lightResult = slabSrgb;
-    if (uLightCard > 0.001 && cov > 0.002) {
+    if (uLightCard > 0.42 && cov > 0.002) {
       // Restored grounded Light Engraved look (zero whitish outer halo, sculpted mineral charcoal)
       float stepPx = max(1.0, 0.50 * uDensity);
       float aUp = float(content.eval(fragCoord - float2(0.0, stepPx)).a);
@@ -873,7 +878,9 @@ half4 main(float2 fragCoord) {
       lightResult = mix(slabSrgb, lightInk, cov);
     }
 
-    float3 engraved = mix(darkResult, lightResult, uLightCard);
+    // Dark and light print meet at a mid grey that cannot be read, so they swap quickly, right as the card passes the middle.
+    // Outside that range only one of them is worked out above.
+    float3 engraved = mix(darkResult, lightResult, smoothstep(0.42, 0.58, uLightCard));
     if (slab.crystalCoat > 0.001 && cov > 0.002) {
       engraved += float3(slab.crystalCoat * 0.22 * cov);
     }

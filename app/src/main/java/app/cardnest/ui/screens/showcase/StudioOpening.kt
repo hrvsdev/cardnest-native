@@ -69,13 +69,14 @@ internal object OpeningMath {
     return (0.09f / contrast.coerceAtLeast(0.01f)).coerceIn(0.20f, 0.45f)
   }
 
-  // A fading card stops casting a shadow. It returns under the hero as that comes down, so nothing pops in at the landing.
-  fun thumbnailShadow(p: Float): Float = maxOf(1f - ramp(0f, 0.20f, p), ramp(0.80f, SEAT_AT, p))
+  // A fading card stops casting a shadow, and takes over the hero's the moment that lies on it.
+  fun thumbnailShadow(p: Float): Float = if (p >= SEAT_AT) 1f else 1f - ramp(0f, 0.20f, p)
 
   fun seatHero(rest: HandoverPose, tray: HandoverPose, p: Float): HandoverPose = mix(rest, tray, ramp(0f, 1f, (p / SEAT_AT).coerceIn(0f, 1f).pow(1.45f)))
 
-  // Over the dock the hero casts the same shadow as a grid card, and hands it to the one it lands on.
-  fun heroDockShadow(motion: OpenMotion, p: Float): Float = if (motion == OpenMotion.COVER) 0f else ramp(0.10f, 0.35f, p) * (1f - ramp(0.80f, SEAT_AT, p))
+  // Over the dock the hero casts the same shadow as a grid card. It keeps it until it lands: faded out before that, the grid
+  // card's own shadow appeared all at once.
+  fun heroDockShadow(motion: OpenMotion, p: Float): Float = if (motion == OpenMotion.COVER || p >= SEAT_AT) 0f else ramp(0.10f, 0.35f, p)
 
   // How far the hero has given up its own tilt, thickness and drift to match a card lying in the grid.
   fun dockAmount(motion: OpenMotion, p: Float): Float = when (motion) {

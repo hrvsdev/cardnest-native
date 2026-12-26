@@ -1,9 +1,9 @@
 package app.cardnest.ui.components.card
 
+import android.os.SystemClock
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -29,11 +29,13 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -46,11 +48,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.input.pointer.util.addPointerInputChange
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
@@ -90,7 +92,6 @@ private val CARD_CORNER_RADIUS = 22.dp
 @Composable
 fun PaymentCard(card: CardRecord, isMasked: Boolean, isFlipped: Boolean, modifier: Modifier = Modifier, surfaceSpec: CardSurfaceSpec = remember(card.appearance) { CardPresets.resolve(card.appearance) }, tiltProvider: () -> Offset = { Offset.Zero }, liveColorsProvider: (() -> List<Color>?)? = null, snapToken: Int = 0, animateSurface: () -> Boolean = { true }, pxScaleProvider: () -> Float = { 1f }, dockProgressProvider: () -> Float = { 0f }, dockTiltProvider: () -> Offset = { Offset.Zero }, isCoveredProvider: () -> Boolean = { false }, flipAngle: Animatable<Float, AnimationVector1D> = remember { Animatable(if (isFlipped) 180f else 0f) }, onFlipToggle: (() -> Unit)? = null) {
   val density = LocalDensity.current.density
-  val haptics = LocalHapticFeedback.current
   val cardHaptics = rememberCardNestHaptics()
   val scope = rememberCoroutineScope()
   val currentOnFlipToggle by rememberUpdatedState(onFlipToggle)
@@ -100,19 +101,15 @@ fun PaymentCard(card: CardRecord, isMasked: Boolean, isFlipped: Boolean, modifie
   val dragTiltY = remember { Animatable(0f) }
   var isDragging by remember { mutableStateOf(false) }
 
+  // The half turn the card rests on, or is on its way to.
+  val restHalfTurns = remember { mutableIntStateOf((flipAngle.value / 180f).roundToInt()) }
+
   LaunchedEffect(isFlipped) {
-    if (isDragging) return@LaunchedEffect
-
-    val currentHalfTurns = (flipAngle.value / 180f).roundToInt()
-    val currentlyBack = ((currentHalfTurns % 2) + 2) % 2 == 1
-
-    if (currentlyBack != isFlipped) {
-      val direction = if (flipAngle.value >= currentHalfTurns * 180f) 1 else -1
-      val targetHalfTurns = currentHalfTurns + direction
-      flipAngle.animateTo(targetHalfTurns * 180f, CardNestMotion.cardFlipSpring())
-    } else {
-      flipAngle.animateTo(currentHalfTurns * 180f, CardNestMotion.cardFlipSpring())
-    }
+    // A drag settles the card itself, on whichever face it ends up asking for.
+    if (isDragging || CardFlip.isBack(restHalfTurns.intValue) == isFlipped) return@LaunchedEffect
+    restHalfTurns.intValue = CardFlip.restForFace(flipAngle.value, restHalfTurns.intValue, isFlipped)
+    val target = restHalfTurns.intValue * 180f
+    scope.launch { flipAngle.animateTo(target, CardNestMotion.cardFlipSpring()) }
   }
 
   val isShowingBack by remember {
@@ -166,7 +163,10 @@ fun PaymentCard(card: CardRecord, isMasked: Boolean, isFlipped: Boolean, modifie
   }
 
   val flipClickModifier = if (onFlipToggle != null) {
-    Modifier.tactilePress(pressedScale = 0.978f, onClick = { currentOnFlipToggle?.invoke() })
+    Modifier.tactilePress(pressedScale = 0.978f, hapticEnabled = false) {
+      cardHaptics.threshold()
+      currentOnFlipToggle?.invoke()
+    }
   } else {
     Modifier
   }
@@ -176,68 +176,88 @@ fun PaymentCard(card: CardRecord, isMasked: Boolean, isFlipped: Boolean, modifie
       var dragStartAngle = 0f
       var dragAccumX = 0f
       var dragAccumY = 0f
-      var crossedMidpoint = false
+      var hasTicked = false
+      var lastMoveMs = 0L
+      val velocityTracker = VelocityTracker()
 
-      detectDragGestures(
-        onDragStart = {
-          isDragging = true
-          isBackBuilt = true
-          dragStartAngle = flipAngle.value
-          dragAccumX = 0f
-          dragAccumY = 0f
-          crossedMidpoint = false
-        },
-        onDragEnd = {
-          val threshold = size.width * 0.24f
-          val shouldFlip = abs(dragAccumX) > threshold
-          val startHalfTurns = (dragStartAngle / 180f).roundToInt()
-          val dragSign = if (dragAccumX >= 0f) 1 else -1
-          val targetAngle = if (shouldFlip) (startHalfTurns + dragSign) * 180f else startHalfTurns * 180f
+      fun draggedDegrees() = ((dragAccumX / size.width.toFloat()) * CardFlip.DEGREES_PER_WIDTH).coerceIn(-135f, 135f)
 
-          if (shouldFlip) {
-            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-            val willBeBack = (((startHalfTurns + dragSign) % 2) + 2) % 2 == 1
-            if (willBeBack != currentIsFlipped) {
-              currentOnFlipToggle?.invoke()
+      fun settle(halfTurns: Int, degreesPerSec: Float) {
+        isDragging = false
+        restHalfTurns.intValue = halfTurns
+        if (CardFlip.isBack(halfTurns) != currentIsFlipped) {
+          if (!hasTicked) cardHaptics.threshold()
+          currentOnFlipToggle?.invoke()
+        }
+        scope.launch { dragTiltX.animateTo(0f, CardNestMotion.spatialBouncySpring()) }
+        scope.launch { dragTiltY.animateTo(0f, CardNestMotion.spatialBouncySpring()) }
+        scope.launch { flipAngle.animateTo(halfTurns * 180f, CardNestMotion.cardFlipSpring(), degreesPerSec) }
+      }
+
+      fun cancelDrag() = settle(CardFlip.restForFace(flipAngle.value, restHalfTurns.intValue, currentIsFlipped), 0f)
+
+      try {
+        detectDragGestures(
+          onDragStart = {
+            isDragging = true
+            isBackBuilt = true
+            dragStartAngle = flipAngle.value
+            dragAccumX = 0f
+            dragAccumY = 0f
+            hasTicked = false
+            velocityTracker.resetTracking()
+          },
+          onDragEnd = {
+            val isHeldStill = SystemClock.uptimeMillis() - lastMoveMs > 80L
+            val velocityX = if (isHeldStill) 0f else velocityTracker.calculateVelocity().x
+            val degreesPerSec = (velocityX / size.width) * CardFlip.DEGREES_PER_WIDTH
+            val rest = CardFlip.restAfterDrag(dragStartAngle, restHalfTurns.intValue, draggedDegrees(), degreesPerSec)
+            settle(rest, degreesPerSec.coerceIn(-CardFlip.MAX_DEGREES_PER_SEC, CardFlip.MAX_DEGREES_PER_SEC))
+          },
+          onDragCancel = { cancelDrag() },
+          onDrag = { change, dragAmount ->
+            change.consume()
+            velocityTracker.addPointerInputChange(change)
+            lastMoveMs = change.uptimeMillis
+            dragAccumX += dragAmount.x
+            dragAccumY += dragAmount.y
+
+            val normX = (dragAccumX / (size.width * 0.45f)).coerceIn(-1f, 1f)
+            val normY = (dragAccumY / (size.height * 0.55f)).coerceIn(-1f, 1f)
+            val turned = draggedDegrees()
+
+            // Felt once, where letting go starts to turn the card over.
+            if (!hasTicked && abs(turned) > CardFlip.COMMIT_DEGREES) {
+              hasTicked = true
+              cardHaptics.threshold()
             }
-          }
 
-          isDragging = false
-          scope.launch { dragTiltX.animateTo(0f, CardNestMotion.spatialBouncySpring()) }
-          scope.launch { dragTiltY.animateTo(0f, CardNestMotion.spatialBouncySpring()) }
-          scope.launch { flipAngle.animateTo(targetAngle, CardNestMotion.cardFlipSpring()) }
-        },
-        onDragCancel = {
-          val startHalfTurns = (dragStartAngle / 180f).roundToInt()
-          isDragging = false
-          scope.launch { dragTiltX.animateTo(0f, CardNestMotion.spatialBouncySpring()) }
-          scope.launch { dragTiltY.animateTo(0f, CardNestMotion.spatialBouncySpring()) }
-          scope.launch { flipAngle.animateTo(startHalfTurns * 180f, CardNestMotion.cardFlipSpring()) }
-        },
-        onDrag = { change, dragAmount ->
-          change.consume()
-          dragAccumX += dragAmount.x
-          dragAccumY += dragAmount.y
-
-          val normX = (dragAccumX / (size.width * 0.45f)).coerceIn(-1f, 1f)
-          val normY = (dragAccumY / (size.height * 0.55f)).coerceIn(-1f, 1f)
-          val spinDelta = ((dragAccumX / size.width.toFloat()) * 145f).coerceIn(-135f, 135f)
-
-          if (!crossedMidpoint && abs(dragAccumX) > size.width * 0.24f) {
-            crossedMidpoint = true
-            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-          }
-
-          scope.launch {
-            dragTiltX.snapTo(normX)
-            dragTiltY.snapTo(normY)
-            flipAngle.snapTo(dragStartAngle + spinDelta)
-          }
-        },
-      )
+            scope.launch {
+              dragTiltX.snapTo(normX)
+              dragTiltY.snapTo(normY)
+              flipAngle.snapTo(dragStartAngle + turned)
+            }
+          },
+        )
+      } finally {
+        // The grid opening takes the gesture away without cancelling the drag.
+        if (isDragging) cancelDrag()
+      }
     }
   } else {
     Modifier
+  }
+
+  // New details fade in where the old ones were, instead of switching under the finger.
+  var shownCard by remember(card.id) { mutableStateOf(card) }
+  val printAmount = remember { Animatable(1f) }
+  LaunchedEffect(card) {
+    if (shownCard != card) {
+      printAmount.animateTo(0f, tween(80))
+      shownCard = card
+      withFrameNanos {}
+    }
+    if (printAmount.value < 1f) printAmount.animateTo(1f, tween(180))
   }
 
   val thicknessPx = with(LocalDensity.current) { CARD_SLAB_THICKNESS.toPx() }
@@ -311,6 +331,7 @@ fun PaymentCard(card: CardRecord, isMasked: Boolean, isFlipped: Boolean, modifie
       liveColorsProvider = liveColorsProvider,
       isVisibleProvider = { !isShowingBack && !isCoveredProvider() },
       pxScaleProvider = pxScaleProvider,
+      printAmountProvider = { printAmount.value },
       driftAmountProvider = { 1f - dockProgressProvider() },
     )
 
@@ -324,6 +345,7 @@ fun PaymentCard(card: CardRecord, isMasked: Boolean, isFlipped: Boolean, modifie
       liveColorsProvider = liveColorsProvider,
       isVisibleProvider = { isShowingBack && !isCoveredProvider() },
       pxScaleProvider = pxScaleProvider,
+      printAmountProvider = { printAmount.value },
       driftAmountProvider = { 1f - dockProgressProvider() },
     )
 
@@ -343,7 +365,7 @@ fun PaymentCard(card: CardRecord, isMasked: Boolean, isFlipped: Boolean, modifie
       Box(faceShellModifier(isBack = false)) {
         Box(unifiedFrontModifier) {
           CardFrontFace(
-            card = card,
+            card = shownCard,
             isMasked = isMasked,
           )
         }
@@ -354,7 +376,7 @@ fun PaymentCard(card: CardRecord, isMasked: Boolean, isFlipped: Boolean, modifie
           Box(unifiedBackModifier) {
             key(card.id) {
               CardBackFace(
-                card = card,
+                card = shownCard,
                 revealCvv = revealCvv,
                 revealPin = revealPin,
                 onToggleCvv = {
@@ -587,12 +609,16 @@ private val DIGIT_ROLL_EASING = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
 
 @Composable
 private fun FixedWidthSecretChar(char: Char, revealed: Boolean, staggerIndex: Int, slotWidth: Dp, dotRadius: Dp, style: TextStyle, color: Color) {
-  val delayMs = (staggerIndex * 22).coerceAtMost(220)
-  val revealProgressState = animateFloatAsState(
-    targetValue = if (revealed) 1f else 0f,
-    animationSpec = tween(durationMillis = 420, delayMillis = delayMs, easing = DIGIT_ROLL_EASING),
-    label = "secretCharRoll",
-  )
+  val revealProgress = remember { Animatable(if (revealed) 1f else 0f) }
+
+  LaunchedEffect(revealed) {
+    val target = if (revealed) 1f else 0f
+    if (revealProgress.value == target) return@LaunchedEffect
+    // Digits roll one after another. One caught halfway turns around at once instead of hanging there until its turn.
+    val isResting = revealProgress.value == 0f || revealProgress.value == 1f
+    val stagger = if (!isResting) 0 else if (revealed) (staggerIndex * 22).coerceAtMost(220) else (staggerIndex * 10).coerceAtMost(100)
+    revealProgress.animateTo(target, tween(durationMillis = if (revealed) 420 else 300, delayMillis = stagger, easing = DIGIT_ROLL_EASING))
+  }
 
   val slotHeight = with(LocalDensity.current) { (style.fontSize.toPx() * 1.42f).toDp() }
   val edgeFadeBrush = remember {
@@ -604,7 +630,7 @@ private fun FixedWidthSecretChar(char: Char, revealed: Boolean, staggerIndex: In
     )
   }
 
-  fun isRolling(): Boolean = revealProgressState.value.let { it > 0f && it < 1f }
+  fun isRolling(): Boolean = revealProgress.value.let { it > 0f && it < 1f }
 
   val slotModifier = Modifier
     .width(slotWidth)
@@ -623,7 +649,7 @@ private fun FixedWidthSecretChar(char: Char, revealed: Boolean, staggerIndex: In
 
   Box(slotModifier, Alignment.Center) {
     Canvas(Modifier.fillMaxSize().graphicsLayer {
-      val p = revealProgressState.value
+      val p = revealProgress.value
       translationY = -size.height * p
       alpha = (1f - p * 1.25f).coerceIn(0f, 1f)
     }) {
@@ -642,7 +668,7 @@ private fun FixedWidthSecretChar(char: Char, revealed: Boolean, staggerIndex: In
       maxLines = 1,
       softWrap = false,
       modifier = Modifier.graphicsLayer {
-        val p = revealProgressState.value
+        val p = revealProgress.value
         translationY = size.height * (1f - p)
         alpha = ((p - 0.08f) / 0.92f).coerceIn(0f, 1f)
       },

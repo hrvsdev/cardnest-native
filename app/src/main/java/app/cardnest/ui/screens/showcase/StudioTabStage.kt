@@ -1,7 +1,6 @@
 package app.cardnest.ui.screens.showcase
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
@@ -24,9 +23,13 @@ import app.cardnest.ui.motion.CardNestMotion
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-// How far a tab slides as it comes or goes, in thousandths of its width. Springs stop 0.01 short of their target, which would
-// show as a jump if this counted whole widths.
-private const val TAB_SLIDE = 125f
+// How far a tab slides as it comes or goes, as a share of its width.
+private const val TAB_SLIDE = 0.06f
+
+// The old tab clears before the new one shows, so two sets of controls are never read on top of each other.
+private const val FADE_OUT_MS = 70
+private const val FADE_IN_MS = 130
+private const val FADE_IN_DELAY_MS = 45
 private const val FIRST_BUILD_DELAY_MS = 900L
 private const val NEXT_BUILD_DELAY_MS = 160L
 private const val CATCH_UP_DELAY_MS = 650L
@@ -48,24 +51,21 @@ private class TabMotion(isShown: Boolean) {
  * [content] is told whether its tab is the open one, so a hidden tab can stop following things that change every frame.
  */
 @Composable
-internal fun <T : Enum<T>> StudioTabStage(tabs: List<T>, activeTab: T, fadesOnly: (leaving: T) -> Boolean, isAtRest: () -> Boolean, modifier: Modifier = Modifier, content: @Composable (tab: T, isActive: Boolean) -> Unit) {
+internal fun <T : Enum<T>> StudioTabStage(tabs: List<T>, activeTab: T, fadesOnly: (leaving: T, entering: T) -> Boolean, isAtRest: () -> Boolean, modifier: Modifier = Modifier, content: @Composable (tab: T, isActive: Boolean) -> Unit) {
   val built = remember { mutableStateListOf(activeTab) }
   if (activeTab !in built) built.add(activeTab)
 
   val motions = remember { tabs.associateWith { TabMotion(it == activeTab) } }
   var shownTab by remember { mutableStateOf(activeTab) }
-  val slideSpec = CardNestMotion.defaultSpatial<Float>()
-  val fadeSpec = CardNestMotion.fastEffects<Float>()
 
   LaunchedEffect(activeTab) {
     val previous = shownTab
     if (previous == activeTab) return@LaunchedEffect
     shownTab = activeTab
 
-    val isFadeOnly = fadesOnly(previous)
+    val isFadeOnly = fadesOnly(previous, activeTab)
     val direction = if (activeTab.ordinal >= previous.ordinal) 1f else -1f
-    val fadeIn: AnimationSpec<Float> = if (isFadeOnly) tween(150) else fadeSpec
-    val fadeOut: AnimationSpec<Float> = if (isFadeOnly) tween(90) else fadeSpec
+    val slideSpec = CardNestMotion.layoutSpring(0.0005f)
 
     for (tab in tabs) {
       val motion = motions.getValue(tab)
@@ -77,13 +77,13 @@ internal fun <T : Enum<T>> StudioTabStage(tabs: List<T>, activeTab: T, fadesOnly
           motion.slide.snapTo(if (isFadeOnly) 0f else direction * TAB_SLIDE)
           motion.isPlaced = true
         }
-        launch { motion.alpha.animateTo(1f, fadeIn) }
+        launch { motion.alpha.animateTo(1f, tween(FADE_IN_MS, FADE_IN_DELAY_MS)) }
         launch { motion.slide.animateTo(0f, slideSpec) }
       } else if (motion.isPlaced) {
         val exit = motion.exitSlide ?: (if (isFadeOnly) 0f else -direction * TAB_SLIDE).also { motion.exitSlide = it }
         launch { motion.slide.animateTo(exit, slideSpec) }
         launch {
-          motion.alpha.animateTo(0f, fadeOut)
+          motion.alpha.animateTo(0f, tween(FADE_OUT_MS))
           motion.isPlaced = false
           motion.exitSlide = null
         }
@@ -129,7 +129,7 @@ internal fun <T : Enum<T>> StudioTabStage(tabs: List<T>, activeTab: T, fadesOnly
             }
             .graphicsLayer {
               alpha = motion.alpha.value
-              translationX = motion.slide.value / 1000f * size.width
+              translationX = motion.slide.value * size.width
             }
             // A finger still down on a tab as it is left would go on changing the card, because the tab is kept.
             .pointerInput(tab) {

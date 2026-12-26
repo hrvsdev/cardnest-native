@@ -72,6 +72,13 @@ object CardNestMotion {
     stiffness = 340f,
   )
 
+  // For anything that makes room for something else. It never overshoots, or everything next to it would bounce along.
+  fun <T> layoutSpring(visibilityThreshold: T? = null): SpringSpec<T> = spring(
+    dampingRatio = Spring.DampingRatioNoBouncy,
+    stiffness = 440f,
+    visibilityThreshold = visibilityThreshold,
+  )
+
   fun <T> visualEffectSpring(): SpringSpec<T> = spring(
     dampingRatio = Spring.DampingRatioNoBouncy,
     stiffness = 380f,
