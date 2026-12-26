@@ -23,7 +23,7 @@ Aim for Apple-level curation: make it hard to create an ugly card, and let restr
 - **Preset families**: Eight families of eight, each running light cards first and then dark. Dark cards avoid pale color stops, which the slab dims to gray or olive.
 - **Card-colored chrome**: The room, dock, and buttons are computed from the card's colors, never picked per card, and grow stronger as the card does. Light cards with two clearly different colors carry both across the room and dock, while the dock tabs share one color between them.
 - **Light card ink**: Text stays dark on light cards, tinted with one deep shade of the card when the card is colorful.
-- **Hardware haptics**: Use `CardNestHaptics` (not stock `HapticFeedbackType.TextHandleMove`) and feel-test on the Oppo Find X9. ColorOS hides `VibratorInfo` primitives and amplitude control, so `CardNestHaptics.kt` routes short `createOneShot` pulses to O-Haptics micro-ticks.
+- **Hardware haptics**: Use `CardNestHaptics` (not stock `HapticFeedbackType.TextHandleMove`) and feel-test on the Oppo Find X9. ColorOS hides `VibratorInfo` primitives and amplitude control, so `CardNestHaptics.kt` routes short `createOneShot` pulses to O-Haptics micro-ticks. Pulses up to about 10 ms play a small tick and 20 ms ones a deeper knock, both scaled by amplitude. Picking and passing cards use the tick; entering a group, folding, flipping, reaching an end and resetting use the knock, in that rough order of strength. The system click is audible, so it is avoided. Read back what played with `adb shell dumpsys vibrator_manager`, but strength across the two kinds can only be compared by hand.
 
 ## Open Design Areas
 

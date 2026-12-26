@@ -848,7 +848,7 @@ internal fun MoodPadInstrument(recipe: CardColorRecipe, isActive: Boolean, tonal
       showReset = !recipe.isAtOrigin,
       buttonColors = buttonColors,
       onSelectHarmony = { preset ->
-        haptics.toggleOn()
+        haptics.segmentTick()
         val base = committedRecipeState.value
         val updated = if (preset == HarmonyPreset.MONO) base.alignHues() else base.withCoordinates(separation = preset.separation, clearResiduals = true)
         committedRecipeState.value = updated
@@ -1304,11 +1304,13 @@ private fun PigmentExpressiveSlider(pigmentValueProvider: () -> Float, trackColo
         val preGestureValue = latestPigmentRef.floatValue
         isActivelySliding.value = true
         currentDragState(true, false)
-        haptics.sliderGrab()
         lastTickPigmentRef.floatValue = clamped
         lastTickTimeMsRef.longValue = nowMs
         lowArmedRef.value = preGestureValue > 0.03f
         highArmedRef.value = preGestureValue < 0.97f
+        // Pressed right at an end, the knock below says it all.
+        val isKnocking = (clamped <= 0.005f && lowArmedRef.value) || (clamped >= 0.995f && highArmedRef.value)
+        if (!isKnocking) haptics.sliderGrab()
       }
 
       latestPigmentRef.floatValue = clamped

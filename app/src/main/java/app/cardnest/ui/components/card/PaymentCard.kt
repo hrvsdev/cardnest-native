@@ -26,6 +26,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -85,12 +86,25 @@ import kotlinx.coroutines.launch
 
 private const val CARD_ASPECT_RATIO = 1.586f
 private const val SECRET_AUTO_HIDE_MS = 15_000L
+
+/** Which security codes on the back are readable. They hide themselves again after a while and whenever the card turns to its front. */
+@Stable
+class CardSecrets {
+  var isCvvShown by mutableStateOf(false)
+  var isPinShown by mutableStateOf(false)
+  val isAnyShown get() = isCvvShown || isPinShown
+
+  fun showBoth(shown: Boolean) {
+    isCvvShown = shown
+    isPinShown = shown
+  }
+}
 private const val BACK_FACE_BUILD_DELAY_MS = 450L
 
 private val CARD_CORNER_RADIUS = 22.dp
 
 @Composable
-fun PaymentCard(card: CardRecord, isMasked: Boolean, isFlipped: Boolean, modifier: Modifier = Modifier, surfaceSpec: CardSurfaceSpec = remember(card.appearance) { CardPresets.resolve(card.appearance) }, tiltProvider: () -> Offset = { Offset.Zero }, liveColorsProvider: (() -> List<Color>?)? = null, snapToken: Int = 0, animateSurface: () -> Boolean = { true }, pxScaleProvider: () -> Float = { 1f }, dockProgressProvider: () -> Float = { 0f }, dockTiltProvider: () -> Offset = { Offset.Zero }, isCoveredProvider: () -> Boolean = { false }, flipAngle: Animatable<Float, AnimationVector1D> = remember { Animatable(if (isFlipped) 180f else 0f) }, onFlipToggle: (() -> Unit)? = null) {
+fun PaymentCard(card: CardRecord, isMasked: Boolean, isFlipped: Boolean, modifier: Modifier = Modifier, secrets: CardSecrets = remember(card.id) { CardSecrets() }, surfaceSpec: CardSurfaceSpec = remember(card.appearance) { CardPresets.resolve(card.appearance) }, tiltProvider: () -> Offset = { Offset.Zero }, liveColorsProvider: (() -> List<Color>?)? = null, snapToken: Int = 0, animateSurface: () -> Boolean = { true }, pxScaleProvider: () -> Float = { 1f }, dockProgressProvider: () -> Float = { 0f }, dockTiltProvider: () -> Offset = { Offset.Zero }, isCoveredProvider: () -> Boolean = { false }, flipAngle: Animatable<Float, AnimationVector1D> = remember { Animatable(if (isFlipped) 180f else 0f) }, onFlipToggle: (() -> Unit)? = null) {
   val density = LocalDensity.current.density
   val cardHaptics = rememberCardNestHaptics()
   val scope = rememberCoroutineScope()
@@ -128,27 +142,23 @@ fun PaymentCard(card: CardRecord, isMasked: Boolean, isFlipped: Boolean, modifie
     }
   }
 
-  var revealCvv by remember(card.id) { mutableStateOf(false) }
-  var revealPin by remember(card.id) { mutableStateOf(false) }
-
   LaunchedEffect(isFlipped) {
     if (!isFlipped) {
-      revealCvv = false
-      revealPin = false
+      secrets.showBoth(false)
     }
   }
 
-  LaunchedEffect(revealCvv) {
-    if (revealCvv) {
+  LaunchedEffect(secrets.isCvvShown) {
+    if (secrets.isCvvShown) {
       delay(SECRET_AUTO_HIDE_MS)
-      revealCvv = false
+      secrets.isCvvShown = false
     }
   }
 
-  LaunchedEffect(revealPin) {
-    if (revealPin) {
+  LaunchedEffect(secrets.isPinShown) {
+    if (secrets.isPinShown) {
       delay(SECRET_AUTO_HIDE_MS)
-      revealPin = false
+      secrets.isPinShown = false
     }
   }
 
@@ -377,15 +387,15 @@ fun PaymentCard(card: CardRecord, isMasked: Boolean, isFlipped: Boolean, modifie
             key(card.id) {
               CardBackFace(
                 card = shownCard,
-                revealCvv = revealCvv,
-                revealPin = revealPin,
+                revealCvv = secrets.isCvvShown,
+                revealPin = secrets.isPinShown,
                 onToggleCvv = {
-                  if (revealCvv) cardHaptics.toggleOff() else cardHaptics.toggleOn()
-                  revealCvv = !revealCvv
+                  if (secrets.isCvvShown) cardHaptics.toggleOff() else cardHaptics.toggleOn()
+                  secrets.isCvvShown = !secrets.isCvvShown
                 },
                 onTogglePin = {
-                  if (revealPin) cardHaptics.toggleOff() else cardHaptics.toggleOn()
-                  revealPin = !revealPin
+                  if (secrets.isPinShown) cardHaptics.toggleOff() else cardHaptics.toggleOn()
+                  secrets.isPinShown = !secrets.isPinShown
                 },
               )
             }

@@ -34,6 +34,10 @@ class CardNestHaptics(private val view: View) {
   }
 
   private var lastDragTickMs = 0L
+  private var lastSegmentTickMs = 0L
+
+  // A new vibration cuts off the one still playing, so a small tick right behind a strong one would swallow it.
+  private var strongUntilMs = 0L
 
   fun sliderGrab() {
     playOrFallback({ it.grabEffect }, HapticFeedbackConstants.CLOCK_TICK)
@@ -41,7 +45,7 @@ class CardNestHaptics(private val view: View) {
 
   fun sliderTick(progress: Float, velocityFactor: Float = 0f) {
     val now = SystemClock.uptimeMillis()
-    if (now - lastDragTickMs < (sharedEngine?.minSliderTickIntervalMs ?: HapticEngine.MIN_SLIDER_TICK_INTERVAL_MS)) return
+    if (now < strongUntilMs || now - lastDragTickMs < (sharedEngine?.minSliderTickIntervalMs ?: HapticEngine.MIN_SLIDER_TICK_INTERVAL_MS)) return
     lastDragTickMs = now
 
     val clampedProgress = progress.coerceIn(0f, 1f)
@@ -54,7 +58,7 @@ class CardNestHaptics(private val view: View) {
 
   fun padDragTick(depth: Float = 0.5f, velocityFactor: Float = 0f) {
     val now = SystemClock.uptimeMillis()
-    if (now - lastDragTickMs < (sharedEngine?.minPadTickIntervalMs ?: HapticEngine.MIN_PAD_TICK_INTERVAL_MS)) return
+    if (now < strongUntilMs || now - lastDragTickMs < (sharedEngine?.minPadTickIntervalMs ?: HapticEngine.MIN_PAD_TICK_INTERVAL_MS)) return
     lastDragTickMs = now
 
     val clampedDepth = depth.coerceIn(0f, 1f)
@@ -65,10 +69,7 @@ class CardNestHaptics(private val view: View) {
     playDragBucket(targetScale)
   }
 
-  fun frequentTick() {
-    padDragTick(depth = 0.5f, velocityFactor = 0f)
-  }
-
+  /** The ends of a slider or of the color pad. */
   fun bookend(upper: Boolean) {
     lastDragTickMs = SystemClock.uptimeMillis()
     val effect: (HapticEngine) -> VibrationEffect? = if (upper) ({ it.upperBookendEffect }) else ({ it.lowerBookendEffect })
@@ -76,25 +77,63 @@ class CardNestHaptics(private val view: View) {
     playOrFallback(effect, fallback)
   }
 
-  fun segmentTick() {
-    lastDragTickMs = SystemClock.uptimeMillis()
-    playOrFallback({ it.lightTickEffect }, HapticFeedbackConstants.CLOCK_TICK)
+  /** A row has reached its first or last item. */
+  fun rowEnd() {
+    playStrong({ it.rowEndEffect }, HapticFeedbackConstants.CONFIRM)
   }
 
+  /** Moving into another family of cards: deeper than [segmentTick], so it can be told apart without looking. Rails use [segmentTick] instead, as their other ticks are lighter. */
+  fun familyTick() {
+    if (SystemClock.uptimeMillis() < strongUntilMs) return
+    playStrong({ it.familyEffect }, HapticFeedbackConstants.CLOCK_TICK)
+  }
+
+  /** Picking one of several: a tab, a preset, a network, a remix. */
+  fun segmentTick() = playSegment { it.lightTickEffect }
+
+  /** A swatch on a ruler. The faint marks leading up to it take the edge off, so it is a little stronger than [segmentTick]. */
+  fun rulerTick() = playSegment { it.rulerTickEffect }
+
+  private fun playSegment(effect: (HapticEngine) -> VibrationEffect?) {
+    val now = SystemClock.uptimeMillis()
+    if (now < strongUntilMs || now - lastSegmentTickMs < MIN_SEGMENT_TICK_INTERVAL_MS) return
+    lastSegmentTickMs = now
+    lastDragTickMs = now
+    playOrFallback(effect, HapticFeedbackConstants.CLOCK_TICK)
+  }
+
+  /** One card on the rail, where many pass in a short drag: lighter than [segmentTick], and never closer together than can be felt. */
+  fun railTick() {
+    val now = SystemClock.uptimeMillis()
+    if (now < strongUntilMs || now - lastDragTickMs < (sharedEngine?.minSliderTickIntervalMs ?: HapticEngine.MIN_SLIDER_TICK_INTERVAL_MS)) return
+    lastDragTickMs = now
+    playOrFallback({ it.railTickEffect }, HapticFeedbackConstants.CLOCK_TICK)
+  }
+
+  /** Something opens, shows itself or switches on. [toggleOff] is its softer return. */
   fun toggleOn() {
-    playOrFallback({ it.toggleOnEffect }, HapticFeedbackConstants.CLOCK_TICK)
+    playOrFallback({ it.lightTickEffect }, HapticFeedbackConstants.CLOCK_TICK)
   }
 
   fun toggleOff() {
     playOrFallback({ it.toggleOffEffect }, HapticFeedbackConstants.CLOCK_TICK)
   }
 
+  /** A gesture has gone far enough to count: the card turns over, the decks fold. */
   fun threshold() {
-    bookend(upper = true)
+    playStrong({ it.thresholdEffect }, HapticFeedbackConstants.CONFIRM)
   }
 
+  /** Something is done that a tap cannot simply undo, such as a reset or locking up. */
   fun confirm() {
-    playOrFallback({ it.confirmEffect }, HapticFeedbackConstants.CONFIRM)
+    playStrong({ it.confirmEffect }, HapticFeedbackConstants.CONFIRM)
+  }
+
+  private fun playStrong(effect: (HapticEngine) -> VibrationEffect?, fallbackConstant: Int) {
+    val now = SystemClock.uptimeMillis()
+    lastDragTickMs = now
+    strongUntilMs = now + STRONG_EFFECT_MS
+    playOrFallback(effect, fallbackConstant)
   }
 
   private fun playDragBucket(scale: Float) {
@@ -115,6 +154,9 @@ class CardNestHaptics(private val view: View) {
     }
   }
 }
+
+private const val MIN_SEGMENT_TICK_INTERVAL_MS = 32L
+private const val STRONG_EFFECT_MS = 70L
 
 // What this phone can play, asked once per app start.
 private class HapticEngine(context: Context) {
@@ -145,12 +187,17 @@ private class HapticEngine(context: Context) {
   }
 
   val grabEffect = composeDragTexture(0.12f)
-  val lightTickEffect = composeTick(0.24f)
-  val toggleOnEffect = composeTick(0.28f)
-  val toggleOffEffect = composeDragTexture(0.18f)
-  val lowerBookendEffect = composeClick(0.22f)
-  val upperBookendEffect = composeClick(0.42f)
-  val confirmEffect = composeClick(0.46f)
+  // Tuned by hand on the Find X9: 170 was too faint to notice, and the system's own click is audible, which tires on every card.
+  val lightTickEffect = composeTick(0.24f, oplusAmplitude = 215)
+  val toggleOffEffect = composeTick(0.20f, oplusAmplitude = 170)
+  val rulerTickEffect = composeTick(0.30f, oplusAmplitude = 245)
+  val railTickEffect = composeTick(0.16f, oplusAmplitude = 145)
+  val lowerBookendEffect = composeClick(0.22f, oplusAmplitude = 205)
+  val familyEffect = composeThud(0.22f, oplusAmplitude = 122)
+  val thresholdEffect = composeThud(0.42f, oplusAmplitude = 190)
+  val rowEndEffect = composeThud(0.30f, oplusAmplitude = 135)
+  val upperBookendEffect = composeClick(0.42f, oplusAmplitude = 230)
+  val confirmEffect = composeThud(0.50f, oplusAmplitude = 225)
 
   fun canPlay(effect: VibrationEffect?): Boolean = vibrator != null && effect != null
 
@@ -186,7 +233,11 @@ private class HapticEngine(context: Context) {
     }
   }
 
-  private fun composeTick(scale: Float): VibrationEffect? {
+  // ColorOS picks its waveform by length: up to about 10 ms is a small tick, from 20 ms a deeper knock.
+  private fun composeThud(scale: Float, oplusAmplitude: Int): VibrationEffect? =
+    if (isOplusOneShotFallback) VibrationEffect.createOneShot(OPLUS_THUD_MS, oplusAmplitude) else composeClick(scale)
+
+  private fun composeTick(scale: Float, oplusAmplitude: Int? = null): VibrationEffect? {
     val clamped = scale.coerceIn(0.05f, 1f)
     return when {
       supportsTick -> VibrationEffect.startComposition()
@@ -200,7 +251,7 @@ private class HapticEngine(context: Context) {
       hasAmplitudeControl -> VibrationEffect.createOneShot(6L, (28f + clamped * 60f).roundToInt().coerceIn(1, 255))
 
       isOplusOneShotFallback -> {
-        val oplusAmp = (OPLUS_TICK_BASE_AMP + clamped * OPLUS_TICK_SPAN_AMP).roundToInt().coerceIn(1, 255)
+        val oplusAmp = oplusAmplitude ?: (OPLUS_TICK_BASE_AMP + clamped * OPLUS_TICK_SPAN_AMP).roundToInt().coerceIn(1, 255)
         VibrationEffect.createOneShot(4L, oplusAmp)
       }
 
@@ -208,7 +259,7 @@ private class HapticEngine(context: Context) {
     }
   }
 
-  private fun composeClick(scale: Float): VibrationEffect? {
+  private fun composeClick(scale: Float, oplusAmplitude: Int? = null): VibrationEffect? {
     val clamped = scale.coerceIn(0.05f, 1f)
     return when {
       supportsClick -> VibrationEffect.startComposition()
@@ -222,7 +273,7 @@ private class HapticEngine(context: Context) {
       hasAmplitudeControl -> VibrationEffect.createOneShot(8L, (40f + clamped * 90f).roundToInt().coerceIn(1, 255))
 
       isOplusOneShotFallback -> {
-        val oplusAmp = (OPLUS_CLICK_BASE_AMP + clamped * OPLUS_CLICK_SPAN_AMP).roundToInt().coerceIn(1, 255)
+        val oplusAmp = oplusAmplitude ?: (OPLUS_CLICK_BASE_AMP + clamped * OPLUS_CLICK_SPAN_AMP).roundToInt().coerceIn(1, 255)
         VibrationEffect.createOneShot(5L, oplusAmp)
       }
 
@@ -241,6 +292,7 @@ private class HapticEngine(context: Context) {
     const val MAX_DRAG_SCALE = 0.26f
     const val PROGRESS_SCALE_SPAN = 0.13f
     const val VELOCITY_SCALE_SPAN = 0.07f
+    const val OPLUS_THUD_MS = 20L
     const val OPLUS_MIN_DRAG_AMP = 82f
     const val OPLUS_MAX_DRAG_AMP = 136f
     const val OPLUS_TICK_BASE_AMP = 92f

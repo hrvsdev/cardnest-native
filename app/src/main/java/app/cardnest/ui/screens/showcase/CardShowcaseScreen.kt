@@ -158,6 +158,7 @@ import app.cardnest.ui.components.ControlInk
 import app.cardnest.ui.components.card.CardColorRecipe
 import app.cardnest.ui.components.card.CardPreset
 import app.cardnest.ui.components.card.CardPresets
+import app.cardnest.ui.components.card.CardSecrets
 import app.cardnest.ui.components.card.CardSurfaceSpec
 import app.cardnest.ui.components.card.ColorHudState
 import app.cardnest.ui.components.card.ColorValueHud
@@ -168,6 +169,7 @@ import app.cardnest.ui.components.rememberIcon
 import app.cardnest.ui.motion.AnimatedMorphIcon
 import app.cardnest.ui.motion.CardNestHaptics
 import app.cardnest.ui.motion.CardNestMotion
+import app.cardnest.ui.motion.EdgePull
 import app.cardnest.ui.motion.LocalLaunchReveal
 import app.cardnest.ui.motion.MorphPolygonShape
 import app.cardnest.ui.motion.rememberCardNestHaptics
@@ -222,6 +224,7 @@ fun CardShowcaseScreen(onLockNow: () -> Unit) {
   var snapToken by remember { mutableIntStateOf(0) }
   var isFlipped by remember { mutableStateOf(false) }
   var isMasked by remember { mutableStateOf(false) }
+  val cardSecrets = remember { CardSecrets() }
   var networkIndex by remember { mutableIntStateOf(0) }
   var isNetworkTrayOpen by remember { mutableStateOf(false) }
 
@@ -256,12 +259,14 @@ fun CardShowcaseScreen(onLockNow: () -> Unit) {
     scope.launch { expandedPresetPagePos.animateTo(page, expandSpring, initialVelocity = 0f) }
   }
 
-  fun settlePresetExpand(wantsExpanded: Boolean, velocityProgressPerSec: Float = 0f) {
+  val gridDrag = remember { GridDrag() }
+
+  // [feltOpen] is what a drag has already ticked for, so the same step is not felt twice.
+  fun settlePresetExpand(wantsExpanded: Boolean, velocityProgressPerSec: Float = 0f, feltOpen: Boolean = presetExpandProgress.value >= 0.5f) {
     // A drag can end after its tab was left. The grid must not open again over another tab.
     val expand = wantsExpanded && activeTab == StudioTab.PRESETS
     val target = if (expand) 1f else 0f
-    val crossing = (expand && presetExpandProgress.value < 0.5f) || (!expand && presetExpandProgress.value >= 0.5f)
-    if (crossing) {
+    if (expand != feltOpen) {
       if (expand) haptics.toggleOn() else haptics.toggleOff()
     }
     if (!expand) finishPageGlide()
@@ -370,7 +375,7 @@ fun CardShowcaseScreen(onLockNow: () -> Unit) {
 
   val shuffleSpinSpec = CardNestMotion.defaultSpatial<Float>()
   val handleShuffle = {
-    haptics.confirm()
+    haptics.segmentTick()
     val next = activeSeed + 0.85f
     // A plain metal starts well inside the range where a new seed turns its light, or the first remix would hardly show.
     activeSeed = if (activeShader == CardShader.METALLIC) next.coerceAtLeast(1.55f) else next
@@ -553,10 +558,13 @@ fun CardShowcaseScreen(onLockNow: () -> Unit) {
             isAtRest = isAtRest,
             shuffleRotationProvider = { shuffleRotation.value },
             atmosphere = atmosphere,
-            onLockNow = onLockNow,
+            onLockNow = {
+              haptics.confirm()
+              onLockNow()
+            },
             onShuffle = { handleShuffle() },
             onToggleNetworkTray = {
-              haptics.segmentTick()
+              if (isFlipped || !isNetworkTrayOpen) haptics.toggleOn() else haptics.toggleOff()
               if (isFlipped) {
                 isFlipped = false
                 isNetworkTrayOpen = true
@@ -595,13 +603,16 @@ fun CardShowcaseScreen(onLockNow: () -> Unit) {
               Spacer(Modifier.height(18.dp))
 
               HeroActionCluster(
-                isMasked = isMasked,
+                isMasked = if (isFlipped) !cardSecrets.isAnyShown else isMasked,
                 isFlipped = isFlipped,
                 shuffleRotationProvider = { shuffleRotation.value },
                 atmosphere = atmosphere,
                 onToggleMask = {
-                  if (isMasked) haptics.toggleOff() else haptics.toggleOn()
-                  isMasked = !isMasked
+                  // It covers what is on the side being shown: the number in front, the security codes behind.
+                  // With one code showing it hides that one, rather than showing the other as well.
+                  val hides = if (isFlipped) cardSecrets.isAnyShown else !isMasked
+                  if (hides) haptics.toggleOff() else haptics.toggleOn()
+                  if (isFlipped) cardSecrets.showBoth(!hides) else isMasked = hides
                 },
                 onToggleFlip = {
                   haptics.threshold()
@@ -681,18 +692,31 @@ fun CardShowcaseScreen(onLockNow: () -> Unit) {
             if (active) lookBeforeGesture[0] = EditedLook(activePresetId, activeShader, activeFinish, activeRecipe, activeSeed, activeGrain)
           },
           onExpandDragDeltaPx = { dyPx ->
-            val next = (presetExpandProgress.value - dyPx / expandDragRangePx).coerceIn(0f, 1f)
+            // Begins with the first move, so a grid caught on its way is taken from where it is and where it was going.
+            if (!gridDrag.isRunning) gridDrag.start(presetExpandProgress.value, isHeadingOpen = presetExpandProgress.targetValue >= 0.5f)
+            val willFlip = gridDrag.moveBy(-dyPx / expandDragRangePx)
+            val next = gridDrag.progress
             scope.launch { presetExpandProgress.snapTo(next) }
+            if (willFlip) {
+              if (gridDrag.wouldOpen) haptics.toggleOn() else haptics.toggleOff()
+            }
           },
-          onExpandDragCancel = { wasExpanded -> settlePresetExpand(wasExpanded) },
+          onExpandDragCancel = { wasExpanded ->
+            // Taken away halfway: on to wherever the grid was going before the finger caught it.
+            val goesOpen = if (gridDrag.isRunning) gridDrag.wasHeadingOpen else wasExpanded
+            val feltOpen = if (gridDrag.isRunning) gridDrag.wouldOpen else wasExpanded
+            gridDrag.end()
+            settlePresetExpand(goesOpen, feltOpen = feltOpen)
+          },
           onExpandDragEndPx = { vyPxPerSec ->
             val velocityProgress = -vyPxPerSec / expandDragRangePx
             val shouldExpand = when {
               velocityProgress > 1.25f -> true
               velocityProgress < -1.25f -> false
-              else -> presetExpandProgress.value >= 0.35f
+              else -> gridDrag.wouldOpen
             }
-            settlePresetExpand(shouldExpand, velocityProgress)
+            gridDrag.end()
+            settlePresetExpand(shouldExpand, velocityProgress, gridDrag.wouldOpen)
           },
           onTogglePresetExpand = {
             settlePresetExpand(presetExpandProgress.value < 0.5f)
@@ -701,7 +725,7 @@ fun CardShowcaseScreen(onLockNow: () -> Unit) {
             settlePresetExpand(false)
           },
           onSelectTab = {
-            haptics.toggleOn()
+            haptics.segmentTick()
             liveDragColorsState.value = null
             activeTab = it
           },
@@ -802,6 +826,7 @@ fun CardShowcaseScreen(onLockNow: () -> Unit) {
           card = demoCard,
           isMasked = isMasked,
           isFlipped = isFlipped,
+          secrets = cardSecrets,
           flipAngle = heroFlipAngle,
           surfaceSpec = heroSpec,
           tiltProvider = { tiltState.value },
@@ -831,6 +856,51 @@ fun CardShowcaseScreen(onLockNow: () -> Unit) {
       )
 
     }
+  }
+}
+
+/** One finger pulling the preset grid open or closed. A third of the way counts, whichever way it is going. */
+internal class GridDrag {
+  private var openLine = 0f
+  private var closeLine = 0f
+  var isRunning = false
+    private set
+  var wasHeadingOpen = false
+    private set
+  var progress = 0f
+    private set
+  var wouldOpen = false
+    private set
+
+  fun start(from: Float, isHeadingOpen: Boolean) {
+    isRunning = true
+    progress = from
+    wouldOpen = isHeadingOpen
+    wasHeadingOpen = isHeadingOpen
+    // A grid caught halfway still needs a clear pull before it changes its mind.
+    val line = if (isHeadingOpen) (from - CLEAR_PULL).coerceIn(0.01f, 1f - COMMIT_SHARE) else (from + CLEAR_PULL).coerceIn(COMMIT_SHARE, 0.99f)
+    openLine = if (isHeadingOpen) line + STEADY else line
+    closeLine = if (isHeadingOpen) line else line - STEADY
+  }
+
+  /** True when letting go now would end differently than a moment ago. */
+  fun moveBy(delta: Float): Boolean {
+    progress = (progress + delta).coerceIn(0f, 1f)
+    // Two lines a little apart, so a finger resting on one does not tick back and forth.
+    val opens = if (wouldOpen) progress > closeLine else progress >= openLine
+    if (opens == wouldOpen) return false
+    wouldOpen = opens
+    return true
+  }
+
+  fun end() {
+    isRunning = false
+  }
+
+  private companion object {
+    const val COMMIT_SHARE = 0.35f
+    const val CLEAR_PULL = 0.1f
+    const val STEADY = 0.04f
   }
 }
 
@@ -1124,7 +1194,7 @@ private fun HeroActionCluster(isMasked: Boolean, isFlipped: Boolean, shuffleRota
   ButtonGroup(overflowIndicator = { ButtonGroupDefaults.OverflowIndicator(menuState = it) }, modifier = Modifier.padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
     customItem(
       buttonGroupContent = {
-        val maskModifier = Modifier.height(54.dp).roomControlColors(atmosphere, x = 0.24f) { heroBackdrop(atmosphere) }.semantics { stateDescription = if (isMasked) "Card numbers masked" else "Card numbers visible" }
+        val maskModifier = Modifier.height(54.dp).roomControlColors(atmosphere, x = 0.24f) { heroBackdrop(atmosphere) }.semantics { stateDescription = "${if (isFlipped) "Security codes" else "Card number"} ${if (isMasked) "hidden" else "visible"}" }
         ToggleButton(isMasked, { onToggleMask() }, maskModifier, shapes = maskShapes, colors = maskColors, contentPadding = sidePadding) {
           AnimatedMorphIcon(
             active = isMasked,
@@ -1241,6 +1311,7 @@ private fun StudioDock(demoCard: CardRecord, isMasked: Boolean, activeTab: Studi
       awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false)
         val expandedAtStart = presetExpandProgressProvider() >= 0.5f
+        val isCaughtMoving = StackedDeckMath.isGridMoving(presetExpandProgressProvider())
         val startX = down.position.x
         val startScreenY = dockTopInRootY.floatValue + down.position.y
         var prevScreenY = startScreenY
@@ -1269,8 +1340,10 @@ private fun StudioDock(demoCard: CardRecord, isMasked: Boolean, activeTab: Studi
             if (!verticalMorphMode) {
               val totalDx = abs(change.position.x - startX)
               val dyFromStart = curScreenY - startScreenY
-              val validDirection = if (expandedAtStart) dyFromStart > 0f else dyFromStart < 0f
+              val validDirection = isCaughtMoving || if (expandedAtStart) dyFromStart > 0f else dyFromStart < 0f
               if (validDirection && abs(dyFromStart) >= viewConfig.touchSlop && abs(dyFromStart) > totalDx * 1.15f) {
+                if (presetStageBoundsHolder.gestureOwner.value != null) break
+                presetStageBoundsHolder.gestureOwner.value = down
                 verticalMorphMode = true
                 currentOnGestureActive(true)
               } else if (totalDx >= viewConfig.touchSlop && totalDx > abs(dyFromStart)) {
@@ -1286,6 +1359,7 @@ private fun StudioDock(demoCard: CardRecord, isMasked: Boolean, activeTab: Studi
           }
         } finally {
           if (verticalMorphMode) {
+            presetStageBoundsHolder.gestureOwner.value = null
             currentOnGestureActive(false)
             if (completedCleanly) currentOnExpandEnd(velocityTracker.calculateVelocity().y) else currentOnExpandCancel(expandedAtStart)
           }
@@ -1471,6 +1545,8 @@ private fun StudioDock(demoCard: CardRecord, isMasked: Boolean, activeTab: Studi
             .pointerInput(Unit) {
               awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
+                if (presetStageBoundsHolder.gestureOwner.value != null) return@awaitEachGesture
+                presetStageBoundsHolder.gestureOwner.value = down
                 val expandedAtStart = presetExpandProgressProvider() >= 0.5f
                 val velocityTracker = VelocityTracker()
                 val startScreenY = handleTopInRootY.floatValue + down.position.y
@@ -1506,6 +1582,7 @@ private fun StudioDock(demoCard: CardRecord, isMasked: Boolean, activeTab: Studi
                     }
                   }
                 } finally {
+                  presetStageBoundsHolder.gestureOwner.value = null
                   currentOnGestureActive(false)
                   if (moved) {
                     if (completedCleanly) currentOnExpandEnd(velocityTracker.calculateVelocity().y) else currentOnExpandCancel(expandedAtStart)
@@ -1685,6 +1762,14 @@ private fun <T> CalibratedSpecimenRuler(items: List<T>, selectedItem: T, specime
   LaunchedEffect(arrival) { arrival.isArriving = false }
 
   val majorStepPx = with(density) { 98.dp.toPx() }
+  val swatchTopPx = with(density) { 11.dp.toPx() }
+  val swatchBottomPx = with(density) { 91.dp.toPx() }
+  val visit = remember(isActive) { Any() }
+  val currentVisit by rememberUpdatedState(visit)
+  val swatchHalfWidthPx = with(density) { 44.dp.toPx() }
+  val pressAmounts = remember(items.size) { List(items.size) { Animatable(0f) } }
+  val pressSpec = remember { spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 900f, visibilityThreshold = 0.002f) }
+  fun tappedIdx(x: Float, trackWidth: Float): Int = (scrollIndex.value + ((x - trackWidth * 0.5f) * dirSign) / majorStepPx).roundToInt().coerceIn(0, items.lastIndex)
   val fadeWidthPx = with(density) { 44.dp.toPx() }
   val liftPx = with(density) { 2.5.dp.toPx() }
   val labelStyle = remember {
@@ -1742,7 +1827,8 @@ private fun <T> CalibratedSpecimenRuler(items: List<T>, selectedItem: T, specime
         var chosenIdx = startIdx
         var lastQuarter = (scrollIndex.value * 4f).roundToInt()
         var lastMajor = scrollIndex.value.roundToInt().coerceIn(0, items.lastIndex)
-        var rawPosition = scrollIndex.value
+        val pull = EdgePull(items.lastIndex.toFloat(), majorStepPx, majorStepPx, reachPx = 56.dp.toPx(), tickPx = 6.dp.toPx(), onEdge = haptics::rowEnd)
+        var rawPosition = pull.raw(scrollIndex.value)
         val startX = down.position.x
         val startY = down.position.y
         val trackWidth = size.width.toFloat().coerceAtLeast(1f)
@@ -1758,6 +1844,10 @@ private fun <T> CalibratedSpecimenRuler(items: List<T>, selectedItem: T, specime
         isDragging.value = true
         isRushing.value = false
         scope.launch { scrollIndex.stop() }
+        val touchedIdx = tappedIdx(startX, trackWidth)
+        val touchedX = trackWidth * 0.5f + (touchedIdx - scrollIndex.value) * majorStepPx * dirSign
+        val pressAmount = if (startY in swatchTopPx..swatchBottomPx && abs(startX - touchedX) < swatchHalfWidthPx) pressAmounts[touchedIdx] else null
+        scope.launch { pressAmount?.animateTo(1f, pressSpec) }
 
         try {
           while (true) {
@@ -1783,6 +1873,7 @@ private fun <T> CalibratedSpecimenRuler(items: List<T>, selectedItem: T, specime
               }
               if (totalDx >= viewConfig.touchSlop) {
                 moved = true
+                scope.launch { pressAmount?.animateTo(0f, pressSpec) }
               }
             }
 
@@ -1792,11 +1883,7 @@ private fun <T> CalibratedSpecimenRuler(items: List<T>, selectedItem: T, specime
                 lastMoveUptimeMillis = change.uptimeMillis
               }
               rawPosition -= (dx * dirSign) / majorStepPx
-              val clamped = when {
-                rawPosition < 0f -> rawPosition * 0.22f
-                rawPosition > items.lastIndex.toFloat() -> items.lastIndex.toFloat() + (rawPosition - items.lastIndex.toFloat()) * 0.22f
-                else -> rawPosition
-              }
+              val clamped = pull.drag(rawPosition)
               scope.launch { scrollIndex.snapTo(clamped) }
 
               val bounded = clamped.coerceIn(0f, items.lastIndex.toFloat())
@@ -1806,10 +1893,10 @@ private fun <T> CalibratedSpecimenRuler(items: List<T>, selectedItem: T, specime
               if (nextMajor != lastMajor) {
                 lastMajor = nextMajor
                 lastQuarter = nextQuarter
-                haptics.segmentTick()
+                haptics.rulerTick()
               } else if (nextQuarter != lastQuarter) {
                 lastQuarter = nextQuarter
-                haptics.sliderTick(progress = 0.08f, velocityFactor = 0.08f)
+                if (!pull.isAtTickedEnd(rawPosition)) haptics.sliderTick(progress = 0.08f, velocityFactor = 0.08f)
               }
 
               val dtSec = (change.uptimeMillis - prevSampleMillis).coerceAtLeast(4L) / 1000f
@@ -1821,6 +1908,7 @@ private fun <T> CalibratedSpecimenRuler(items: List<T>, selectedItem: T, specime
         } finally {
           swipe.cancel()
           gestureCount[0]++
+          scope.launch { pressAmount?.animateTo(0f, pressSpec) }
           isDragging.value = false
           val heldStill = releaseUptimeMillis - lastMoveUptimeMillis > 80L
           val vx = if (moved && completedCleanly && !heldStill) velocityTracker.calculateVelocity().x else 0f
@@ -1829,15 +1917,32 @@ private fun <T> CalibratedSpecimenRuler(items: List<T>, selectedItem: T, specime
             // Taken away halfway: back to what was chosen before the finger came down. If the tab was left, the card stays as it is.
             if (currentIsActive) startIdx else items.indexOf(currentSelected).coerceAtLeast(0)
           } else if (!moved) {
-            val offsetFromCenter = ((startX - trackWidth * 0.5f) * dirSign) / majorStepPx
-            (scrollIndex.value + offsetFromCenter).roundToInt().coerceIn(0, items.lastIndex)
+            tappedIdx(startX, trackWidth)
           } else {
             (scrollIndex.value + velocity * 0.16f).roundToInt().coerceIn(0, items.lastIndex)
           }
 
-          if (completedCleanly && targetIdx != (if (moved) lastMajor else chosenIdx)) haptics.segmentTick()
+          var tickOnArrival: (() -> Unit)? = null
+          if (completedCleanly && targetIdx != (if (moved) lastMajor else chosenIdx)) {
+            val isEnd = moved && pull.isNewEnd(targetIdx)
+            tickOnArrival = { if (isEnd) haptics.rowEnd() else haptics.rulerTick() }
+            // A swatch next to the needle is there almost at once. One further off, or an end, is felt when it arrives.
+            if (!moved || (!isEnd && abs(scrollIndex.value - targetIdx) <= 1f)) {
+              tickOnArrival?.invoke()
+              tickOnArrival = null
+            }
+          }
           if (currentIsActive) choose(targetIdx)
-          scope.launch { scrollIndex.animateTo(targetIdx.toFloat(), snapSpec, velocity.coerceIn(-14f, 14f)) }
+          val releaseVelocity = pull.release(velocity.coerceIn(-14f, 14f), scrollIndex.value, targetIdx.toFloat(), snapSpec.stiffness)
+          val startedIn = currentVisit
+          scope.launch {
+            scrollIndex.animateTo(targetIdx.toFloat(), snapSpec, releaseVelocity) {
+              if (tickOnArrival != null && abs(value - targetIdx) < 0.18f) {
+                if (currentIsActive && currentVisit === startedIn) tickOnArrival?.invoke()
+                tickOnArrival = null
+              }
+            }
+          }
         }
       }
     }
@@ -1881,7 +1986,7 @@ private fun <T> CalibratedSpecimenRuler(items: List<T>, selectedItem: T, specime
                 val bezelRotation = -offsetIndex * dirSign * prox * 26f
                 translationX = offsetIndex * majorStepPx * dirSign
                 translationY = -easedProx * liftPx
-                val scale = 1f + easedProx * 0.13f
+                val scale = (1f + easedProx * 0.13f) * (1f - 0.038f * pressAmounts[index].value)
                 scaleX = scale
                 scaleY = scale
                 clip = true

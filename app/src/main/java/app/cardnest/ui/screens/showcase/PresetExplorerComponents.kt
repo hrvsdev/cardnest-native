@@ -122,6 +122,7 @@ import app.cardnest.ui.components.card.drawEngravedMark
 import app.cardnest.ui.components.card.drawStaticCardSlab
 import app.cardnest.ui.components.card.forgetEngravingMask
 import app.cardnest.ui.motion.CardNestHaptics
+import app.cardnest.ui.motion.EdgePull
 import app.cardnest.ui.theme.CardFonts
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -242,6 +243,9 @@ internal class PresetStageBoundsHolder {
 
   // Whether the strip or its folding is still moving on its own.
   var isGliding: () -> Boolean = { false }
+
+  // The one finger that moves the strip, the rail or the grid. A second finger is ignored until it lets go.
+  val gestureOwner = mutableStateOf<Any?>(null)
 
   var heroRest: HandoverPose = HandoverPose(0f, 0f, 0f)
   var dockTopInRootY: Float = 0f
@@ -419,6 +423,9 @@ internal object StackedDeckMath {
     val hiTarget = if (selectedIdx in spans[hi].startIdx..spans[hi].endIdx) selectedIdx.toFloat() else spans[hi].startIdx.toFloat()
     return loTarget + (hiTarget - loTarget) * t
   }
+
+  // A grid caught on its way can be pulled either way.
+  fun isGridMoving(progress: Float): Boolean = progress > 0.001f && progress < 0.999f
 
   fun shouldCaptureVerticalExpand(totalDx: Float, dyFromStart: Float, touchSlop: Float): Boolean =
     dyFromStart <= -touchSlop && abs(dyFromStart) >= totalDx * EXPAND_VERTICAL_SLOPE
@@ -1016,7 +1023,7 @@ internal fun PresetStudioStage(
     }
   }
 
-  val activeGestureOwner = remember { mutableStateOf<Any?>(null) }
+  val activeGestureOwner = stageBoundsHolder.gestureOwner
 
   // Hold-to-Fold on the open grid: 0 = one family's page, 1 = every family as a deck.
   val overviewProgress = remember { Animatable(0f) }
@@ -1187,7 +1194,7 @@ internal fun PresetStudioStage(
   }
 
   val pressedDeckFamily = remember { mutableStateOf<Int?>(null) }
-  val pressedExpandedIdx = remember { mutableStateOf<Int?>(null) }
+  val pressedCardIdx = remember { mutableStateOf<Int?>(null) }
   val deckPressProgress = remember { Animatable(0f) }
   val deckPressSpec = remember { spring<Float>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 850f) }
 
@@ -1203,7 +1210,7 @@ internal fun PresetStudioStage(
   val currentOnCollapse by rememberUpdatedState(onCollapseExpand)
   val currentOnGestureActive by rememberUpdatedState(onGestureActiveChange)
 
-  fun launchScrollFlight(targetIdx: Int, initialVelocityPresetsPerSec: Float = 0f, startLabel: Float = labelTarget(), onArrive: () -> Unit = {}) {
+  fun launchScrollFlight(targetIdx: Int, initialVelocityPresetsPerSec: Float = 0f, startLabel: Float = labelTarget(), pull: EdgePull? = null, onArrive: () -> Unit = {}) {
     val jumpDist = abs(scrollIndex.value - targetIdx)
     labelPath.fly(scrollIndex.value, startLabel, targetIdx)
     flightTargetIdx.value = targetIdx
@@ -1214,11 +1221,12 @@ internal fun PresetStudioStage(
           jumpDist > 1.5f -> spring<Float>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 260f)
           else -> settleSpec
         }
+        val velocity = initialVelocityPresetsPerSec.coerceIn(-45f, 45f)
         var hasArrived = false
         scrollIndex.animateTo(
           targetValue = targetIdx.toFloat(),
           animationSpec = spec,
-          initialVelocity = initialVelocityPresetsPerSec.coerceIn(-45f, 45f),
+          initialVelocity = pull?.release(velocity, scrollIndex.value, targetIdx.toFloat(), spec.stiffness) ?: velocity,
         ) {
           // The spring's tail is too slow to see, so the card counts as landed just before the animation ends.
           if (!hasArrived && abs(value - targetIdx) < 0.18f) {
@@ -1238,9 +1246,16 @@ internal fun PresetStudioStage(
   // A flick can still be landing after its tab was left. By then it must not replace what was picked elsewhere.
   val visit = remember(isActive) { Any() }
   val currentVisit by rememberUpdatedState(visit)
-  fun landing(targetIdx: Int, choose: (Int) -> Unit): () -> Unit {
+  fun landing(targetIdx: Int, tick: () -> Unit, choose: (Int) -> Unit): () -> Unit {
     val startedIn = currentVisit
-    return { if (currentVisit === startedIn) choose(targetIdx) else scope.launch { scrollIndex.snapTo(currentSelectedIdx.toFloat()) } }
+    return {
+      if (currentVisit === startedIn) {
+        tick()
+        choose(targetIdx)
+      } else {
+        scope.launch { scrollIndex.snapTo(currentSelectedIdx.toFloat()) }
+      }
+    }
   }
 
   // Each visit starts with the decks in their usual order, even though the tab itself is kept.
@@ -1276,7 +1291,7 @@ internal fun PresetStudioStage(
   fun pointOverviewAt(family: Int) {
     if (overviewTarget.value == family) return
     overviewTarget.value = family
-    haptics.bookend(upper = false)
+    haptics.segmentTick()
   }
 
   // Every deck rests in its own slot whichever page is open, so the page can change unseen once all are folded.
@@ -1289,7 +1304,6 @@ internal fun PresetStudioStage(
       if (family != expandedPagePos.value.roundToInt()) {
         overviewProgress.animateTo(1f, foldSpring)
         expandedPagePos.snapTo(family.toFloat())
-        haptics.segmentTick()
       }
       overviewTarget.value = null
       overviewProgress.animateTo(0f, unfoldSpring)
@@ -1324,6 +1338,35 @@ internal fun PresetStudioStage(
   val holdFoldRailStepPx = with(density) { StackedDeckMath.HOLD_FOLD_RAIL_STEP_DP.dp.toPx() }
   val railDragStepPx = with(density) { StackedDeckMath.RAIL_DRAG_STEP_DP.dp.toPx() }
   val railExpandedFamilyStepPx = with(density) { StackedDeckMath.RAIL_EXPANDED_FAMILY_STEP_DP.dp.toPx() }
+  val foldedDeckStepPx = with(density) { StackedDeckMath.FOLDED_DECK_STEP_DP.dp.toPx() }
+
+  // A quick flick is let go before its card gets to the middle, so nothing has ticked for that card yet.
+  fun landingTick(pull: EdgePull, lastTicked: Int, target: Int, isOnRail: Boolean = false): () -> Unit = when {
+    target == lastTicked -> ({})
+    pull.isNewEnd(target) -> haptics::rowEnd
+    !isOnRail && presets[target].collection != presets[lastTicked].collection -> haptics::familyTick
+    else -> haptics::segmentTick
+  }
+
+  // The next card or page is there almost at once, so it is felt on letting go. One further off, or an end, is felt when it
+  // arrives, as it can still be caught on the way.
+  fun glideToPage(page: Int, velocity: Float, isEnd: Boolean, tick: (() -> Unit)?) {
+    val isFar = isEnd || abs(expandedPagePos.value - page) > 1f
+    val startedIn = currentVisit
+    if (!isFar) tick?.invoke()
+    var pending = tick.takeIf { isFar }
+    scope.launch {
+      expandedPagePos.animateTo(page.toFloat(), pageSpring, velocity) {
+        if (pending != null && abs(value - page) < 0.18f) {
+          if (currentIsActive && currentVisit === startedIn) pending?.invoke()
+          pending = null
+        }
+      }
+    }
+  }
+
+  fun edgePull(lastIdx: Int, fingerPx: Float, contentPx: Float, reachDp: Float) =
+    EdgePull(lastIdx.toFloat(), fingerPx, contentPx, reachDp * density.density, tickPx = 6f * density.density, onEdge = haptics::rowEnd)
   val deckFadePx = with(density) { 18.dp.toPx() }
   val railFadePx = with(density) { 40.dp.toPx() }
 
@@ -1411,7 +1454,7 @@ internal fun PresetStudioStage(
       if (selectedFamilyIdx > 0) {
         add(
           CustomAccessibilityAction("Previous family, ${spans[selectedFamilyIdx - 1].collection.label}") {
-            haptics.bookend(upper = false)
+            haptics.familyTick()
             if (isExpanded) {
               val prev = (expandedPagePos.value.roundToInt() - 1).coerceAtLeast(0)
               scope.launch { expandedPagePos.animateTo(prev.toFloat(), pageSpring) }
@@ -1425,7 +1468,7 @@ internal fun PresetStudioStage(
       if (selectedFamilyIdx < spans.lastIndex) {
         add(
           CustomAccessibilityAction("Next family, ${spans[selectedFamilyIdx + 1].collection.label}") {
-            haptics.bookend(upper = false)
+            haptics.familyTick()
             if (isExpanded) {
               val next = (expandedPagePos.value.roundToInt() + 1).coerceAtMost(spans.lastIndex)
               scope.launch { expandedPagePos.animateTo(next.toFloat(), pageSpring) }
@@ -1459,13 +1502,14 @@ internal fun PresetStudioStage(
     val pagePitchPx = with(density) { gridGeometry.pagePitchDp.dp.toPx() }
 
     // Release Hold-to-Fold: the deck starts opening from wherever the finger let go, while the row glides to center it.
-    fun finishHoldFold(startFoldFam: Int, completedCleanly: Boolean, velocityFamiliesPerSec: Float) {
+    fun finishHoldFold(startFoldFam: Int, completedCleanly: Boolean, velocityFamiliesPerSec: Float, pull: EdgePull) {
       val targetFam = if (completedCleanly) {
         holdFoldPos.value.roundToInt().coerceIn(0, spans.lastIndex)
       } else {
         startFoldFam
       }
       val dest = familyFronts[targetFam].coerceIn(spans[targetFam].startIdx, spans[targetFam].endIdx)
+      val releaseVelocity = pull.release(velocityFamiliesPerSec.coerceIn(-6f, 6f), holdFoldPos.value, targetFam.toFloat(), unfoldSpring.stiffness)
       holdFoldSettleJob.value?.cancel()
       flightTargetIdx.value = dest
       holdFoldSettleJob.value = scope.launch {
@@ -1486,14 +1530,12 @@ internal fun PresetStudioStage(
             labelJumpFamilies = (startLabel - targetFam) * unfolded,
           )
 
-          if (dest != currentSelectedIdx) {
-            haptics.segmentTick()
-            currentOnSelect(presets[dest])
-          }
+          // Already felt when the finger crossed onto this deck.
+          if (dest != currentSelectedIdx) currentOnSelect(presets[dest])
 
           coroutineScope {
             launch { holdFoldProgress.animateTo(0f, unfoldSpring) }
-            launch { holdFoldPos.animateTo(targetFam.toFloat(), unfoldSpring, initialVelocity = velocityFamiliesPerSec.coerceIn(-6f, 6f)) }
+            launch { holdFoldPos.animateTo(targetFam.toFloat(), unfoldSpring, initialVelocity = releaseVelocity) }
             launch { releaseOffset.settle(unfoldSpring) }
           }
         } finally {
@@ -1537,6 +1579,7 @@ internal fun PresetStudioStage(
           currentOnGestureActive(true)
 
           val expandedAtStart = isExpanded
+          val isCaughtMoving = StackedDeckMath.isGridMoving(expandProgressProvider())
           val velocityTracker = VelocityTracker()
           velocityTracker.addPointerInputChange(down)
           var horizontalMoved = false
@@ -1554,9 +1597,12 @@ internal fun PresetStudioStage(
           val startSelectedIdx = currentSelectedIdx.coerceIn(0, presets.lastIndex)
           var lastDispatchedIdx = currentSelectedIdx
           var lastCenterIdx = scrollIndex.value.roundToInt().coerceIn(0, presets.lastIndex)
-          var rawCompactU = scrollIndex.value
+          val rowPull = edgePull(presets.lastIndex, deckStepPx, deckStepPx, reachDp = 56f)
+          val pagePull = edgePull(spans.lastIndex, pagePitchPx, pagePitchPx, reachDp = 64f)
+          val foldPull = edgePull(spans.lastIndex, holdFoldDeckStepPx, foldedDeckStepPx, reachDp = 40f)
+          var rawCompactU = rowPull.raw(scrollIndex.value)
           val startPageIdx = expandedPagePos.value.roundToInt().coerceIn(0, spans.lastIndex)
-          var rawPagePos = expandedPagePos.value
+          var rawPagePos = pagePull.raw(expandedPagePos.value)
           var lastPageIdx = startPageIdx
           val startFoldFam = StackedDeckMath.familyIndexForPreset(spans, lastCenterIdx)
           var rawFoldFamPos = startFoldFam.toFloat()
@@ -1585,8 +1631,9 @@ internal fun PresetStudioStage(
             val landedOnFoldedFamily = downHit?.takeIf { it.isFoldedDeck }?.familyIdx
             if (landedOnFoldedFamily != null) {
               pressedDeckFamily.value = landedOnFoldedFamily
-              haptics.sliderTick(progress = 0.16f, velocityFactor = 0.10f)
               scope.launch { deckPressProgress.animateTo(1f, deckPressSpec) }
+            } else if (downHit != null && !caughtFlight) {
+              pressedCardIdx.value = downHit.presetIdx
             }
             catchFlight(onRail = false)
             isFastDragging.value = false
@@ -1596,11 +1643,12 @@ internal fun PresetStudioStage(
               delay(StackedDeckMath.HOLD_FOLD_DELAY_MS)
               if (activeGestureOwner.value === ownerToken && !horizontalMoved && !verticalMorphMode) {
                 holdFoldMode = true
+                pressedCardIdx.value = null
                 syncOpenFamilyFronts(scrollIndex.value)
                 isHoldFolded.value = true
-                rawFoldFamPos = if (holdFoldProgress.value > 0.05f) holdFoldPos.value else startFoldFam.toFloat()
+                rawFoldFamPos = foldPull.raw(if (holdFoldProgress.value > 0.05f) holdFoldPos.value else startFoldFam.toFloat())
                 lastFoldTickFam = startFoldFam
-                holdFoldPos.snapTo(rawFoldFamPos)
+                holdFoldPos.snapTo(foldPull.shown(rawFoldFamPos))
                 if (pressedDeckFamily.value != null) {
                   pressedDeckFamily.value = null
                   scope.launch { deckPressProgress.animateTo(0f, deckPressSpec) }
@@ -1611,7 +1659,7 @@ internal fun PresetStudioStage(
             }
           } else {
             if (downHit != null) {
-              pressedExpandedIdx.value = downHit.presetIdx
+              pressedCardIdx.value = downHit.presetIdx
             }
             isDragging.value = true
             scope.launch { expandedPagePos.stop() }
@@ -1620,7 +1668,7 @@ internal fun PresetStudioStage(
               delay(StackedDeckMath.HOLD_FOLD_DELAY_MS)
               if (activeGestureOwner.value === ownerToken && !horizontalMoved && !verticalMorphMode && isGridAtRest()) {
                 overviewMode = true
-                pressedExpandedIdx.value = null
+                pressedCardIdx.value = null
                 startOverview(startPageIdx)
               }
             }
@@ -1669,13 +1717,13 @@ internal fun PresetStudioStage(
               if (holdFoldMode) {
                 velocityTracker.addPointerInputChange(change)
                 if (abs(dx) > 0.5f) lastMoveUptimeMillis = change.uptimeMillis
-                val maxFam = spans.lastIndex.toFloat()
-                rawFoldFamPos = (rawFoldFamPos - (dx * dirSign) / holdFoldDeckStepPx).coerceIn(0f, maxFam)
-                scope.launch { holdFoldPos.snapTo(rawFoldFamPos) }
+                rawFoldFamPos -= (dx * dirSign) / holdFoldDeckStepPx
+                val shownFoldPos = foldPull.drag(rawFoldFamPos)
+                scope.launch { holdFoldPos.snapTo(shownFoldPos) }
                 val crossedFam = rawFoldFamPos.roundToInt().coerceIn(0, spans.lastIndex)
                 if (crossedFam != lastFoldTickFam) {
                   lastFoldTickFam = crossedFam
-                  haptics.bookend(upper = false)
+                  haptics.segmentTick()
                 }
                 change.consume()
                 continue
@@ -1685,15 +1733,13 @@ internal fun PresetStudioStage(
                 val totalDx = abs(change.position.x - startX)
                 val dyFromStart = change.position.y - startY
                 val totalDy = abs(dyFromStart)
-                val capturedVerticalMorph = if (expandedAtStart) {
-                  StackedDeckMath.shouldCaptureVerticalCollapse(totalDx, dyFromStart, viewConfig.touchSlop)
-                } else {
-                  StackedDeckMath.shouldCaptureVerticalExpand(totalDx, dyFromStart, viewConfig.touchSlop)
-                }
+                val capturedVerticalMorph =
+                  ((expandedAtStart || isCaughtMoving) && StackedDeckMath.shouldCaptureVerticalCollapse(totalDx, dyFromStart, viewConfig.touchSlop)) ||
+                    ((!expandedAtStart || isCaughtMoving) && StackedDeckMath.shouldCaptureVerticalExpand(totalDx, dyFromStart, viewConfig.touchSlop))
 
                 if (capturedVerticalMorph && canMorph) {
                   holdFoldJob?.cancel()
-                  pressedExpandedIdx.value = null
+                  pressedCardIdx.value = null
                   verticalMorphMode = true
                   if (caughtFlight) choose(lastCenterIdx)
                   if (expandedAtStart) {
@@ -1712,7 +1758,7 @@ internal fun PresetStudioStage(
                   break
                 } else if (totalDx >= viewConfig.touchSlop && totalDx > totalDy) {
                   holdFoldJob?.cancel()
-                  pressedExpandedIdx.value = null
+                  pressedCardIdx.value = null
                   horizontalMoved = true
                   if (pressedDeckFamily.value != null) {
                     scope.launch {
@@ -1736,26 +1782,18 @@ internal fun PresetStudioStage(
                 if (expandedAtStart) {
                   rawPagePos -= (dx * dirSign) / pagePitchPx
                   val maxPage = spans.lastIndex.toFloat()
-                  val elasticPage = when {
-                    rawPagePos < 0f -> rawPagePos * 0.22f
-                    rawPagePos > maxPage -> maxPage + (rawPagePos - maxPage) * 0.22f
-                    else -> rawPagePos
-                  }
+                  val elasticPage = pagePull.drag(rawPagePos)
                   scope.launch { expandedPagePos.snapTo(elasticPage) }
                   val nextPage = elasticPage.coerceIn(0f, maxPage).roundToInt()
                   if (nextPage != lastPageIdx) {
                     lastPageIdx = nextPage
-                    haptics.bookend(upper = false)
+                    haptics.familyTick()
                   }
                 } else {
                   val dtSec = ((change.uptimeMillis - prevSampleMillis).coerceAtLeast(4L)) / 1000f
                   prevSampleMillis = change.uptimeMillis
                   rawCompactU -= (dx * dirSign) / deckStepPx
-                  val clamped = when {
-                    rawCompactU < 0f -> rawCompactU * 0.22f
-                    rawCompactU > presets.lastIndex.toFloat() -> presets.lastIndex.toFloat() + (rawCompactU - presets.lastIndex.toFloat()) * 0.22f
-                    else -> rawCompactU
-                  }
+                  val clamped = rowPull.drag(rawCompactU)
                   scope.launch { scrollIndex.snapTo(clamped) }
 
                   val nextIdx = clamped.coerceIn(0f, presets.lastIndex.toFloat()).roundToInt()
@@ -1763,7 +1801,7 @@ internal fun PresetStudioStage(
                     val crossedFamily = presets[nextIdx].collection != presets[lastCenterIdx].collection
                     lastCenterIdx = nextIdx
                     if (crossedFamily) {
-                      haptics.bookend(upper = false)
+                      haptics.familyTick()
                     } else {
                       haptics.segmentTick()
                     }
@@ -1780,7 +1818,7 @@ internal fun PresetStudioStage(
               val releaseLabel = labelTarget()
               isDragging.value = false
               isFastDragging.value = false
-              pressedExpandedIdx.value = null
+              pressedCardIdx.value = null
               currentOnGestureActive(false)
               if (pressedDeckFamily.value != null) {
                 scope.launch {
@@ -1796,7 +1834,7 @@ internal fun PresetStudioStage(
                 val heldStill = releaseUptimeMillis - lastMoveUptimeMillis > 80L
                 val vx = if (completedCleanly && !heldStill) velocityTracker.calculateVelocity().x else 0f
                 activeGestureOwner.value = null
-                finishHoldFold(startFoldFam, completedCleanly, -(vx * dirSign) / holdFoldDeckStepPx)
+                finishHoldFold(startFoldFam, completedCleanly, -(vx * dirSign) / holdFoldDeckStepPx, foldPull)
               } else if (verticalMorphMode) {
                 activeGestureOwner.value = null
                 if (completedCleanly) currentOnExpandEnd(screenVelocityTracker.calculateVelocity().y) else currentOnExpandCancel(expandedAtStart)
@@ -1820,7 +1858,6 @@ internal fun PresetStudioStage(
                     activeGestureOwner.value = null
                   } else {
                     // Tapping the already-selected printed card expands it cleanly back into the full hero.
-                    haptics.sliderTick(progress = 0.25f, velocityFactor = 0.14f)
                     activeGestureOwner.value = null
                     currentOnCollapse()
                   }
@@ -1843,13 +1880,13 @@ internal fun PresetStudioStage(
                     }
                   }
                   activeGestureOwner.value = null
-                  scope.launch {
-                    expandedPagePos.animateTo(
-                      targetValue = targetPage.toFloat(),
-                      animationSpec = pageSpring,
-                      initialVelocity = if (horizontalMoved) velPagesPerSec.coerceIn(-8f, 8f) else 0f,
-                    )
+                  val velocity = if (horizontalMoved) pagePull.release(velPagesPerSec.coerceIn(-8f, 8f), expandedPagePos.value, targetPage.toFloat(), pageSpring.stiffness) else 0f
+                  val tick = when {
+                    !horizontalMoved || !completedCleanly || targetPage == lastPageIdx -> null
+                    pagePull.isNewEnd(targetPage) -> haptics::rowEnd
+                    else -> haptics::familyTick
                   }
+                  glideToPage(targetPage, velocity, pagePull.isNewEnd(targetPage), tick)
                 }
               } else {
                 val heldStill = releaseUptimeMillis - lastMoveUptimeMillis > 80L
@@ -1887,13 +1924,16 @@ internal fun PresetStudioStage(
                 } else if (!landsLater && targetIdx != lastDispatchedIdx) {
                   val crossedFamily = presets[targetIdx].collection != presets[lastDispatchedIdx].collection
                   if (!horizontalMoved) {
-                    if (crossedFamily) haptics.bookend(upper = false) else haptics.segmentTick()
+                    if (crossedFamily) haptics.familyTick() else haptics.segmentTick()
                   }
                   choose(targetIdx)
                 }
 
                 activeGestureOwner.value = null
-                launchScrollFlight(targetIdx, if (horizontalMoved) releaseVelocityPresetsPerSec else 0f, releaseLabel, if (landsLater) landing(targetIdx, ::choose) else ({}))
+                val tick = if (horizontalMoved && completedCleanly) landingTick(rowPull, lastCenterIdx, targetIdx) else ({})
+                val ticksLater = landsLater || rowPull.isNewEnd(targetIdx)
+                if (!ticksLater) tick()
+                launchScrollFlight(targetIdx, if (horizontalMoved) releaseVelocityPresetsPerSec else 0f, releaseLabel, rowPull, if (ticksLater) landing(targetIdx, tick, ::choose) else ({}))
               }
             }
           }
@@ -1917,6 +1957,7 @@ internal fun PresetStudioStage(
           currentOnGestureActive(true)
 
           val expandedAtStart = isExpanded
+          val isCaughtMoving = StackedDeckMath.isGridMoving(expandProgressProvider())
           val velocityTracker = VelocityTracker()
           velocityTracker.addPointerInputChange(down)
           var moved = false
@@ -1936,8 +1977,11 @@ internal fun PresetStudioStage(
           val startSelectedIdx = currentSelectedIdx.coerceIn(0, presets.lastIndex)
           var lastDispatchedIdx = currentSelectedIdx
           var lastTickIdx = scrollIndex.value.roundToInt().coerceIn(0, presets.lastIndex)
-          var rawCompactU = scrollIndex.value
-          var rawExpandedFamily = expandedPagePos.value
+          val rowPull = edgePull(presets.lastIndex, railDragStepPx, deckStepPx, reachDp = 56f)
+          val pagePull = edgePull(spans.lastIndex, railExpandedFamilyStepPx, pagePitchPx, reachDp = 64f)
+          val foldPull = edgePull(spans.lastIndex, holdFoldRailStepPx, foldedDeckStepPx, reachDp = 40f)
+          var rawCompactU = rowPull.raw(scrollIndex.value)
+          var rawExpandedFamily = pagePull.raw(expandedPagePos.value)
           var lastExpandedFamilyIdx = expandedPagePos.value.roundToInt().coerceIn(0, spans.lastIndex)
           val startFoldFam = StackedDeckMath.familyIndexForPreset(spans, lastTickIdx)
           var rawFoldFamPos = startFoldFam.toFloat()
@@ -1982,9 +2026,9 @@ internal fun PresetStudioStage(
                 holdFoldMode = true
                 syncOpenFamilyFronts(scrollIndex.value)
                 isHoldFolded.value = true
-                rawFoldFamPos = if (holdFoldProgress.value > 0.05f) holdFoldPos.value else startFoldFam.toFloat()
+                rawFoldFamPos = foldPull.raw(if (holdFoldProgress.value > 0.05f) holdFoldPos.value else startFoldFam.toFloat())
                 lastFoldTickFam = startFoldFam
-                holdFoldPos.snapTo(rawFoldFamPos)
+                holdFoldPos.snapTo(foldPull.shown(rawFoldFamPos))
                 haptics.threshold()
                 scope.launch { holdFoldProgress.animateTo(1f, foldSpring) }
               }
@@ -2025,13 +2069,13 @@ internal fun PresetStudioStage(
               if (holdFoldMode) {
                 velocityTracker.addPointerInputChange(change)
                 if (abs(dx) > 0.5f) lastMoveUptimeMillis = change.uptimeMillis
-                val maxFam = spans.lastIndex.toFloat()
-                rawFoldFamPos = (rawFoldFamPos - (dx * dirSign) / holdFoldRailStepPx).coerceIn(0f, maxFam)
-                scope.launch { holdFoldPos.snapTo(rawFoldFamPos) }
+                rawFoldFamPos -= (dx * dirSign) / holdFoldRailStepPx
+                val shownFoldPos = foldPull.drag(rawFoldFamPos)
+                scope.launch { holdFoldPos.snapTo(shownFoldPos) }
                 val crossedFam = rawFoldFamPos.roundToInt().coerceIn(0, spans.lastIndex)
                 if (crossedFam != lastFoldTickFam) {
                   lastFoldTickFam = crossedFam
-                  haptics.bookend(upper = false)
+                  haptics.segmentTick()
                 }
                 change.consume()
                 continue
@@ -2041,7 +2085,7 @@ internal fun PresetStudioStage(
                 val totalDx = abs(change.position.x - startX)
                 val dyFromStart = curScreenY - startScreenY
                 val totalDy = abs(dyFromStart)
-                val validVerticalDir = if (expandedAtStart) dyFromStart > 0f else dyFromStart < 0f
+                val validVerticalDir = isCaughtMoving || if (expandedAtStart) dyFromStart > 0f else dyFromStart < 0f
                 if (canMorph && validVerticalDir && totalDy >= viewConfig.touchSlop && totalDy > totalDx * 1.15f) {
                   holdFoldJob?.cancel()
                   verticalMorphMode = true
@@ -2076,25 +2120,17 @@ internal fun PresetStudioStage(
                 if (expandedAtStart) {
                   rawExpandedFamily -= (dx * dirSign) / railExpandedFamilyStepPx
                   val maxFam = spans.lastIndex.toFloat()
-                  val elasticFam = when {
-                    rawExpandedFamily < 0f -> rawExpandedFamily * 0.22f
-                    rawExpandedFamily > maxFam -> maxFam + (rawExpandedFamily - maxFam) * 0.22f
-                    else -> rawExpandedFamily
-                  }
+                  val elasticFam = pagePull.drag(rawExpandedFamily)
                   scope.launch { expandedPagePos.snapTo(elasticFam) }
                   val nextFam = elasticFam.coerceIn(0f, maxFam).roundToInt()
                   if (nextFam != lastExpandedFamilyIdx) {
                     lastExpandedFamilyIdx = nextFam
-                    haptics.bookend(upper = false)
+                    haptics.segmentTick()
                   }
                   swipe.onMove(nextFam, abs(dx) / railExpandedFamilyStepPx / dtSec)
                 } else {
                   rawCompactU -= (dx * dirSign) / railDragStepPx
-                  val elasticU = when {
-                    rawCompactU < 0f -> rawCompactU * 0.22f
-                    rawCompactU > presets.lastIndex.toFloat() -> presets.lastIndex.toFloat() + (rawCompactU - presets.lastIndex.toFloat()) * 0.22f
-                    else -> rawCompactU
-                  }
+                  val elasticU = rowPull.drag(rawCompactU)
                   scope.launch { scrollIndex.snapTo(elasticU) }
 
                   val idx = elasticU.coerceIn(0f, presets.lastIndex.toFloat()).roundToInt()
@@ -2102,9 +2138,9 @@ internal fun PresetStudioStage(
                     val crossedFamily = presets[idx].collection != presets[lastTickIdx].collection
                     lastTickIdx = idx
                     if (crossedFamily) {
-                      haptics.bookend(upper = false)
+                      haptics.segmentTick()
                     } else {
-                      haptics.sliderTick(progress = 0.14f, velocityFactor = 0.16f)
+                      haptics.railTick()
                     }
                   }
                   swipe.onMove(idx, abs(dx) / railDragStepPx / dtSec)
@@ -2119,7 +2155,7 @@ internal fun PresetStudioStage(
               val releaseLabel = labelTarget()
               isDragging.value = false
               isFastDragging.value = false
-              pressedExpandedIdx.value = null
+              pressedCardIdx.value = null
               currentOnGestureActive(false)
 
               if (overviewMode) {
@@ -2129,7 +2165,7 @@ internal fun PresetStudioStage(
                 val heldStill = releaseUptimeMillis - lastMoveUptimeMillis > 80L
                 val vx = if (completedCleanly && !heldStill) velocityTracker.calculateVelocity().x else 0f
                 activeGestureOwner.value = null
-                finishHoldFold(startFoldFam, completedCleanly, -(vx * dirSign) / holdFoldRailStepPx)
+                finishHoldFold(startFoldFam, completedCleanly, -(vx * dirSign) / holdFoldRailStepPx, foldPull)
               } else if (verticalMorphMode) {
                 activeGestureOwner.value = null
                 if (completedCleanly) currentOnExpandEnd(screenVelocityTracker.calculateVelocity().y) else currentOnExpandCancel(expandedAtStart)
@@ -2165,17 +2201,16 @@ internal fun PresetStudioStage(
                   (expandedPagePos.value + deltaFam).roundToInt().coerceIn(0, spans.lastIndex)
                 }
 
-                if (completedCleanly && !cancelledByVertical && !moved && targetFamily != lastExpandedFamilyIdx) {
-                  haptics.bookend(upper = false)
-                }
                 activeGestureOwner.value = null
-                scope.launch {
-                  expandedPagePos.animateTo(
-                    targetValue = targetFamily.toFloat(),
-                    animationSpec = pageSpring,
-                    initialVelocity = if (moved) velFamiliesPerSec.coerceIn(-10f, 10f) else 0f,
-                  )
+                val velocity = if (moved) pagePull.release(velFamiliesPerSec.coerceIn(-10f, 10f), expandedPagePos.value, targetFamily.toFloat(), pageSpring.stiffness) else 0f
+                val tick = when {
+                  !completedCleanly || cancelledByVertical || targetFamily == lastExpandedFamilyIdx -> null
+                  moved && pagePull.isNewEnd(targetFamily) -> haptics::rowEnd
+                  else -> haptics::segmentTick
                 }
+                // A tap is answered at once, however far the page is.
+                if (!moved) tick?.invoke()
+                glideToPage(targetFamily, velocity, pagePull.isNewEnd(targetFamily), tick.takeIf { moved })
               } else {
                 val heldStill = releaseUptimeMillis - lastMoveUptimeMillis > 80L
                 val vxDpPerSec = if (moved && completedCleanly && !cancelledByVertical && !heldStill) {
@@ -2223,15 +2258,17 @@ internal fun PresetStudioStage(
 
                 val landsLater = moved && abs(scrollIndex.value - targetIdx) > 1f
                 if (!landsLater && targetIdx != lastDispatchedIdx) {
-                  val crossedFamily = presets[targetIdx].collection != presets[lastDispatchedIdx].collection
                   if (!moved) {
-                    if (crossedFamily) haptics.bookend(upper = false) else haptics.segmentTick()
+                    haptics.segmentTick()
                   }
                   choose(targetIdx)
                 }
 
                 activeGestureOwner.value = null
-                launchScrollFlight(targetIdx, if (moved) releaseVelocityPresetsPerSec else 0f, releaseLabel, if (landsLater) landing(targetIdx, ::choose) else ({}))
+                val tick = if (moved && completedCleanly) landingTick(rowPull, lastTickIdx, targetIdx, isOnRail = true) else ({})
+                val ticksLater = landsLater || rowPull.isNewEnd(targetIdx)
+                if (!ticksLater) tick()
+                launchScrollFlight(targetIdx, if (moved) releaseVelocityPresetsPerSec else 0f, releaseLabel, rowPull, if (ticksLater) landing(targetIdx, tick, ::choose) else ({}))
               }
             }
           }
@@ -2245,7 +2282,7 @@ internal fun PresetStudioStage(
     val pressScales = remember(presets) { Array(presets.size) { Animatable(1f) } }
     LaunchedEffect(pressScales) {
       var last = -1
-      snapshotFlow { pressedExpandedIdx.value }.collect { pressed ->
+      snapshotFlow { pressedCardIdx.value }.collect { pressed ->
         val released = last
         last = pressed ?: -1
         if (released >= 0 && released != pressed) launch { pressScales[released].animateTo(1f, spring(dampingRatio = 0.58f, stiffness = 420f, visibilityThreshold = 0.0005f)) }
