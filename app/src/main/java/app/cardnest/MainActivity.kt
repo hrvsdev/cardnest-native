@@ -31,6 +31,7 @@ import app.cardnest.ui.motion.TouchBoost
 import app.cardnest.ui.screens.lock.VaultGateHost
 import app.cardnest.ui.screens.lock.VaultGateViewModel
 import app.cardnest.ui.screens.showcase.CardShowcaseScreen
+import app.cardnest.ui.screens.wallet.WalletLab
 import app.cardnest.ui.theme.CardNestTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -135,7 +136,7 @@ class MainActivity : FragmentActivity() {
         CardNestTheme(darkTheme = darkTheme, dynamicColor = preferences.useDynamicColor) {
           if (BuildConfig.STUDIO_ONLY) {
             // Temporary design-lab bypass for visual ADB iteration on Increment 6
-            CardShowcaseScreen(onLockNow = {})
+            WalletLab(studio = { CardShowcaseScreen(onLockNow = {}) })
           } else {
             VaultGateHost(activity = this, viewModel = vaultGateViewModel) { _, onLockNow ->
               CardShowcaseScreen(onLockNow = onLockNow)

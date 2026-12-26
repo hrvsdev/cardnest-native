@@ -61,7 +61,7 @@ internal class EdgePull(private val last: Float, private val fingerPx: Float, pr
     else -> null
   }
 
-  private fun isInside(raw: Float, end: Float) = if (end == 0f) raw > 0f else raw < last
+  private fun isInside(raw: Float, end: Float) = if (end == 0f) raw > 0f && last > 0f else raw < last
 
   /** Keeps a flick that ends at the first or last item from shooting past it. */
   fun release(velocity: Float, from: Float, target: Float, stiffness: Float): Float {

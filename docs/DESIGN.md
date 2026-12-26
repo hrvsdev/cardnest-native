@@ -25,7 +25,15 @@ Aim for Apple-level curation: make it hard to create an ugly card, and let restr
 - **Light card ink**: Text stays dark on light cards, tinted with one deep shade of the card when the card is colorful.
 - **Hardware haptics**: Use `CardNestHaptics` (not stock `HapticFeedbackType.TextHandleMove`) and feel-test on the Oppo Find X9. ColorOS hides `VibratorInfo` primitives and amplitude control, so `CardNestHaptics.kt` routes short `createOneShot` pulses to O-Haptics micro-ticks. Pulses up to about 10 ms play a small tick and 20 ms ones a deeper knock, both scaled by amplitude. Picking and passing cards use the tick; entering a group, folding, flipping, reaching an end and resetting use the knock, in that rough order of strength. The system click is audible, so it is avoided. Read back what played with `adb shell dumpsys vibrator_manager`, but strength across the two kinds can only be compared by hand.
 
+## Settled Wallet Choices
+
+- **Stack**: One card is open in a fixed place. Older cards show as strips above it, newer ones as strips below, newest at the bottom near the thumb. The oldest recede at the top, smaller and fainter. A resting strip is whole or hidden, never cutting a name in half.
+- **Swipe**: Anywhere on the stack, a small swipe opens exactly the next card and a harder flick passes more. It works on the stack, not on the card under the finger. Tapping a strip opens that card, and the cards between move as one block.
+- **Motion**: The whole stack flows at one speed, with opening eased in on top. When one card starts or stops much faster than the rest, the stack feels unnatural whatever the spring. Long flicks share the opening between neighbors. One card settles without a bounce, and any give at a stop or an end moves the stack as one piece.
+- **Room**: It stays dark or light with the phone's theme and takes hue and colorfulness from the open card, never lightness. Studio still follows the card's own lightness.
+- **Shadows**: Each card is shaded only where the next one rests on it, plus one soft shadow under the open card. A shadow around every card adds up to a dirty halo.
+
 ## Open Design Areas
 
-- Wallet overlapping stack ergonomics, Detail checkout layout, and Vault Lock / Welcome screens.
+- The Wallet's bottom bar (the current one is a placeholder), Detail checkout layout, and Vault Lock / Welcome screens.
 - Confirming or revisiting `Sora` as the physical card-face typeface (`Host Grotesk` is settled for app UI chrome).

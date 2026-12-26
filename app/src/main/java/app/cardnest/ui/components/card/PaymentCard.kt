@@ -84,7 +84,7 @@ import kotlin.math.sin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private const val CARD_ASPECT_RATIO = 1.586f
+internal const val CARD_ASPECT_RATIO = 1.586f
 private const val SECRET_AUTO_HIDE_MS = 15_000L
 
 /** Which security codes on the back are readable. They hide themselves again after a while and whenever the card turns to its front. */
@@ -101,7 +101,7 @@ class CardSecrets {
 }
 private const val BACK_FACE_BUILD_DELAY_MS = 450L
 
-private val CARD_CORNER_RADIUS = 22.dp
+internal val CARD_CORNER_RADIUS = 22.dp
 
 @Composable
 fun PaymentCard(card: CardRecord, isMasked: Boolean, isFlipped: Boolean, modifier: Modifier = Modifier, secrets: CardSecrets = remember(card.id) { CardSecrets() }, surfaceSpec: CardSurfaceSpec = remember(card.appearance) { CardPresets.resolve(card.appearance) }, tiltProvider: () -> Offset = { Offset.Zero }, liveColorsProvider: (() -> List<Color>?)? = null, snapToken: Int = 0, animateSurface: () -> Boolean = { true }, pxScaleProvider: () -> Float = { 1f }, dockProgressProvider: () -> Float = { 0f }, dockTiltProvider: () -> Offset = { Offset.Zero }, isCoveredProvider: () -> Boolean = { false }, flipAngle: Animatable<Float, AnimationVector1D> = remember { Animatable(if (isFlipped) 180f else 0f) }, onFlipToggle: (() -> Unit)? = null) {

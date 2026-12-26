@@ -429,38 +429,7 @@ fun CardShowcaseScreen(onLockNow: () -> Unit) {
   val backgroundModifier = Modifier
     .fillMaxSize()
     .drawBehind {
-      val bgBrush = Brush.verticalGradient(
-        colors = listOf(atmosphere.stageTop.value, atmosphere.stageBottom.value),
-      )
-
-      val p = presetExpandProgress.value.coerceIn(0f, 1f)
-      val bloomY = size.height * (0.34f - 0.24f * p)
-      val stageBloom = Brush.radialGradient(
-        colors = listOf(
-          atmosphere.stageGlow.value.copy(alpha = 0.22f),
-          atmosphere.stageGlow.value.copy(alpha = 0.07f),
-          Color.Transparent,
-        ),
-        center = Offset(size.width * 0.5f, bloomY),
-        radius = size.width * 0.85f,
-      )
-
-      drawRect(bgBrush)
-      val twoTone = atmosphere.twoTone.value.coerceIn(0f, 1f)
-      if (twoTone > 0.001f) {
-        val start = atmosphere.stageStart.value
-        val end = atmosphere.stageEnd.value
-        drawRect(
-          Brush.horizontalGradient(
-            0f to start,
-            0.5f to start.copy(alpha = 0f),
-            0.5f to end.copy(alpha = 0f),
-            1f to end,
-          ),
-          alpha = twoTone,
-        )
-      }
-      drawRect(stageBloom)
+      drawRoom(atmosphere, bloomCenter = 0.34f - 0.24f * presetExpandProgress.value.coerceIn(0f, 1f))
     }
 
   val networkTrayExpanded = isNetworkTrayOpen && canShowNetworkTray && !isFlipped
@@ -2126,7 +2095,7 @@ internal fun deriveThemedSelectionAccent(glow: Color, useDarkInk: Boolean): Colo
   return Color(CardColorRecipe.oklchToPackedArgb(targetL, clampedC, ok.h))
 }
 
-private tailrec fun Context.findActivity(): Activity? = when (this) {
+internal tailrec fun Context.findActivity(): Activity? = when (this) {
   is Activity -> this
   is ContextWrapper -> baseContext.findActivity()
   else -> null

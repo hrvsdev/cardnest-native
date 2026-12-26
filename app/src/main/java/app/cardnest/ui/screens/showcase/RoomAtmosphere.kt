@@ -14,11 +14,14 @@ import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.colorspace.ColorSpaces
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -322,3 +325,30 @@ internal fun controlColorMatrix(tonal: Color, onTonal: Color, active: Color, onA
 internal fun Modifier.roomInk(colorProvider: () -> Color): Modifier = graphicsLayer { colorFilter = ColorFilter.tint(colorProvider()) }
 
 internal fun heroBackdrop(atmosphere: AnimatedAtmosphere): Color = lerp(atmosphere.stageTop.value, atmosphere.stageBottom.value, 0.56f)
+
+/** The room itself: its color from top to bottom, and the card's glow centered at [bloomCenter] of the height. */
+internal fun DrawScope.drawRoom(atmosphere: AnimatedAtmosphere, bloomCenter: Float) {
+  drawRect(Brush.verticalGradient(listOf(atmosphere.stageTop.value, atmosphere.stageBottom.value)))
+  val twoTone = atmosphere.twoTone.value.coerceIn(0f, 1f)
+  if (twoTone > 0.001f) {
+    val start = atmosphere.stageStart.value
+    val end = atmosphere.stageEnd.value
+    drawRect(
+      Brush.horizontalGradient(
+        0f to start,
+        0.5f to start.copy(alpha = 0f),
+        0.5f to end.copy(alpha = 0f),
+        1f to end,
+      ),
+      alpha = twoTone,
+    )
+  }
+  val glow = atmosphere.stageGlow.value
+  drawRect(
+    Brush.radialGradient(
+      colors = listOf(glow.copy(alpha = 0.22f), glow.copy(alpha = 0.07f), Color.Transparent),
+      center = Offset(size.width * 0.5f, size.height * bloomCenter),
+      radius = size.width * 0.85f,
+    ),
+  )
+}

@@ -130,4 +130,15 @@ class EdgePullTest {
     assertFalse(drag.moveBy(0.05f))
     assertFalse(drag.wouldOpen)
   }
+
+  @Test
+  fun aRowOfOneTicksOnceHoweverFarItIsPulled() {
+    for (side in listOf(1f, -1f)) {
+      var ticks = 0
+      val pull = EdgePull(last = 0f, fingerPx = 140f, contentPx = 58f, reachPx = 56f, tickPx = 6f) { ticks++ }
+      pull.raw(0f)
+      for (step in 1..60) pull.drag(side * step * 0.05f)
+      assertEquals(1, ticks)
+    }
+  }
 }

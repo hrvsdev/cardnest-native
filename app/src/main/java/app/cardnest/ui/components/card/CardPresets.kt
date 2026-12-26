@@ -817,6 +817,21 @@ object CardPresets {
     return deriveAtmosphere(c0, c1, anchorAccent, c3, useDarkInk, finish)
   }
 
+  /**
+   * A room that stays dark, or light, whatever card is in it. The card lends it hue and colorfulness but never lightness, so
+   * moving between a pale and a black card does not change how bright the screen is.
+   */
+  fun steadyAtmosphere(spec: CardSurfaceSpec, isLight: Boolean): CardAtmosphere {
+    fun steady(color: Color, lightness: Float): Color {
+      val tone = toOklch(color)
+      return Color(CardColorRecipe.oklchToPackedArgb(lightness, minOf(tone.c, CardColorRecipe.maxChromaInSrgb(lightness, tone.h)), tone.h))
+    }
+
+    val body = if (isLight) 0.87f else 0.42f
+    val base = if (isLight) 0.90f else 0.24f
+    return deriveAtmosphere(steady(spec.color0, base), steady(spec.color1, body), steady(spec.ambientColor, body), steady(spec.color3, body), isLight, spec.finish)
+  }
+
   private fun buildSpec(shader: CardShader, finish: CardFinish, colors: List<Long>, seed: Float, grain: Float): CardSurfaceSpec {
     val safeColors = if (colors.isEmpty()) listOf(0xFF0B0D14, 0xFF242B3A, 0xFF7B8AA6) else colors
     val c0 = Color(safeColors[0])
