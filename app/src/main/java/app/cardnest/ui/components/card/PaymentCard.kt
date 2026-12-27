@@ -687,7 +687,7 @@ private fun FixedWidthSecretChar(char: Char, revealed: Boolean, staggerIndex: In
 }
 
 @Composable
-internal fun CardBackFace(card: CardRecord, revealCvv: Boolean, revealPin: Boolean, onToggleCvv: () -> Unit, onTogglePin: () -> Unit) {
+internal fun CardBackFace(card: CardRecord, revealCvv: Boolean, revealPin: Boolean, onToggleCvv: () -> Unit, onTogglePin: () -> Unit, cvvCaretAt: Int = -1, caret: @Composable () -> Unit = {}) {
   val markPrimary = Color.White
   val markHolder = Color.White.copy(alpha = 0.94f)
   val markIssuer = Color.White.copy(alpha = 0.80f)
@@ -715,6 +715,8 @@ internal fun CardBackFace(card: CardRecord, revealCvv: Boolean, revealPin: Boole
               inkPrimary = markPrimary,
               inkLabel = markLabel,
               onToggle = onToggleCvv,
+              caretAt = cvvCaretAt,
+              caret = caret,
             )
           }
 
@@ -822,7 +824,7 @@ private fun CardBackFooter(cardholderName: String, issuer: String?, nickname: St
 }
 
 @Composable
-private fun InlineSecretField(label: String, value: String, revealed: Boolean, inkPrimary: Color, inkLabel: Color, onToggle: () -> Unit) {
+private fun InlineSecretField(label: String, value: String, revealed: Boolean, inkPrimary: Color, inkLabel: Color, onToggle: () -> Unit, caretAt: Int = -1, caret: @Composable () -> Unit = {}) {
   val textMeasurer = rememberTextMeasurer()
   val density = LocalDensity.current
   val fontSize: TextUnit = 16.5.sp
@@ -871,9 +873,11 @@ private fun InlineSecretField(label: String, value: String, revealed: Boolean, i
 
     Row(verticalAlignment = Alignment.CenterVertically) {
       value.forEachIndexed { index, ch ->
+        if (index == caretAt) caret()
         FixedWidthSecretChar(
           char = ch,
-          revealed = revealed,
+          // Still to be typed.
+          revealed = revealed && ch != '•',
           staggerIndex = index,
           slotWidth = slotWidthDp,
           dotRadius = dotRadiusDp,
@@ -881,12 +885,13 @@ private fun InlineSecretField(label: String, value: String, revealed: Boolean, i
           color = inkPrimary,
         )
       }
+      if (caretAt == value.length) caret()
     }
   }
 }
 
 @Composable
-private fun CardBrandLockup(issuer: String?, nickname: String?, inkPrimary: Color, inkSecondary: Color, dotColor: Color, modifier: Modifier = Modifier) {
+internal fun CardBrandLockup(issuer: String?, nickname: String?, inkPrimary: Color, inkSecondary: Color, dotColor: Color, modifier: Modifier = Modifier) {
   val cleanIssuer = issuer?.trim().orEmpty()
   val cleanNickname = nickname?.trim().orEmpty()
 
@@ -948,7 +953,7 @@ private fun CardBrandLockup(issuer: String?, nickname: String?, inkPrimary: Colo
 private data class NetworkMarkSpec(val iconRes: Int, val opticalHeight: Dp, val offsetY: Dp = 0.dp)
 
 @Composable
-private fun NetworkMark(network: CardNetwork, tint: Color, slotHeight: Dp) {
+internal fun NetworkMark(network: CardNetwork, tint: Color, slotHeight: Dp) {
   // Optical heights calibrated against Mastercard (21.dp) and Visa (14.5.dp), with per-mark vertical
   // offsets so wordmark baselines align optically with the bottom-left expiry numeral line.
   val markSpec: NetworkMarkSpec? = when (network) {

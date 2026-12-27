@@ -1,7 +1,5 @@
 package app.cardnest.ui.screens.wallet
 
-import android.view.inputmethod.EditorInfo
-import android.view.inputmethod.InputConnection
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -33,7 +31,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.ContentDataType
 import androidx.compose.ui.draw.drawBehind
@@ -46,9 +43,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.layout
-import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.platform.PlatformTextInputMethodRequest
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDataType
 import androidx.compose.ui.semantics.contentDescription
@@ -69,7 +64,7 @@ import app.cardnest.ui.screens.showcase.roomControlColors
 import app.cardnest.ui.screens.showcase.roomInk
 
 internal val PILL_HEIGHT = 60.dp
-private val PILL_WIDTH = 256.dp
+internal val PILL_WIDTH = 256.dp
 private val PILL_INSET = 6.dp
 private val PILL_PRESSED_CORNER = 22.dp
 private val ICON_SIZE = 22.dp
@@ -81,11 +76,11 @@ internal fun pillColor(atmosphere: AnimatedAtmosphere, isLight: Boolean): Color 
 
 /**
  * One floating search pill with Add set into its end. While searching it widens to [openWidth], its label gives way to [query], and
- * Add turns into Close. Add does nothing yet.
+ * Add turns into Close. [isBare] leaves out the pill itself, and only shows what lies on it.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-internal fun WalletSearchPill(isSearching: Boolean, query: TextFieldState, openWidth: Dp, atmosphere: AnimatedAtmosphere, isLight: Boolean, haptics: CardNestHaptics, onSearch: () -> Unit, onClose: () -> Unit, onEnter: () -> Unit, modifier: Modifier = Modifier) {
+internal fun WalletSearchPill(isSearching: Boolean, query: TextFieldState, openWidth: Dp, atmosphere: AnimatedAtmosphere, isLight: Boolean, haptics: CardNestHaptics, onSearch: () -> Unit, onClose: () -> Unit, onEnter: () -> Unit, onAdd: () -> Unit, modifier: Modifier = Modifier, isBare: Boolean = false) {
   val searchTouch = remember { MutableInteractionSource() }
   val addTouch = remember { MutableInteractionSource() }
   val isSearchPressed by searchTouch.collectIsPressedAsState()
@@ -110,7 +105,7 @@ internal fun WalletSearchPill(isSearching: Boolean, query: TextFieldState, openW
     val pill = measurable.measure(constraints.copy(minWidth = width, maxWidth = width))
     layout(width, pill.height) { pill.place(0, 0) }
   }) {
-    PresetCardShadow(CircleShape, { atmosphere.lightMix.value }, sizeFactor = 2f)
+    if (!isBare) PresetCardShadow(CircleShape, { atmosphere.lightMix.value }, sizeFactor = 2f)
 
     Button(
       onClick = {
@@ -123,7 +118,7 @@ internal fun WalletSearchPill(isSearching: Boolean, query: TextFieldState, openW
       },
       shapes = pillShapes,
       // While searching the field speaks for itself.
-      modifier = Modifier.matchParentSize().then(if (isSearching) Modifier.clearAndSetSemantics {} else Modifier).drawBehind { drawRoundRect(pillColor(), cornerRadius = CornerRadius(corner.toPx())) },
+      modifier = Modifier.matchParentSize().then(if (isSearching) Modifier.clearAndSetSemantics {} else Modifier).drawBehind { if (!isBare) drawRoundRect(pillColor(), cornerRadius = CornerRadius(corner.toPx())) },
       colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurface),
       contentPadding = PaddingValues(start = ICON_SIZE, end = PILL_HEIGHT),
       interactionSource = searchTouch,
@@ -155,7 +150,7 @@ internal fun WalletSearchPill(isSearching: Boolean, query: TextFieldState, openW
     FilledIconButton(
       onClick = {
         haptics.segmentTick()
-        if (isSearching) onClose()
+        if (isSearching) onClose() else onAdd()
       },
       shapes = addShapes,
       modifier = Modifier
@@ -176,22 +171,12 @@ internal fun WalletSearchPill(isSearching: Boolean, query: TextFieldState, openW
   }
 }
 
-@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun SearchField(query: TextFieldState, onEnter: () -> Unit, modifier: Modifier) {
   val focus = remember { FocusRequester() }
   LaunchedEffect(focus) { focus.requestFocus() }
 
-  // What is typed here can be part of a card number, so the keyboard is asked not to learn from it.
-  InterceptPlatformTextInput({ request, next ->
-    next.startInputMethod(object : PlatformTextInputMethodRequest {
-      override fun createInputConnection(outAttributes: EditorInfo): InputConnection {
-        val connection = request.createInputConnection(outAttributes)
-        outAttributes.imeOptions = outAttributes.imeOptions or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
-        return connection
-      }
-    })
-  }) {
+  PrivateTyping {
     BasicTextField(
       state = query,
       modifier = modifier.height(PILL_HEIGHT).focusRequester(focus).semantics {

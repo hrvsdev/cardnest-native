@@ -21,9 +21,7 @@ private val WALLET_SAMPLE_CARDS: List<CardRecord> = listOf(
 )
 
 // Enough to see how a long list ends. The extra cards repeat the names in other looks.
-internal fun walletSampleCards(count: Int, firstLook: String): List<CardRecord> {
-  // The one just added still has the look of the blank card it was.
-  if (count == 1) return listOf(WALLET_SAMPLE_CARDS.first().copy(appearance = CardAppearance.Preset(firstLook)))
+internal fun walletSampleCards(count: Int): List<CardRecord> {
   val others = CardPresets.deckOrder.map { it.id } - WALLET_SAMPLE_CARDS.map { it.id }.toSet()
   return List(count) { index ->
     val card = WALLET_SAMPLE_CARDS[index % WALLET_SAMPLE_CARDS.size]

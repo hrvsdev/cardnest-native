@@ -35,10 +35,13 @@ import kotlin.math.sin
 internal const val DARK_BLANK_CARD = "obsidian"
 internal const val LIGHT_BLANK_CARD = "rose_gold"
 
+private const val SHEEN_ASIDE = 0.5f
+
 /**
  * A card for the pocket: a real one in material, edge and light, but with its faces left to [front] and [back]. It leans with the
  * phone, less so as [liveAmount] goes to 0. [turn] turns it further, in degrees: x leans it back and y spins it around. [overlay]
- * lies on the front without becoming part of its material.
+ * lies on the front without becoming part of its material. [near] is how far it is held closer to be typed on, which moves the light
+ * out of the way. While [isTurnedOutside], whoever shows the card also turns it, and here [turn] only moves the light.
  */
 @Composable
 internal fun PocketCard(
@@ -47,6 +50,8 @@ internal fun PocketCard(
   liveAmount: () -> Float,
   turn: () -> Offset,
   modifier: Modifier = Modifier,
+  near: () -> Float = { 0f },
+  isTurnedOutside: () -> Boolean = { false },
   overlay: @Composable BoxScope.() -> Unit,
   back: @Composable BoxScope.() -> Unit,
   front: @Composable BoxScope.() -> Unit,
@@ -58,14 +63,14 @@ internal fun PocketCard(
   val spin = { Math.toRadians(turn().y.toDouble()).toFloat() }
   val lean = { liveAmount().let { if (it > 0f) phoneTilt.value * it else Offset.Zero } }
   // The light runs across the card as it spins.
-  val tilt = { lean() + Offset(sin(spin()) * 0.42f, 0f) }
+  val tilt = { lean() + Offset(sin(spin()) * 0.42f + SHEEN_ASIDE * near(), 0f) }
   val pose = {
-    val turned = turn()
+    val turned = if (isTurnedOutside()) Offset.Zero else turn()
     val leant = lean() * abs(cos(spin()))
     SlabPose(rotationXDeg = turned.x - leant.y * 4.8f, rotationYDeg = turned.y + leant.x * 5.2f, scale = 1f, cameraDistance = CARD_CAMERA_DISTANCE_FACTOR * density.density)
   }
   val currentTurn by rememberUpdatedState(turn)
-  val isShowingBack by remember { derivedStateOf { currentTurn().y in 90f..270f } }
+  val isShowingBack by remember { derivedStateOf { currentTurn().y.mod(360f) in 90f..270f } }
 
   // The face turned away stays ready but is not drawn, so turning the card over never has to build one.
   fun side(isBack: Boolean) = Modifier.fillMaxSize().graphicsLayer {
@@ -78,7 +83,9 @@ internal fun PocketCard(
   Box(modifier) {
     Box(Modifier.matchParentSize().graphicsLayer {
       // Lost as the card turns in the air, and back once it lies flat again.
-      val flat = cos(spin()).coerceAtLeast(0f)
+      val facing = if (isTurnedOutside()) 1f else cos(spin())
+      // Held near, the back lies as flat as the front.
+      val flat = if (facing < 0f) -facing * near() else facing
       alpha = flat * flat * flat
       // Fading it as a finished picture would cut off all that lies outside the card.
       compositingStrategy = CompositingStrategy.ModulateAlpha

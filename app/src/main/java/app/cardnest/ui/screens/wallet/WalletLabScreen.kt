@@ -12,6 +12,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
@@ -87,6 +88,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.SoftwareKeyboardController
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Density
@@ -97,9 +99,11 @@ import androidx.compose.ui.util.lerp
 import androidx.core.view.WindowCompat
 import app.cardnest.R
 import app.cardnest.domain.card.CardQueries
+import app.cardnest.domain.model.CardAppearance
 import app.cardnest.domain.model.CardRecord
 import app.cardnest.ui.components.card.CARD_ASPECT_RATIO
 import app.cardnest.ui.components.card.CARD_CORNER_RADIUS
+import app.cardnest.ui.components.card.CardAtmosphere
 import app.cardnest.ui.components.card.CardFrontFace
 import app.cardnest.ui.components.card.CardPresets
 import app.cardnest.ui.components.card.CardSurfaceSpec
@@ -154,62 +158,115 @@ internal fun WalletLab(studio: @Composable () -> Unit) {
   val isLight = MaterialTheme.colorScheme.background.luminance() > 0.5f
   val look = if (isLight) LIGHT_BLANK_CARD else DARK_BLANK_CARD
 
+  // Cards typed in while trying things out. They are gone with the app, as nothing is stored yet.
+  var added by remember { mutableStateOf(emptyList<CardRecord>()) }
+
   if (isStudioOpen) {
     BackHandler { isStudioOpen = false }
     studio()
     return
   }
 
-  // After the pocket has gone it fades from over the real Wallet, which looks the same by then.
-  var isPocketLeaving by remember { mutableStateOf(false) }
-  // The pill that comes with the pocket's card can be tapped before the real one is there.
+  var isAddOpen by remember { mutableStateOf(false) }
+  // Once the new card has landed, the screen it came from fades from over the real Wallet, which looks the same by then.
+  var isAddLeaving by remember { mutableStateOf(false) }
+  // The pill that comes with the new card can be tapped before the real one is there.
   var isSearchWanted by remember { mutableStateOf(false) }
-  val onChangeCount = {
-    isPocketLeaving = false
+  var isAddWanted by remember { mutableStateOf(false) }
+  var addSession by remember { mutableIntStateOf(0) }
+  val arrival = remember { CardArrival() }
+  val startAdding = {
+    addSession++
+    isAddLeaving = false
+    isAddWanted = false
     isSearchWanted = false
+    arrival.isPillTaken = true
+    isAddOpen = true
+  }
+  val onChangeCount = {
+    isAddLeaving = false
+    isAddWanted = false
+    isSearchWanted = false
+    isAddOpen = false
+    arrival.end()
+    added = emptyList()
     count = SAMPLE_COUNTS[(SAMPLE_COUNTS.indexOf(count) + 1) % SAMPLE_COUNTS.size]
     openCard = 0
   }
-  val pocketAlpha = remember { Animatable(1f) }
-  LaunchedEffect(isPocketLeaving) {
-    if (!isPocketLeaving) {
-      pocketAlpha.snapTo(1f)
+  val addAlpha = remember { Animatable(1f) }
+  val steady = { card: CardRecord -> CardPresets.steadyAtmosphere(CardPresets.resolve(card.appearance), isLight) }
+  val blankRoom = remember(look, isLight) { CardPresets.steadyAtmosphere(CardPresets.resolve(CardAppearance.Preset(look)), isLight) }
+  LaunchedEffect(isAddLeaving) {
+    if (!isAddLeaving) {
+      addAlpha.snapTo(1f)
       return@LaunchedEffect
     }
-    pocketAlpha.animateTo(0f, tween(durationMillis = 180, delayMillis = 120))
-    isPocketLeaving = false
+    addAlpha.animateTo(0f, tween(durationMillis = 180, delayMillis = 120))
+    isAddLeaving = false
   }
 
-  if (count > 0) {
-    WalletLabScreen(
-      count = count,
-      firstLook = look,
-      openCard = openCard,
-      onChangeCount = onChangeCount,
-      onOpenCard = { openCard = it },
-      onOpenStudio = { isStudioOpen = true },
-      isSearchWanted = isSearchWanted,
-      onSearchStarted = {
-        isSearchWanted = false
-        isPocketLeaving = false
-      },
-    )
+  val cards = remember(count, added) { added + walletSampleCards(count) }
+  val isAdding = isAddOpen || cards.isEmpty()
+  if (cards.isNotEmpty()) {
+    Box(Modifier.outOfReach(isAdding)) {
+      WalletLabScreen(
+        cards = cards,
+        // The cards that were added may be gone, as after turning the phone.
+        openCard = openCard.coerceIn(cards.indices),
+        onChangeCount = onChangeCount,
+        onOpenCard = { openCard = it },
+        onOpenStudio = { isStudioOpen = true },
+        onAdd = startAdding,
+        arrival = arrival,
+        coveredRoom = blankRoom,
+        // The new card brings its own shadow, and the two never lie over each other.
+        shadowIn = { if (arrival.isLanding) 0f else if (isAddLeaving && cards.size > 1) 1f - addAlpha.value else 1f },
+        isSearchWanted = isSearchWanted && !isAddOpen,
+        onSearchStarted = {
+          isSearchWanted = false
+          isAddLeaving = false
+        },
+      )
+    }
   }
-  if (count == 0 || isPocketLeaving) {
-    PocketWallet(
+  if (isAdding || isAddLeaving) key(addSession) {
+    AddCardScreen(
       look = look,
+      cards = cards,
       onChangeCount = onChangeCount,
       onOpenStudio = { isStudioOpen = true },
-      onSearch = { isSearchWanted = true },
-      onAdded = {
-        isPocketLeaving = true
-        openCard = 0
-        count = 1
+      onSearch = {
+        isSearchWanted = true
+        isAddWanted = false
       },
-      modifier = Modifier.graphicsLayer { alpha = pocketAlpha.value },
+      onAddNext = { if (isAddLeaving) startAdding() else isAddWanted = true },
+      onClosed = {
+        arrival.end()
+        isAddOpen = false
+      },
+      onSaved = { card ->
+        openCard = 0
+        added = listOf(card) + added
+      },
+      onLanded = {
+        arrival.end()
+        if (isAddWanted) {
+          startAdding()
+        } else {
+          isAddLeaving = true
+          isAddOpen = false
+        }
+      },
+      arrival = arrival,
+      startRoom = remember { cards.getOrNull(openCard)?.let(steady) },
+      isLeaving = isAddLeaving,
+      modifier = Modifier.graphicsLayer { alpha = if (isAddLeaving) addAlpha.value else 1f },
     )
   }
 }
+
+/** Neither focus nor a screen reader gets to what is covered or out of sight. */
+internal fun Modifier.outOfReach(isIt: Boolean) = focusProperties { onEnter = { if (isIt) cancelFocusChange() } }.focusGroup().then(if (isIt) Modifier.clearAndSetSemantics {} else Modifier)
 
 /** Where the cards rest on a screen this high. */
 internal fun Density.walletGeometry(count: Int, screenHeight: Dp, cardHeight: Dp, statusBar: Dp, pillBottom: Dp) = WalletStackGeometry(
@@ -222,8 +279,8 @@ internal fun Density.walletGeometry(count: Int, screenHeight: Dp, cardHeight: Dp
 )
 
 @Composable
-private fun WalletLabScreen(count: Int, firstLook: String, openCard: Int, onChangeCount: () -> Unit, onOpenCard: (Int) -> Unit, onOpenStudio: () -> Unit, isSearchWanted: Boolean, onSearchStarted: () -> Unit) {
-  val cards = remember(count, firstLook) { walletSampleCards(count, firstLook) }
+private fun WalletLabScreen(cards: List<CardRecord>, openCard: Int, onChangeCount: () -> Unit, onOpenCard: (Int) -> Unit, onOpenStudio: () -> Unit, onAdd: () -> Unit, arrival: CardArrival, coveredRoom: CardAtmosphere, shadowIn: () -> Float, isSearchWanted: Boolean, onSearchStarted: () -> Unit) {
+  val count = cards.size
   val specs = remember(cards) { cards.map { CardPresets.resolve(it.appearance) } }
   val isLight = MaterialTheme.colorScheme.background.luminance() > 0.5f
   val rooms = remember(specs, isLight) { specs.map { CardPresets.steadyAtmosphere(it, isLight) } }
@@ -238,7 +295,7 @@ private fun WalletLabScreen(count: Int, firstLook: String, openCard: Int, onChan
   BoxWithConstraints(Modifier.fillMaxSize()) {
     val cardWidth = maxWidth - SIDE_MARGIN * 2
     val cardHeight = cardWidth / CARD_ASPECT_RATIO
-    val geometry = remember(maxWidth, maxHeight, statusBar, pillBottom, density, count) {
+    val geometry = remember(maxWidth, maxHeight, statusBar, pillBottom, density, cards) {
       with(density) { walletGeometry(count, maxHeight, cardHeight, statusBar, pillBottom) }
     }
     val screenHeight = with(density) { maxHeight.toPx() }
@@ -248,7 +305,7 @@ private fun WalletLabScreen(count: Int, firstLook: String, openCard: Int, onChan
     val currentOnOpenCard by rememberUpdatedState(onOpenCard)
     LaunchedEffect(stack) { snapshotFlow { stack.openCard }.collect { currentOnOpenCard(it) } }
 
-    val room by rememberUpdatedState { rooms[stack.openCard.coerceIn(rooms.indices)] }
+    val room by rememberUpdatedState { if (arrival.hasNewRoom) coveredRoom else rooms[stack.openCard.coerceIn(rooms.indices)] }
     val atmosphere = rememberAnimatedAtmosphere(target = { room() }, isFast = { false })
     RoomSystemBars(atmosphere)
 
@@ -294,17 +351,26 @@ private fun WalletLabScreen(count: Int, firstLook: String, openCard: Int, onChan
           .drawWithContent {
             backdrop.record {
               drawRoom(atmosphere, bloomCenter = 0.34f)
+              arrival.light?.invoke(this)
               this@drawWithContent.drawContent()
             }
             drawLayer(backdrop)
           }
-          .graphicsLayer { alpha = launchReveal() }
+          .graphicsLayer {
+            alpha = if (arrival.isCovered) 0f else launchReveal()
+          }
           .dragsStack(stack, startsAtOnce = stack.isMoving, onSearchDrag = onSearchDrag),
       ) {
+        val oldestInSight by remember(stack) { derivedStateOf { cards.indices.lastOrNull(stack::isVisible) ?: 0 } }
+        // Where the new card comes to lie.
+        val deckTop = with(density) { (statusBar + HEADER_HEIGHT + 4.dp).toPx() }
+        val topOf = { index: Int -> lerp(stack.topOf(index) + screenHeight * arrival.below((oldestInSight - index).coerceAtLeast(0)), deckTop, arrival.gathered) }
+        val scaleOf = { index: Int -> lerp(stack.scaleOf(index), 1f, arrival.gathered) }
+
         // The only shadow on the room is the open card's. One around every card adds up to a dirty halo down both sides.
         Box(Modifier.align(Alignment.TopCenter).size(cardWidth, cardHeight).graphicsLayer {
-          translationY = stack.shadowTop()
-          alpha = stack.openShadow()
+          translationY = lerp(stack.shadowTop(), deckTop, arrival.gathered)
+          alpha = stack.openShadow() * shadowIn()
           // Fading it as a finished picture would cut off all that lies outside the card.
           compositingStrategy = CompositingStrategy.ModulateAlpha
         }) {
@@ -313,11 +379,11 @@ private fun WalletLabScreen(count: Int, firstLook: String, openCard: Int, onChan
 
         // Oldest first, so newer cards lie on top.
         for (index in cards.indices.reversed()) {
-          key(cards[index].id) { StackedCard(cards[index], specs[index], cardWidth, cardHeight, index, stack, haze = { atmosphere.stageTop.value }) }
+          key(cards[index].id) { StackedCard(cards[index], specs[index], cardWidth, cardHeight, index, stack, arrival, topOf, scaleOf, haze = { atmosphere.stageTop.value }) }
         }
       }
 
-      WalletHeader(count, atmosphere, onChangeCount, onOpenStudio, Modifier.padding(top = statusBar))
+      WalletHeader(count, atmosphere, onChangeCount, onOpenStudio, Modifier.graphicsLayer { alpha = arrival.headerIn() }.padding(top = statusBar))
       // The last cards blur and sink into the room under the search pill.
       PillVeil(
         backdrop = backdrop,
@@ -327,8 +393,9 @@ private fun WalletLabScreen(count: Int, firstLook: String, openCard: Int, onChan
         onEachFrame = {
           launchReveal()
           stack.readMotion()
+          arrival.clock
         },
-        modifier = Modifier.align(Alignment.BottomCenter).offset { IntOffset(0, -pillLift()) },
+        modifier = Modifier.align(Alignment.BottomCenter).offset { IntOffset(0, -pillLift()) }.graphicsLayer { alpha = arrival.veilIn().coerceIn(0f, 1f) },
       )
       NothingFound(stack, atmosphere, Modifier.align(Alignment.TopCenter).offset { IntOffset(0, geometry.topLine.roundToInt()) })
       WalletSearchPill(
@@ -340,6 +407,7 @@ private fun WalletLabScreen(count: Int, firstLook: String, openCard: Int, onChan
         haptics = haptics,
         onSearch = startSearch,
         onClose = { stack.closeSearch() },
+        onAdd = onAdd,
         // One card left is the one that was meant.
         onEnter = {
           // The last letter may have come together with this, before the cards have followed it.
@@ -350,6 +418,7 @@ private fun WalletLabScreen(count: Int, firstLook: String, openCard: Int, onChan
         modifier = Modifier
           .align(Alignment.BottomCenter)
           .offset { IntOffset(0, -pillLift()) }
+          .graphicsLayer { alpha = if (arrival.isPillTaken) 0f else 1f }
           .padding(bottom = pillBottom)
           .dragsStack(stack, startsAtOnce = false, onSearchDrag = onSearchDrag),
       )
@@ -472,7 +541,7 @@ private fun Modifier.dragsStack(stack: WalletStackState, startsAtOnce: Boolean, 
 }
 
 @Composable
-private fun BoxScope.StackedCard(card: CardRecord, spec: CardSurfaceSpec, width: Dp, height: Dp, index: Int, stack: WalletStackState, haze: () -> Color) {
+private fun BoxScope.StackedCard(card: CardRecord, spec: CardSurfaceSpec, width: Dp, height: Dp, index: Int, stack: WalletStackState, arrival: CardArrival, topOf: (Int) -> Float, scaleOf: (Int) -> Float, haze: () -> Color) {
   val shape = RoundedCornerShape(CARD_CORNER_RADIUS)
   val shaderState = rememberCardShaderState(spec = spec, animateTime = { false }, morphTransitions = false)
   val face = Modifier.cardUnifiedFaceSurface(
@@ -483,7 +552,7 @@ private fun BoxScope.StackedCard(card: CardRecord, spec: CardSurfaceSpec, width:
   )
 
   // A hidden card only works out that it is still hidden. Its layers read nothing that moves, so they are left alone.
-  val isVisible by remember(stack, index) { derivedStateOf { stack.isVisible(index) } }
+  val isVisible by remember(stack, index) { derivedStateOf { stack.isVisible(index) && !(index == 0 && arrival.isLanding) } }
 
   Box(
     Modifier
@@ -494,8 +563,8 @@ private fun BoxScope.StackedCard(card: CardRecord, spec: CardSurfaceSpec, width:
         // Parked far away, or it would still take the taps of the cards it lies over.
         translationX = if (isVisible) 0f else -size.width * 20f
         if (!isVisible) return@graphicsLayer
-        val scale = stack.scaleOf(index)
-        translationY = stack.topOf(index)
+        val scale = scaleOf(index)
+        translationY = topOf(index)
         scaleX = scale
         scaleY = scale
         transformOrigin = FROM_TOP
@@ -527,9 +596,14 @@ private fun BoxScope.StackedCard(card: CardRecord, spec: CardSurfaceSpec, width:
             .matchParentSize()
             .graphicsLayer {
               if (!isVisible) return@graphicsLayer
-              val scale = stack.scaleOf(index)
-              translationY = (stack.topOf(index - 1) - stack.topOf(index)) / scale
-              scaleX = stack.scaleOf(index - 1) / scale
+              val scale = scaleOf(index)
+              val isUnderNew = index == 1 && arrival.isLanding
+              if (isUnderNew) {
+                alpha = arrival.contact
+                compositingStrategy = CompositingStrategy.ModulateAlpha
+              }
+              translationY = (if (isUnderNew) stack.topOf(index - 1) - stack.topOf(index) else topOf(index - 1) - topOf(index)) / scale
+              scaleX = scaleOf(index - 1) / scale
               transformOrigin = FROM_TOP
             }
             .dropShadow(shape, Shadow(radius = 7.dp, color = CONTACT_SHADE)),
