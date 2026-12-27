@@ -303,8 +303,10 @@ private fun WalletLabScreen(count: Int, firstLook: String, openCard: Int, onChan
       ) {
         // The only shadow on the room is the open card's. One around every card adds up to a dirty halo down both sides.
         Box(Modifier.align(Alignment.TopCenter).size(cardWidth, cardHeight).graphicsLayer {
-          translationY = stack.openPlace()
+          translationY = stack.shadowTop()
           alpha = stack.openShadow()
+          // Fading it as a finished picture would cut off all that lies outside the card.
+          compositingStrategy = CompositingStrategy.ModulateAlpha
         }) {
           PresetCardShadow(RoundedCornerShape(CARD_CORNER_RADIUS), { atmosphere.lightMix.value }, sizeFactor = 2f)
         }
@@ -662,6 +664,9 @@ private class WalletStackState(private val geometry: WalletStackGeometry, initia
 
   /** Where the open card belongs. It stays put while cards pass through it, and gives with the stack. */
   fun openPlace() = geometry.openPlace + (flow - opened) * geometry.strip
+
+  /** The shadow lies in the open card's place, but goes along with that card when a search moves it. */
+  fun shadowTop() = if (isSearching || isArranging) topOf(openCard) else openPlace()
 
   /** Nothing lies in the open card's place while searching. */
   fun openShadow(): Float = lerp(shadowBefore, if (isSearching) 0f else 1f, if (isArranging) 1f - left(seconds) else 1f)
