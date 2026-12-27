@@ -70,6 +70,20 @@ class CardQueriesTest {
   }
 
   @Test
+  fun everyTypedWordMustMatchButInAnyField() {
+    val hdfc = sampleCard(id = "1", number = "4111111111114821", issuer = "HDFC", nickname = "Millennia")
+    val other = sampleCard(id = "2", number = "4111222233339912", issuer = "HDFC", nickname = "Regalia")
+    val cards = listOf(hdfc, other)
+
+    assertEquals(listOf("1"), CardQueries.filterAndSearch(cards, query = "millennia hdfc").map { it.id })
+    assertEquals(listOf("1"), CardQueries.filterAndSearch(cards, query = " hdfc  4821 ").map { it.id })
+    assertEquals(listOf("2"), CardQueries.filterAndSearch(cards, query = "4111 2222").map { it.id })
+    assertEquals(listOf("2"), CardQueries.filterAndSearch(cards, query = "4111-2222").map { it.id })
+    assertEquals(listOf("2"), CardQueries.filterAndSearch(cards, query = "hdfc 4111-2222").map { it.id })
+    assertTrue(CardQueries.filterAndSearch(cards, query = "platinum 4821").isEmpty())
+  }
+
+  @Test
   fun picksMostCommonCardholderNameWithRecencyTieBreak() {
     assertNull(CardQueries.mostCommonCardholderName(emptyList()))
 

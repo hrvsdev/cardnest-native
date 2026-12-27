@@ -11,7 +11,7 @@ import kotlin.math.roundToInt
  * Cards that reach the top recede: the last few peek out from behind the one before, smaller and fainter. Below, they run
  * on past the line the stack rests on, out of the screen.
  */
-internal class WalletStackGeometry(val count: Int, val cardHeight: Float, top: Float, private val restLine: Float, private val screenBottom: Float, private val dp: Float) {
+internal class WalletStackGeometry(val count: Int, val cardHeight: Float, top: Float, val restLine: Float, val screenBottom: Float, private val dp: Float) {
   private val gap = 14f * dp
 
   // The name is centered 31 dp from the card's top. The strip is a little under twice that, because the round corners of the card
@@ -53,16 +53,22 @@ internal class WalletStackGeometry(val count: Int, val cardHeight: Float, top: F
   fun depth(index: Int, atTopLine: Float): Float = (index - atTopLine).coerceIn(0f, RECEDING)
 
   fun cardTop(index: Int, scroll: Float, lift: Float, atTopLine: Float): Float =
-    if (index > atTopLine) topLine - peek(depth(index, atTopLine)) else freeTop(index, scroll, lift)
+    if (index > atTopLine) recededTop(depth(index, atTopLine)) else freeTop(index, scroll, lift)
+
+  /** Where a card that has receded by [depth] peeks out. */
+  fun recededTop(depth: Float): Float = topLine - peek(depth)
 
   fun scale(depth: Float): Float = 1f - 0.055f * depth
 
   /** How far a card has faded into the room. */
   fun haze(depth: Float): Float = 0.2f * depth
 
+  /** False for a card so many places above [topLine] that the others cover it. */
+  fun isInSight(placesAbove: Float): Boolean = placesAbove < RECEDING + 1f
+
   /** False for cards that lie completely behind others or below the screen. */
   fun isVisible(index: Int, scroll: Float, lift: Float, atTopLine: Float): Boolean =
-    index - atTopLine < RECEDING + 1f && cardTop(index, scroll, lift, atTopLine) < screenBottom
+    isInSight(index - atTopLine) && cardTop(index, scroll, lift, atTopLine) < screenBottom
 
   /**
    * How much of the way [index] has moved down to uncover the card behind it, with the stack open at [position]. It eases in and

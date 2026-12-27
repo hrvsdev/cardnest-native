@@ -5,7 +5,7 @@
 - **Encrypted at rest**: All cards, metadata, and tombstones live in a single AES-256-GCM encrypted vault file on disk; there is no unencrypted storage mode.
 - **Offline-first, zero server**: Phase 1 has zero `INTERNET` permission and no developer backend. Future Phase 2 Drive sync uploads the same passphrase-encrypted `.cardnest` blob.
 - **Zero secret leakage**: Do not log card numbers, CVVs, expiries, cardholder names, passphrases, or keys. OS auto-backup and device-to-device migration are disabled (`allowBackup="false"`, strict `data_extraction_rules.xml`).
-- **Screen & clipboard protection**: `FLAG_SECURE` is enabled by default on `MainActivity` (toggleable in Settings), and copied card fields attach `ClipDescription.EXTRA_IS_SENSITIVE = true`. *(Debug builds temporarily bypass the vault gate and `FLAG_SECURE` during Card Studio iteration; restore before release.)*
+- **Screen & clipboard protection**: `FLAG_SECURE` is enabled by default on `MainActivity` (toggleable in Settings), and copied card fields attach `ClipDescription.EXTRA_IS_SENSITIVE = true`. Wallet search asks the keyboard not to learn from what is typed (`IME_FLAG_NO_PERSONALIZED_LEARNING`), never matches CVV or PIN, and is not saved. *(Debug builds temporarily bypass the vault gate and `FLAG_SECURE` during Card Studio iteration; restore before release.)*
 
 ## Local Unlock & Session
 

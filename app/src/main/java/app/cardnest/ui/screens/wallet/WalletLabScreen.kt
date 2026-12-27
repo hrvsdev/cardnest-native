@@ -3,22 +3,21 @@ package app.cardnest.ui.screens.wallet
 import android.os.SystemClock
 import android.view.animation.AnimationUtils
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.AnimationState
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateTo
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -27,19 +26,20 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imeAnimationTarget
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -61,12 +61,13 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.dropShadow
-import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
@@ -80,15 +81,20 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.SoftwareKeyboardController
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
 import androidx.core.view.WindowCompat
 import app.cardnest.R
+import app.cardnest.domain.card.CardQueries
 import app.cardnest.domain.model.CardRecord
-import app.cardnest.ui.components.ControlInk
 import app.cardnest.ui.components.card.CARD_ASPECT_RATIO
 import app.cardnest.ui.components.card.CARD_CORNER_RADIUS
 import app.cardnest.ui.components.card.CardFrontFace
@@ -109,7 +115,6 @@ import app.cardnest.ui.screens.showcase.SwipeSelection
 import app.cardnest.ui.screens.showcase.drawRoom
 import app.cardnest.ui.screens.showcase.findActivity
 import app.cardnest.ui.screens.showcase.rememberAnimatedAtmosphere
-import app.cardnest.ui.screens.showcase.roomControlColors
 import app.cardnest.ui.screens.showcase.roomInk
 import kotlin.math.abs
 import kotlin.math.exp
@@ -117,18 +122,16 @@ import kotlin.math.roundToInt
 import kotlin.math.sign
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private val SIDE_MARGIN = 20.dp
 private val HEADER_HEIGHT = 64.dp
-private val PILL_WIDTH = 256.dp
-private val PILL_HEIGHT = 60.dp
-private val PILL_INSET = 6.dp
-private val PILL_PRESSED_CORNER = 22.dp
 
 // How far the card under the pill shows above it. Level with the pill, the two edges read as one.
 private val PILL_OVERLAP = 18.dp
 private val BLUR_HEIGHT = 172.dp
+private val KEYBOARD_GAP = 10.dp
 private val CONTACT_SHADE = Color(0xFF10131A).copy(alpha = 0.26f)
 private val SAMPLE_COUNTS = listOf(10, 30, 3)
 private const val OPEN_STIFFNESS = 260f
@@ -198,6 +201,29 @@ private fun WalletLabScreen(count: Int, openCard: Int, onChangeCount: () -> Unit
     val atmosphere = rememberAnimatedAtmosphere(target = { room() }, isFast = { false })
     RoomSystemBars(atmosphere)
 
+    // Not saved with the screen: it can be part of a card number.
+    val query = remember(stack) { TextFieldState() }
+    val keyboard = rememberSearchKeyboard()
+    val pillLift = pillLift(pillBottom)
+    fun layoutFor(typed: String, keyboardHeight: Float): WalletSearchLayout = with(density) {
+      val matching = CardQueries.filterAndSearch(cards, query = typed).mapTo(HashSet()) { it.id }
+      val lift = (keyboardHeight + KEYBOARD_GAP.toPx() - pillBottom.toPx()).coerceAtLeast(0f)
+      WalletSearchLayout(geometry, cards.indices.filter { cards[it].id in matching }, geometry.restLine - lift, exit = if (keyboardHeight > 0f) screenHeight - keyboardHeight else screenHeight)
+    }
+    DisposableEffect(stack) { onDispose { stack.stop() } }
+    LaunchedEffect(stack) {
+      query.forget()
+      snapshotFlow { if (stack.isSearching) query.text.toString() to keyboard.height else null }.collect { search ->
+        if (search == null) query.forget() else stack.showFound(layoutFor(search.first, search.second))
+      }
+    }
+    // Results scroll. With nothing typed there are none yet, so a swipe leaves the search and moves the stack as usual.
+    val onSearchDrag = {
+      keyboard.hide()
+      if (query.text.isBlank()) stack.closeSearch()
+    }
+    BackHandler(stack.isSearching) { stack.closeSearch() }
+
     val backdrop = rememberGraphicsLayer()
 
     // The header and the search pill lie next to the stack, not in it, so a tap on them works while the stack still moves.
@@ -213,10 +239,13 @@ private fun WalletLabScreen(count: Int, openCard: Int, onChangeCount: () -> Unit
             drawLayer(backdrop)
           }
           .graphicsLayer { alpha = launchReveal() }
-          .dragsStack(stack, startsAtOnce = stack.isMoving),
+          .dragsStack(stack, startsAtOnce = stack.isMoving, onSearchDrag = onSearchDrag),
       ) {
         // The only shadow on the room is the open card's. One around every card adds up to a dirty halo down both sides.
-        Box(Modifier.align(Alignment.TopCenter).size(cardWidth, cardHeight).graphicsLayer { translationY = stack.openPlace() }) {
+        Box(Modifier.align(Alignment.TopCenter).size(cardWidth, cardHeight).graphicsLayer {
+          translationY = stack.openPlace()
+          alpha = stack.openShadow()
+        }) {
           PresetCardShadow(RoundedCornerShape(CARD_CORNER_RADIUS), { atmosphere.lightMix.value }, sizeFactor = 2f)
         }
 
@@ -231,42 +260,143 @@ private fun WalletLabScreen(count: Int, openCard: Int, onChangeCount: () -> Unit
       Spacer(
         Modifier
           .align(Alignment.BottomCenter)
+          .offset { IntOffset(0, -pillLift()) }
           .fillMaxWidth()
           .height(BLUR_HEIGHT)
           .edgeBlur(
             backdrop = backdrop,
-            backdropHeight = screenHeight,
+            bottom = { screenHeight - pillLift() },
             reach = 28.dp,
             // Leans towards the pill's own color, so the pill suits whatever card lies behind it.
             tint = { lerp(atmosphere.stageBottom.value, pillColor(atmosphere, isLight), 0.4f) },
             tintAmount = { lerp(0.65f, 0.75f, atmosphere.lightMix.value) },
             onEachFrame = {
               launchReveal()
-              stack.topOf(0)
+              stack.readMotion()
             },
           ),
       )
+      NothingFound(stack, atmosphere, Modifier.align(Alignment.TopCenter).offset { IntOffset(0, geometry.topLine.roundToInt()) })
       WalletSearchPill(
+        isSearching = stack.isSearching,
+        query = query,
+        openWidth = cardWidth,
         atmosphere = atmosphere,
         isLight = isLight,
         haptics = haptics,
+        onSearch = {
+          keyboard.expect()
+          stack.startSearch(layoutFor("", keyboard.height))
+        },
+        onClose = { stack.closeSearch() },
+        // One card left is the one that was meant.
+        onEnter = {
+          // The last letter may have come together with this, before the cards have followed it.
+          stack.showFound(layoutFor(query.text.toString(), keyboard.height))
+          if (!stack.openOnlyFound()) keyboard.hide()
+        },
         // A swipe may begin on the pill, but a tap there has to work at all times, so it never takes a touch early.
-        modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = pillBottom).dragsStack(stack, startsAtOnce = false),
+        modifier = Modifier
+          .align(Alignment.BottomCenter)
+          .offset { IntOffset(0, -pillLift()) }
+          .padding(bottom = pillBottom)
+          .dragsStack(stack, startsAtOnce = false, onSearchDrag = onSearchDrag),
       )
     }
   }
 }
 
+// Clearing alone leaves the text in the undo history.
+private fun TextFieldState.forget() {
+  clearText()
+  undoState.clearHistory()
+}
+
+/** How far the pill rests above its usual place to stay clear of the keyboard, frame by frame. */
+@Composable
+private fun pillLift(pillBottom: Dp): () -> Int {
+  val density = LocalDensity.current
+  val keyboard = WindowInsets.ime
+  return { with(density) { (keyboard.getBottom(density) + KEYBOARD_GAP.roundToPx() - pillBottom.roundToPx()).coerceAtLeast(0) } }
+}
+
+/**
+ * How high the keyboard is or is about to be, so the cards move once and not again when it arrives. Between tapping Search and the
+ * keyboard's first frame, that is the height it had last time.
+ */
+@Stable
+private class SearchKeyboard(firstGuess: Int, private val controller: SoftwareKeyboardController?) {
+  private var lastHeight = firstGuess
+  private var isExpected by mutableStateOf(false)
+  private var target by mutableIntStateOf(0)
+
+  val height: Float get() = (if (isExpected) lastHeight else target).toFloat()
+  val isAwaited get() = isExpected
+
+  fun expect() {
+    isExpected = true
+  }
+
+  fun giveUp() {
+    isExpected = false
+  }
+
+  fun hide() {
+    isExpected = false
+    controller?.hide()
+  }
+
+  fun onTarget(height: Int) {
+    target = height
+    if (height > 0) {
+      lastHeight = height
+      isExpected = false
+    }
+  }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun rememberSearchKeyboard(): SearchKeyboard {
+  val density = LocalDensity.current
+  val controller = LocalSoftwareKeyboardController.current
+  val target = WindowInsets.imeAnimationTarget
+  val keyboard = remember(controller) { SearchKeyboard(with(density) { 320.dp.roundToPx() }, controller) }
+  LaunchedEffect(keyboard, target, density) { snapshotFlow { target.getBottom(density) }.collect { keyboard.onTarget(it) } }
+  // With a physical keyboard none ever comes.
+  LaunchedEffect(keyboard, keyboard.isAwaited) {
+    if (keyboard.isAwaited) {
+      delay(800L)
+      keyboard.giveUp()
+    }
+  }
+  return keyboard
+}
+
+@Composable
+private fun NothingFound(stack: WalletStackState, atmosphere: AnimatedAtmosphere, modifier: Modifier) {
+  AnimatedVisibility(stack.isNothingFound, modifier, enter = fadeIn(CardNestMotion.defaultEffects()), exit = fadeOut(CardNestMotion.fastEffects())) {
+    Text(
+      text = "No matching cards",
+      modifier = Modifier.padding(top = 56.dp).semantics { liveRegion = LiveRegionMode.Polite }.roomInk { atmosphere.onStageMuted.value },
+      style = MaterialTheme.typography.bodyLarge,
+    )
+  }
+}
+
 /** Lets a vertical drag here move the stack. Used in more than one place, but only the first to begin moves it until it lets go. */
 @Composable
-private fun Modifier.dragsStack(stack: WalletStackState, startsAtOnce: Boolean): Modifier {
+private fun Modifier.dragsStack(stack: WalletStackState, startsAtOnce: Boolean, onSearchDrag: () -> Unit): Modifier {
   // New for a new stack, so a drag that began on the old one does not carry over.
   val hand = remember(stack) { Any() }
   return draggable(
     state = rememberDraggableState { stack.dragBy(hand, it) },
     orientation = Orientation.Vertical,
     startDragImmediately = startsAtOnce,
-    onDragStarted = { stack.grab(hand) },
+    onDragStarted = {
+      if (stack.isSearching) onSearchDrag()
+      stack.grab(hand)
+    },
     onDragStopped = { velocity -> stack.release(hand, velocity) },
   )
 }
@@ -300,6 +430,7 @@ private fun BoxScope.StackedCard(card: CardRecord, spec: CardSurfaceSpec, width:
         scaleY = scale
         transformOrigin = FROM_TOP
       }
+      .focusProperties { canFocus = stack.canOpen(index) }
       .clickable(interactionSource = null, indication = null) { stack.open(index) },
   ) {
     // The finished face is kept as a picture, so moving or fading a card never draws its material again.
@@ -360,54 +491,6 @@ private fun WalletHeader(count: Int, atmosphere: AnimatedAtmosphere, onChangeCou
   }
 }
 
-// Lighter than a light room and lifted off it by its shadow. Any tone in between is too close to the background to be seen.
-private fun pillColor(atmosphere: AnimatedAtmosphere, isLight: Boolean): Color =
-  if (isLight) lerp(atmosphere.dockSurface.value, Color.White, 0.7f) else atmosphere.tonalContainer.value
-
-/** One floating search pill with Add set into its end. They do nothing yet. */
-@Composable
-private fun WalletSearchPill(atmosphere: AnimatedAtmosphere, isLight: Boolean, haptics: CardNestHaptics, modifier: Modifier = Modifier) {
-  val searchTouch = remember { MutableInteractionSource() }
-  val addTouch = remember { MutableInteractionSource() }
-  val isSearchPressed by searchTouch.collectIsPressedAsState()
-  val isAddPressed by addTouch.collectIsPressedAsState()
-
-  // Whichever is pressed, both change shape. The inner corner is always the outer one less the space between, so they stay parallel.
-  val corner by animateDpAsState(if (isSearchPressed || isAddPressed) PILL_PRESSED_CORNER else PILL_HEIGHT / 2, CardNestMotion.fastSpatial(), label = "pillCorner")
-  val pillShape = RoundedCornerShape(corner)
-  val addShape = RoundedCornerShape((corner - PILL_INSET).coerceAtLeast(0.dp))
-
-  val pillColor = { pillColor(atmosphere, isLight) }
-
-  // Its own layer, so a press does not draw the whole Wallet again.
-  Box(modifier.graphicsLayer {}.size(PILL_WIDTH, PILL_HEIGHT)) {
-    PresetCardShadow(CircleShape, { atmosphere.lightMix.value }, sizeFactor = 2f)
-
-    Button(
-      onClick = { haptics.segmentTick() },
-      modifier = Modifier.matchParentSize().drawBehind { drawRoundRect(pillColor(), cornerRadius = CornerRadius(corner.toPx())) },
-      shape = pillShape,
-      colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurface),
-      contentPadding = PaddingValues(start = 22.dp, end = PILL_HEIGHT),
-      interactionSource = searchTouch,
-    ) {
-      Icon(rememberIcon(R.drawable.ic_search), null, Modifier.size(22.dp).roomInk { atmosphere.onTonalContainer.value })
-      Spacer(Modifier.width(12.dp))
-      Text("Search cards", Modifier.weight(1f).roomInk { atmosphere.onTonalContainer.value }, style = MaterialTheme.typography.bodyLarge, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-    }
-
-    FilledIconButton(
-      onClick = { haptics.segmentTick() },
-      modifier = Modifier.align(Alignment.CenterEnd).padding(end = PILL_INSET).size(PILL_HEIGHT - PILL_INSET * 2).roomControlColors(atmosphere, backdropProvider = pillColor),
-      shape = addShape,
-      colors = IconButtonDefaults.filledIconButtonColors(containerColor = ControlInk.ACTIVE, contentColor = ControlInk.ON_ACTIVE),
-      interactionSource = addTouch,
-    ) {
-      Icon(rememberIcon(R.drawable.ic_add), "Add card", Modifier.size(24.dp))
-    }
-  }
-}
-
 @Composable
 private fun RoomSystemBars(atmosphere: AnimatedAtmosphere) {
   val view = LocalView.current
@@ -426,7 +509,7 @@ private fun RoomSystemBars(atmosphere: AnimatedAtmosphere) {
  * Read its values while drawing, never while composing.
  */
 @Stable
-private class WalletStackState(private val geometry: WalletStackGeometry, initialCard: Int, private val perCard: Float, density: Float, private val haptics: CardNestHaptics, private val scope: CoroutineScope) {
+private class WalletStackState(private val geometry: WalletStackGeometry, initialCard: Int, private val perCard: Float, private val density: Float, private val haptics: CardNestHaptics, private val scope: CoroutineScope) {
   // How far the stack has flowed. It can go a little past the card it lands on, or past either end.
   private var flow by mutableFloatStateOf(initialCard.toFloat())
 
@@ -476,24 +559,200 @@ private class WalletStackState(private val geometry: WalletStackGeometry, initia
 
   private fun liftOf(index: Int): Float = lerp(liftBefore[index], geometry.lift(index, opened, spread), tapProgress)
 
-  private fun depthOf(index: Int) = geometry.depth(index, cardAtTopLine)
+  // While searching, the found cards lie closed up and [roll] is how far they are scrolled, in strips.
+  private var results by mutableStateOf<WalletSearchLayout?>(null)
+  private var roll by mutableFloatStateOf(0f)
+  private var rollEdge = edge
+
+  // An end is felt once per swipe. The keyboard leaving during one moves the ends, which would otherwise be felt anew.
+  private var hasKnocked = false
+
+  // How far every card was from its new place when the search last changed, and how fast it was going, in pixels per second. The
+  // difference dies out like a spring. Typing on keeps the speed, so a card on its way never stops and starts again.
+  private val topBehind = FloatArray(geometry.count)
+  private val topSpeed = FloatArray(geometry.count)
+  private val depthBehind = FloatArray(geometry.count)
+  private val wasVisible = BooleanArray(geometry.count)
+  private var shadowBefore = 1f
+  private var seconds by mutableFloatStateOf(ARRANGE_SECONDS)
+  private val isArranging get() = seconds < ARRANGE_SECONDS
+  private var arranging: Job? = null
+
+  // How fast a flick is carrying the whole stack or the results, in pixels per second, and the strip the results are heading for.
+  private var travelSpeed = 0f
+  private var rollTarget = 0f
+
+  val isSearching get() = results != null
+  val isNothingFound get() = results?.found?.isEmpty() == true
+
+  private fun depthOf(index: Int): Float {
+    val depth = results?.depth(index, roll) ?: geometry.depth(index, cardAtTopLine)
+    return if (isArranging) depth + depthBehind[index] * left(seconds) else depth
+  }
+
+  private fun isPlacedInSight(index: Int) = results?.isVisible(index, roll) ?: geometry.isVisible(index, scroll, liftOf(index), cardAtTopLine)
 
   /** Where the open card belongs. It stays put while cards pass through it, and gives with the stack. */
   fun openPlace() = geometry.openPlace + (flow - opened) * geometry.strip
 
-  fun topOf(index: Int) = geometry.cardTop(index, scroll, liftOf(index), cardAtTopLine)
+  /** Nothing lies in the open card's place while searching. */
+  fun openShadow(): Float = lerp(shadowBefore, if (isSearching) 0f else 1f, if (isArranging) 1f - left(seconds) else 1f)
+
+  /** Reads everything that moves the cards, for a drawing that has to follow all of them. */
+  fun readMotion() {
+    topOf(0)
+    roll
+    seconds
+  }
+
+  fun topOf(index: Int): Float {
+    val top = placeOf(index)
+    return if (isArranging) top + topBehind[index] * left(seconds) + topSpeed[index] * seconds * exp(-ARRANGE_RATE * seconds) else top
+  }
+
+  private fun placeOf(index: Int) = results?.top(index, roll) ?: geometry.cardTop(index, scroll, liftOf(index), cardAtTopLine)
+
+  // What is left of a distance after [time] on a spring that does not bounce.
+  private fun left(time: Float) = (1f + ARRANGE_RATE * time) * exp(-ARRANGE_RATE * time)
+
+  private fun speedOf(index: Int): Float {
+    val travel = if (depthOf(index) == 0f) travelSpeed else 0f
+    if (!isArranging) return travel
+    val rate = ARRANGE_RATE
+    return travel + exp(-rate * seconds) * (topSpeed[index] * (1f - rate * seconds) - topBehind[index] * rate * rate * seconds)
+  }
 
   fun scaleOf(index: Int) = geometry.scale(depthOf(index))
 
   fun hazeOf(index: Int) = geometry.haze(depthOf(index))
 
-  fun isVisible(index: Int) = geometry.isVisible(index, scroll, liftOf(index), cardAtTopLine)
+  fun isVisible(index: Int): Boolean =
+    if (isArranging) (wasVisible[index] || isPlacedInSight(index)) && topOf(index) < geometry.screenBottom else isPlacedInSight(index)
+
+  /** Closes the open card and shows only the found cards. */
+  fun startSearch(layout: WalletSearchLayout) = arrange {
+    restAt(openCard)
+    showLayout(layout)
+    roll = 0f
+  }
+
+  /** What is found or how much room there is has changed. */
+  fun showFound(layout: WalletSearchLayout) {
+    val before = results ?: return
+    if (before.found == layout.found && before.bottom == layout.bottom) return
+    arrange {
+      if (before.found != layout.found) {
+        moving?.cancel()
+        travelSpeed = 0f
+        isMoving = false
+        roll = 0f
+      }
+      showLayout(layout)
+      roll = roll.coerceIn(0f, layout.last)
+      raw = rollEdge.raw(roll)
+    }
+    // The keyboard left in the middle of a flick, and there is less to scroll than when it began.
+    if (moving?.isActive == true && rollTarget > layout.last) {
+      moving?.cancel()
+      rollOn(0f, layout.last)
+    }
+  }
+
+  /** Back to the stack, with [card] open. */
+  fun closeSearch(card: Int = openCard) {
+    if (!isSearching) return
+    // The keyboard leaves too, so cards that sank behind it come back from below the screen.
+    arrange(sunkenFrom = geometry.screenBottom) {
+      results = null
+      restAt(card)
+    }
+  }
+
+  /** False for a card that is hidden or on its way out. */
+  fun canOpen(index: Int): Boolean = isPlacedInSight(index)
+
+  /** Ends all motion, for a stack that is no longer shown. */
+  fun stop() {
+    for (job in listOf(moving, calming, tapping, arranging)) job?.cancel()
+    swipe.cancel()
+  }
+
+  fun openOnlyFound(): Boolean {
+    val only = results?.found?.singleOrNull() ?: return false
+    open(only)
+    return true
+  }
+
+  private fun showLayout(layout: WalletSearchLayout) {
+    results = layout
+    rollEdge = EdgePull(layout.last, geometry.strip, geometry.strip, reachPx = 56f * density, tickPx = 6f * density, onEdge = ::knock)
+  }
+
+  private fun knock() {
+    if (!hasKnocked) haptics.rowEnd()
+    hasKnocked = true
+  }
+
+  // Drops whatever moves the stack and has it lie still.
+  private fun restAt(card: Int) {
+    moving?.cancel()
+    calming?.cancel()
+    tapping?.cancel()
+    swipe.cancel()
+    travelSpeed = 0f
+    holder = null
+    isFast.value = false
+    isMoving = false
+    tapProgress = 1f
+    spread = 0f
+    flow = card.toFloat()
+    opened = card.toFloat()
+    openCard = card
+  }
+
+  // Everything stays where it is on screen while [change] gives it a new place, and then goes there.
+  private inline fun arrange(sunkenFrom: Float? = null, change: () -> Unit) {
+    for (index in topBehind.indices) {
+      val top = topOf(index)
+      val speed = speedOf(index)
+      val depth = depthOf(index)
+      val isInSight = isVisible(index)
+      val isOut = top >= geometry.screenBottom
+      topBehind[index] = if (!isInSight && sunkenFrom != null && results?.isSunken(index) == true) sunkenFrom else top.coerceAtMost(geometry.screenBottom)
+      topSpeed[index] = if (isInSight && !isOut) speed else 0f
+      depthBehind[index] = depth
+      wasVisible[index] = isInSight
+    }
+    shadowBefore = openShadow()
+    change()
+    for (index in topBehind.indices) {
+      topBehind[index] -= placeOf(index)
+      depthBehind[index] -= results?.depth(index, roll) ?: geometry.depth(index, cardAtTopLine)
+    }
+    seconds = 0f
+    arranging?.cancel()
+    arranging = scope.launch {
+      // Counted from now, not from the next frame, or cards already on their way would stand still for one.
+      val start = AnimationUtils.currentAnimationTimeMillis() * 1_000_000L
+      val scale = coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f
+      while (isArranging) {
+        withFrameNanos { now -> seconds = if (scale > 0f) ((now - start) / 1e9f / scale).coerceIn(0f, ARRANGE_SECONDS) else ARRANGE_SECONDS }
+      }
+    }
+  }
 
   fun grab(hand: Any) {
-    if (isDragging) return
+    if (isDragging || isNothingFound) return
     holder = hand
     moving?.cancel()
+    travelSpeed = 0f
     isMoving = false
+    if (isSearching) {
+      raw = rollEdge.raw(roll)
+      hasKnocked = false
+      lastMoveMs = SystemClock.uptimeMillis()
+      return
+    }
     swipe = newSwipe()
     if (tapProgress < 1f) moveFrom(geometry.positionAt(scroll))
     raw = edge.raw(flow)
@@ -513,6 +772,12 @@ private class WalletStackState(private val geometry: WalletStackGeometry, initia
     val now = SystemClock.uptimeMillis()
     val cardsPerSecond = abs(delta) / perCard / ((now - lastMoveMs).coerceAtLeast(4L) / 1000f)
     lastMoveMs = now
+    if (isSearching) {
+      raw += delta / geometry.strip
+      roll = rollEdge.drag(raw)
+      if (roll > 1f && roll < (results?.last ?: 0f) - 1f) hasKnocked = false
+      return
+    }
     raw += delta / perCard
     flow = edge.drag(raw)
     // Caught while giving a little past its card, the two are apart. They meet again over the first bit of the drag.
@@ -535,6 +800,10 @@ private class WalletStackState(private val geometry: WalletStackGeometry, initia
     swipe.cancel()
     isFast.value = false
     val isHeldStill = SystemClock.uptimeMillis() - lastMoveMs > 80L
+    results?.let {
+      rollOn(if (isHeldStill) 0f else velocityPx / geometry.strip, it.last)
+      return
+    }
     val velocity = if (isHeldStill) 0f else (velocityPx / perCard).coerceIn(-60f, 60f)
     val target = WalletFling.landing(startCard, grabbedAt, flow, velocity, lastIndex)
     openCard = target
@@ -551,11 +820,32 @@ private class WalletStackState(private val geometry: WalletStackGeometry, initia
     fly(target, velocity, if (ticksLater) tick else ({}))
   }
 
+  // Scrolls on after a flick and comes to rest on whole strips.
+  private fun rollOn(velocity: Float, last: Float) {
+    val target = WalletFling.rollLanding(roll, velocity, last)
+    rollTarget = target
+    val throwing = WalletFling.spring(target - roll, velocity)
+    val isNewEnd = rollEdge.isNewEnd(target.toInt()) && last > 0f
+    isMoving = true
+    moving = scope.launch {
+      AnimationState(roll, throwing.velocity, lastFrameTimeNanos = AnimationUtils.currentAnimationTimeMillis() * 1_000_000L)
+        .animateTo(target, spring(throwing.damping, throwing.stiffness, 0.002f), sequentialAnimation = true) {
+          roll = value
+          travelSpeed = this.velocity * geometry.strip
+          if (abs(target - value) < 0.05f && abs(this.velocity) < 0.7f) isMoving = false
+        }
+      travelSpeed = 0f
+      if (isNewEnd) knock()
+      isMoving = false
+    }
+  }
+
   /** Opens a card where it lies. Every card between it and the last open one moves as one block. */
   fun open(index: Int) {
     // A second finger may tap while the first still drags.
-    if (index == openCard || isDragging) return
+    if (isDragging || (index == openCard && !isSearching) || (isSearching && !canOpen(index))) return
     haptics.segmentTick()
+    if (isSearching) return closeSearch(index)
     moving?.cancel()
     isMoving = false
     moveFrom(index.toFloat())
@@ -595,6 +885,7 @@ private class WalletStackState(private val geometry: WalletStackGeometry, initia
       AnimationState(flow, throwing.velocity, lastFrameTimeNanos = AnimationUtils.currentAnimationTimeMillis() * 1_000_000L)
         .animateTo(goal, spring(throwing.damping, throwing.stiffness, 0.002f), sequentialAnimation = true) {
           flow = value
+          travelSpeed = this.velocity * geometry.strip
           val left = goal - value
           // Once the card is reached it stays open. What is left is the stack as a whole coming to rest.
           if (left * distance <= 0f) hasReached = true
@@ -613,6 +904,7 @@ private class WalletStackState(private val geometry: WalletStackGeometry, initia
           if (abs(left) < 0.05f && abs(this.velocity) < 0.7f) isMoving = false
         }
       flow = goal
+      travelSpeed = 0f
       isMoving = false
       // Stopped right on a card in the middle of a roll, the flight is over before the cards that shared it have closed.
       val spreadLeft = spread
@@ -633,5 +925,7 @@ private class WalletStackState(private val geometry: WalletStackGeometry, initia
   private companion object {
     const val MOST_SPREAD = 1.5f
     const val SPREAD_RATE = 22f
+    const val ARRANGE_RATE = 16f
+    const val ARRANGE_SECONDS = 0.7f
   }
 }

@@ -26,6 +26,7 @@ internal object WalletFling {
   private const val SETTLE_RATE = 20.5f
   private const val ROLL_RATE = 10f
   private const val ROLL_DAMPING = 0.8f
+  private const val ROLL_SECONDS = 0.24f
 
   // In cards, so 3 and 10 dp: enough to feel soft, never enough to look like a separate movement.
   private const val SETTLE_OVERSHOOT = 0.05f
@@ -48,6 +49,9 @@ internal object WalletFling {
     val extra = ((abs(velocity) - HARD_FLICK_SPEED) * CARDS_PER_EXTRA_SPEED).roundToInt().coerceIn(0, MOST_EXTRA_CARDS)
     return (if (forward) next + extra else next - extra).coerceIn(0, last)
   }
+
+  /** Where flicked search results come to rest: on a whole strip, and never past [last]. Counts strips. */
+  fun rollLanding(position: Float, velocity: Float, last: Float): Float = (position + velocity * ROLL_SECONDS).roundToInt().toFloat().coerceIn(0f, last)
 
   class Spring(val damping: Float, val rate: Float, val velocity: Float) {
     val stiffness get() = rate * rate

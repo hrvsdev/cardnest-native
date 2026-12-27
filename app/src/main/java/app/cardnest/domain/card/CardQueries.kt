@@ -4,6 +4,7 @@ import app.cardnest.domain.model.CardRecord
 import app.cardnest.domain.model.CardType
 
 object CardQueries {
+  private val WHITESPACE = Regex("\\s+")
   private const val MIN_CARDS_FOR_FILTER_CHIPS = 4
 
   fun sortByRecency(cards: List<CardRecord>): List<CardRecord> = cards.sortedWith(
@@ -28,7 +29,9 @@ object CardQueries {
 
   fun filterAndSearch(cards: List<CardRecord>, selectedType: CardType? = null, query: String = ""): List<CardRecord> {
     val trimmedQuery = query.trim()
-    val digitQuery = trimmedQuery.filter(Char::isDigit)
+    val words = trimmedQuery.split(WHITESPACE)
+    // A number is often typed the way it is printed, in groups.
+    val typedNumber = digitsOf(trimmedQuery)
 
     return cards.filter { card ->
       val typeMatches = selectedType == null || card.type == selectedType
@@ -41,7 +44,7 @@ object CardQueries {
         return@filter true
       }
 
-      matchesQuery(card, trimmedQuery, digitQuery)
+      (typedNumber != null && card.number.contains(typedNumber)) || words.all { matchesWord(card, it) }
     }
   }
 
@@ -61,14 +64,17 @@ object CardQueries {
     return bestGroup.maxBy { it.lastActivityAt }.cardholderName.trim()
   }
 
-  private fun matchesQuery(card: CardRecord, query: String, digitQuery: String): Boolean = when {
+  // The digits of something typed as a number, with or without spaces and dashes. Null for anything else.
+  private fun digitsOf(typed: String): String? = typed.filterNot { it.isWhitespace() || it == '-' }.takeIf { it.isNotEmpty() && it.all(Char::isDigit) }
+
+  private fun matchesWord(card: CardRecord, query: String): Boolean = when {
     card.issuer?.contains(query, ignoreCase = true) == true -> true
     card.nickname?.contains(query, ignoreCase = true) == true -> true
     card.cardholderName.contains(query, ignoreCase = true) -> true
     card.network.displayName.contains(query, ignoreCase = true) -> true
     card.type?.displayName?.contains(query, ignoreCase = true) == true -> true
     card.notes?.contains(query, ignoreCase = true) == true -> true
-    digitQuery.isNotEmpty() && card.number.contains(digitQuery) -> true
+    digitsOf(query)?.let(card.number::contains) == true -> true
     else -> false
   }
 }

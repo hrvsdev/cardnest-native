@@ -34,8 +34,10 @@ Aim for Apple-level curation: make it hard to create an ugly card, and let restr
 - **Shadows**: Each card is shaded only where the next one rests on it, plus one soft shadow under the open card. A shadow around every card adds up to a dirty halo.
 - **Search pill**: One centered floating pill with Add set into its end. It never hides, both parts change shape together when either is pressed, and a swipe may begin on it. A card behind it shows a little above it, so their edges never line up. Lock and Settings live in the header.
 - **Bottom edge**: Cards blur mildly and sink into a veil that leans towards the pill's own color, about equally strong in light and dark, so the pill suits any card behind it. Never a dark band.
+- **Search**: Opens in place: the pill widens and rises with the keyboard, Add turns into Close, and the open card folds into the stack. Cards that do not match tuck behind the ones that do or sink behind the pill, and a single match shows its whole face. A card already moving never stops when another letter is typed. Tapping a result opens it in its usual place and clears the search. With nothing typed, a swipe leaves the search and moves the stack.
+- **Press feedback**: Buttons keep Material's own ripple and press shapes. Animating a button's shape by hand loses the ripple.
 
 ## Open Design Areas
 
-- The Wallet's open search, Detail checkout layout, and Vault Lock / Welcome screens.
+- Detail checkout layout, and Vault Lock / Welcome screens.
 - Confirming or revisiting `Sora` as the physical card-face typeface (`Host Grotesk` is settled for app UI chrome).

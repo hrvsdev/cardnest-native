@@ -67,4 +67,13 @@ class WalletFlingTest {
     // Caught and flicked back to where it came from.
     assertEquals(5, WalletFling.landing(6, 5.65f, 5.4f, -6f, 9))
   }
+
+  @Test
+  fun `flicked results rest on a whole strip within what can be scrolled`() {
+    assertEquals(3f, WalletFling.rollLanding(position = 1.2f, velocity = 8f, last = 9f), 0f)
+    assertEquals(9f, WalletFling.rollLanding(position = 6f, velocity = 60f, last = 9f), 0f)
+    assertEquals(0f, WalletFling.rollLanding(position = 2f, velocity = -60f, last = 9f), 0f)
+    // The end can come closer while they roll.
+    assertEquals(2f, WalletFling.rollLanding(position = 2f, velocity = 0f, last = 2f), 0f)
+  }
 }

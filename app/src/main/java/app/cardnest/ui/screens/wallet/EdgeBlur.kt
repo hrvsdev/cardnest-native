@@ -47,12 +47,12 @@ half4 main(float2 p) {
 """
 
 /**
- * Shows the lower edge of [backdrop] again, blurred more and more towards the bottom and sinking into [tint], by [tintAmount] at the
- * most. Must be as wide as the backdrop and sit on its bottom edge, [backdropHeight] pixels down. [onEachFrame] reads whatever moves in the backdrop, as a layer
+ * Shows a band of [backdrop] again, blurred more and more towards the bottom and sinking into [tint], by [tintAmount] at the
+ * most. Must be as wide as the backdrop, with its own bottom edge, [bottom] pixels down. [onEachFrame] reads whatever moves in the backdrop, as a layer
  * drawn twice only reports its changes once.
  */
 @Composable
-internal fun Modifier.edgeBlur(backdrop: GraphicsLayer, backdropHeight: Float, reach: Dp, tint: () -> Color, tintAmount: () -> Float, onEachFrame: () -> Unit): Modifier {
+internal fun Modifier.edgeBlur(backdrop: GraphicsLayer, bottom: () -> Float, reach: Dp, tint: () -> Color, tintAmount: () -> Float, onEachFrame: () -> Unit): Modifier {
   val across = remember { RuntimeShader(EDGE_BLUR_AGSL) }
   val down = remember { RuntimeShader(EDGE_BLUR_AGSL) }
 
@@ -75,7 +75,6 @@ internal fun Modifier.edgeBlur(backdrop: GraphicsLayer, backdropHeight: Float, r
       RenderEffect.createRuntimeShaderEffect(across, "content"),
     ).asComposeRenderEffect()
   }.drawBehind {
-    // Given from outside, as nothing would draw this again when only the backdrop's own size changes.
-    translate(top = size.height - backdropHeight) { drawLayer(backdrop) }
+    translate(top = size.height - bottom()) { drawLayer(backdrop) }
   }
 }
