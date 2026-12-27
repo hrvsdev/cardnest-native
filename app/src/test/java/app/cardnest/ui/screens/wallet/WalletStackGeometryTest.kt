@@ -11,7 +11,7 @@ private const val DOCK = 800f
 class WalletStackGeometryTest {
   private val counts = listOf(1, 2, 3, 7, 10, 30)
 
-  private fun geometry(count: Int) = WalletStackGeometry(count, CARD, TOP, DOCK, dp = 1f)
+  private fun geometry(count: Int) = WalletStackGeometry(count, CARD, TOP, restLine = DOCK, screenBottom = DOCK, dp = 1f)
 
   private fun WalletStackGeometry.tops(position: Float): List<Float> {
     val scroll = scroll(position)

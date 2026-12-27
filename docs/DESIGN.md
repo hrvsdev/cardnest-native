@@ -27,13 +27,15 @@ Aim for Apple-level curation: make it hard to create an ugly card, and let restr
 
 ## Settled Wallet Choices
 
-- **Stack**: One card is open in a fixed place. Older cards show as strips above it, newer ones as strips below, newest at the bottom near the thumb. The oldest recede at the top, smaller and fainter. A resting strip is whole or hidden, never cutting a name in half.
+- **Stack**: One card is open in a fixed place. Older cards show as strips above it, newer ones as strips below, newest at the bottom near the thumb. The oldest recede at the top, smaller and fainter. A resting strip above the search pill is whole, never cutting a name in half.
 - **Swipe**: Anywhere on the stack, a small swipe opens exactly the next card and a harder flick passes more. It works on the stack, not on the card under the finger. Tapping a strip opens that card, and the cards between move as one block.
 - **Motion**: The whole stack flows at one speed, with opening eased in on top. When one card starts or stops much faster than the rest, the stack feels unnatural whatever the spring. Long flicks share the opening between neighbors. One card settles without a bounce, and any give at a stop or an end moves the stack as one piece.
 - **Room**: It stays dark or light with the phone's theme and takes hue and colorfulness from the open card, never lightness. Studio still follows the card's own lightness.
 - **Shadows**: Each card is shaded only where the next one rests on it, plus one soft shadow under the open card. A shadow around every card adds up to a dirty halo.
+- **Search pill**: One centered floating pill with Add set into its end. It never hides, both parts change shape together when either is pressed, and a swipe may begin on it. A card behind it shows a little above it, so their edges never line up. Lock and Settings live in the header.
+- **Bottom edge**: Cards blur mildly and sink into a veil that leans towards the pill's own color, about equally strong in light and dark, so the pill suits any card behind it. Never a dark band.
 
 ## Open Design Areas
 
-- The Wallet's bottom bar (the current one is a placeholder), Detail checkout layout, and Vault Lock / Welcome screens.
+- The Wallet's open search, Detail checkout layout, and Vault Lock / Welcome screens.
 - Confirming or revisiting `Sora` as the physical card-face typeface (`Host Grotesk` is settled for app UI chrome).

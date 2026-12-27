@@ -6,7 +6,7 @@ Product north star for CardNest v2. Remove a feature's bullets once it ships so 
 
 ## Now: Card Studio
 
-- **Wallet prototype**: Debug builds open it first, with sample cards and a link to Card Studio. Still to build: real cards, search, add, lock and settings, the bottom bar, tilt-responsive light, and the last late frames with 30 cards. Each card also builds its own shader the first time it shows, which stalls when many arrive at once.
+- **Wallet prototype**: Debug builds open it first, with sample cards and a link to Card Studio. Still to build: real cards, making search, add, lock and settings work, tilt-responsive light, and the last late frames with 30 cards. Each card also builds its own shader the first time it shows, which stalls when many arrive at once.
 - **v1 theme mapping**: Point each v1 card theme at its nearest preset when importing, including the dropped Green, Teal, Cyan, Purple, Fuchsia, and Rose.
 - **Performance**: Measured when debug builds still opened Card Studio, a cold launch settles into it about 0.4 s after the window starts opening, and the first app frame is ready in about 0.21 s. Card Studio holds 120 fps apart from about 0.3% single late frames. Still open: those last frames, and the first open after a shader change, which takes about 0.55 s. Debug builds run at near release speed because the debugger is off; add `-Pdebuggable` to attach one.
 - **App-wide text & numeral transitions**: Replace clunky text swaps across the app (shader/finish/preset titles, masked-to-revealed card digits, CVV/PIN reveals, action labels) with fluid, calm transitions without bounce or clipping.
@@ -22,7 +22,7 @@ Screens will use Navigation 3 (`androidx.navigation3`).
 - Root screen with no bottom tab bar; overlapping physical card stack with masked numbers by default.
 - Recency sort by `max(usedAt, modifiedAt)` with no favorites/pinning.
 - Smart auto-hiding type filter chips (`All`, `Credit`, `Debit`, `Prepaid`) when the wallet has multiple types and enough cards.
-- On-demand search (across issuer, nickname, cardholder, network, number, notes) from a bottom floating toolbar (`Search`, `Lock`, `Settings`) plus a `+` action.
+- On-demand search (across issuer, nickname, cardholder, network, number, notes) from the bottom search pill, which also holds `+`. `Lock` and `Settings` sit in the header.
 - Subtle expiry notice within 60 days (no loud warning badges on card faces) and a clean empty state offering Add Card and Import Backup.
 
 ### Card Detail & Checkout

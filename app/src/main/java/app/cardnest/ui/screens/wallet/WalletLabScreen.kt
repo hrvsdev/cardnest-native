@@ -5,30 +5,44 @@ import android.view.animation.AnimationUtils
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.AnimationState
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateTo
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -49,8 +63,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -60,17 +74,21 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.shadow.Shadow
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
 import androidx.core.view.WindowCompat
 import app.cardnest.R
 import app.cardnest.domain.model.CardRecord
+import app.cardnest.ui.components.ControlInk
 import app.cardnest.ui.components.card.CARD_ASPECT_RATIO
 import app.cardnest.ui.components.card.CARD_CORNER_RADIUS
 import app.cardnest.ui.components.card.CardFrontFace
@@ -80,6 +98,7 @@ import app.cardnest.ui.components.card.cardUnifiedFaceSurface
 import app.cardnest.ui.components.card.rememberCardShaderState
 import app.cardnest.ui.components.rememberIcon
 import app.cardnest.ui.motion.CardNestHaptics
+import app.cardnest.ui.motion.CardNestMotion
 import app.cardnest.ui.motion.EdgePull
 import app.cardnest.ui.motion.LocalLaunchReveal
 import app.cardnest.ui.motion.rememberCardNestHaptics
@@ -90,6 +109,7 @@ import app.cardnest.ui.screens.showcase.SwipeSelection
 import app.cardnest.ui.screens.showcase.drawRoom
 import app.cardnest.ui.screens.showcase.findActivity
 import app.cardnest.ui.screens.showcase.rememberAnimatedAtmosphere
+import app.cardnest.ui.screens.showcase.roomControlColors
 import app.cardnest.ui.screens.showcase.roomInk
 import kotlin.math.abs
 import kotlin.math.exp
@@ -101,8 +121,14 @@ import kotlinx.coroutines.launch
 
 private val SIDE_MARGIN = 20.dp
 private val HEADER_HEIGHT = 64.dp
-private val DOCK_HEIGHT = 80.dp
-private val DOCK_SHAPE = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+private val PILL_WIDTH = 256.dp
+private val PILL_HEIGHT = 60.dp
+private val PILL_INSET = 6.dp
+private val PILL_PRESSED_CORNER = 22.dp
+
+// How far the card under the pill shows above it. Level with the pill, the two edges read as one.
+private val PILL_OVERLAP = 18.dp
+private val BLUR_HEIGHT = 172.dp
 private val CONTACT_SHADE = Color(0xFF10131A).copy(alpha = 0.26f)
 private val SAMPLE_COUNTS = listOf(10, 30, 3)
 private const val OPEN_STIFFNESS = 260f
@@ -144,20 +170,24 @@ private fun WalletLabScreen(count: Int, openCard: Int, onChangeCount: () -> Unit
   val statusBar = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
   val navigationBar = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
+  val pillBottom = maxOf(navigationBar + 8.dp, 20.dp)
+
   BoxWithConstraints(Modifier.fillMaxSize()) {
     val cardWidth = maxWidth - SIDE_MARGIN * 2
     val cardHeight = cardWidth / CARD_ASPECT_RATIO
-    val geometry = remember(maxWidth, maxHeight, statusBar, navigationBar, density, count) {
+    val geometry = remember(maxWidth, maxHeight, statusBar, pillBottom, density, count) {
       with(density) {
         WalletStackGeometry(
           count = count,
           cardHeight = cardHeight.toPx(),
           top = (statusBar + HEADER_HEIGHT).toPx(),
-          dockTop = (maxHeight - navigationBar - DOCK_HEIGHT).toPx(),
+          restLine = (maxHeight - pillBottom - PILL_HEIGHT - PILL_OVERLAP).toPx(),
+          screenBottom = maxHeight.toPx(),
           dp = density.density,
         )
       }
     }
+    val screenHeight = with(density) { maxHeight.toPx() }
     val scope = rememberCoroutineScope()
     val perCard = with(density) { WalletFling.FINGER_PER_CARD_DP.dp.toPx() }
     val stack = remember(geometry) { WalletStackState(geometry, openCard, perCard, density.density, haptics, scope) }
@@ -168,19 +198,22 @@ private fun WalletLabScreen(count: Int, openCard: Int, onChangeCount: () -> Unit
     val atmosphere = rememberAnimatedAtmosphere(target = { room() }, isFast = { false })
     RoomSystemBars(atmosphere)
 
-    // The header and the dock lie next to the stack, not in it, so a tap on them works while the stack still moves.
-    Box(Modifier.fillMaxSize().drawBehind { drawRoom(atmosphere, bloomCenter = 0.34f) }) {
+    val backdrop = rememberGraphicsLayer()
+
+    // The header and the search pill lie next to the stack, not in it, so a tap on them works while the stack still moves.
+    Box(Modifier.fillMaxSize()) {
       Box(
         Modifier
           .fillMaxSize()
+          .drawWithContent {
+            backdrop.record {
+              drawRoom(atmosphere, bloomCenter = 0.34f)
+              this@drawWithContent.drawContent()
+            }
+            drawLayer(backdrop)
+          }
           .graphicsLayer { alpha = launchReveal() }
-          .draggable(
-            state = rememberDraggableState { stack.dragBy(it) },
-            orientation = Orientation.Vertical,
-            startDragImmediately = stack.isMoving,
-            onDragStarted = { stack.grab() },
-            onDragStopped = { velocity -> stack.release(velocity) },
-          ),
+          .dragsStack(stack, startsAtOnce = stack.isMoving),
       ) {
         // The only shadow on the room is the open card's. One around every card adds up to a dirty halo down both sides.
         Box(Modifier.align(Alignment.TopCenter).size(cardWidth, cardHeight).graphicsLayer { translationY = stack.openPlace() }) {
@@ -194,9 +227,48 @@ private fun WalletLabScreen(count: Int, openCard: Int, onChangeCount: () -> Unit
       }
 
       WalletHeader(count, atmosphere, onChangeCount, onOpenStudio, Modifier.padding(top = statusBar))
-      WalletDock(atmosphere, navigationBar, Modifier.align(Alignment.BottomCenter))
+      // The last cards blur and sink into the room under the search pill.
+      Spacer(
+        Modifier
+          .align(Alignment.BottomCenter)
+          .fillMaxWidth()
+          .height(BLUR_HEIGHT)
+          .edgeBlur(
+            backdrop = backdrop,
+            backdropHeight = screenHeight,
+            reach = 28.dp,
+            // Leans towards the pill's own color, so the pill suits whatever card lies behind it.
+            tint = { lerp(atmosphere.stageBottom.value, pillColor(atmosphere, isLight), 0.4f) },
+            tintAmount = { lerp(0.65f, 0.75f, atmosphere.lightMix.value) },
+            onEachFrame = {
+              launchReveal()
+              stack.topOf(0)
+            },
+          ),
+      )
+      WalletSearchPill(
+        atmosphere = atmosphere,
+        isLight = isLight,
+        haptics = haptics,
+        // A swipe may begin on the pill, but a tap there has to work at all times, so it never takes a touch early.
+        modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = pillBottom).dragsStack(stack, startsAtOnce = false),
+      )
     }
   }
+}
+
+/** Lets a vertical drag here move the stack. Used in more than one place, but only the first to begin moves it until it lets go. */
+@Composable
+private fun Modifier.dragsStack(stack: WalletStackState, startsAtOnce: Boolean): Modifier {
+  // New for a new stack, so a drag that began on the old one does not carry over.
+  val hand = remember(stack) { Any() }
+  return draggable(
+    state = rememberDraggableState { stack.dragBy(hand, it) },
+    orientation = Orientation.Vertical,
+    startDragImmediately = startsAtOnce,
+    onDragStarted = { stack.grab(hand) },
+    onDragStopped = { velocity -> stack.release(hand, velocity) },
+  )
 }
 
 @Composable
@@ -266,55 +338,72 @@ private fun BoxScope.StackedCard(card: CardRecord, spec: CardSurfaceSpec, width:
   }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun WalletHeader(count: Int, atmosphere: AnimatedAtmosphere, onChangeCount: () -> Unit, onOpenStudio: () -> Unit, modifier: Modifier = Modifier) {
-  Row(modifier.fillMaxWidth().height(HEADER_HEIGHT).padding(start = 24.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+  Row(modifier.windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Horizontal)).fillMaxWidth().height(HEADER_HEIGHT).padding(start = 24.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
     Text("Wallet", Modifier.weight(1f).roomInk { atmosphere.onStage.value }, style = MaterialTheme.typography.headlineSmall)
-    for ((label, action) in listOf("$count cards" to onChangeCount, "Studio" to onOpenStudio)) {
+    // Only for trying things out.
+    for ((label, action) in listOf("$count" to onChangeCount, "Studio" to onOpenStudio)) {
       Text(
         text = label,
-        modifier = Modifier.tactilePress(onClick = action).padding(12.dp).roomInk { atmosphere.onStageMuted.value },
+        modifier = Modifier.tactilePress(onClick = action).padding(horizontal = 9.dp, vertical = 12.dp).roomInk { atmosphere.onStageMuted.value },
         style = MaterialTheme.typography.labelLarge,
       )
+    }
+    IconButton({}, IconButtonDefaults.shapes()) {
+      Icon(rememberIcon(R.drawable.ic_lock), "Lock", Modifier.size(22.dp).roomInk { atmosphere.onStage.value })
+    }
+    IconButton({}, IconButtonDefaults.shapes()) {
+      Icon(rememberIcon(R.drawable.ic_settings), "Settings", Modifier.size(21.dp).roomInk { atmosphere.onStage.value })
     }
   }
 }
 
-// Cards slide down behind it, like into a pocket. Its buttons do nothing yet.
+// Lighter than a light room and lifted off it by its shadow. Any tone in between is too close to the background to be seen.
+private fun pillColor(atmosphere: AnimatedAtmosphere, isLight: Boolean): Color =
+  if (isLight) lerp(atmosphere.dockSurface.value, Color.White, 0.7f) else atmosphere.tonalContainer.value
+
+/** One floating search pill with Add set into its end. They do nothing yet. */
 @Composable
-private fun WalletDock(atmosphere: AnimatedAtmosphere, navigationBar: Dp, modifier: Modifier = Modifier) {
-  Row(
-    modifier
-      .fillMaxWidth()
-      .height(DOCK_HEIGHT + navigationBar)
-      .clip(DOCK_SHAPE)
-      .drawBehind { drawRect(atmosphere.dockSurface.value) }
-      .pointerInput(Unit) { detectTapGestures {} }
-      .padding(start = 16.dp, top = 14.dp, end = 16.dp),
-    Arrangement.spacedBy(10.dp),
-  ) {
-    Row(
-      Modifier
-        .weight(1f)
-        .height(52.dp)
-        .tactilePress(pressedScale = 0.98f) {}
-        .drawBehind { drawRoundRect(atmosphere.tonalContainer.value, cornerRadius = CornerRadius(size.height / 2f)) }
-        .padding(horizontal = 18.dp),
-      Arrangement.spacedBy(12.dp),
-      Alignment.CenterVertically,
+private fun WalletSearchPill(atmosphere: AnimatedAtmosphere, isLight: Boolean, haptics: CardNestHaptics, modifier: Modifier = Modifier) {
+  val searchTouch = remember { MutableInteractionSource() }
+  val addTouch = remember { MutableInteractionSource() }
+  val isSearchPressed by searchTouch.collectIsPressedAsState()
+  val isAddPressed by addTouch.collectIsPressedAsState()
+
+  // Whichever is pressed, both change shape. The inner corner is always the outer one less the space between, so they stay parallel.
+  val corner by animateDpAsState(if (isSearchPressed || isAddPressed) PILL_PRESSED_CORNER else PILL_HEIGHT / 2, CardNestMotion.fastSpatial(), label = "pillCorner")
+  val pillShape = RoundedCornerShape(corner)
+  val addShape = RoundedCornerShape((corner - PILL_INSET).coerceAtLeast(0.dp))
+
+  val pillColor = { pillColor(atmosphere, isLight) }
+
+  // Its own layer, so a press does not draw the whole Wallet again.
+  Box(modifier.graphicsLayer {}.size(PILL_WIDTH, PILL_HEIGHT)) {
+    PresetCardShadow(CircleShape, { atmosphere.lightMix.value }, sizeFactor = 2f)
+
+    Button(
+      onClick = { haptics.segmentTick() },
+      modifier = Modifier.matchParentSize().drawBehind { drawRoundRect(pillColor(), cornerRadius = CornerRadius(corner.toPx())) },
+      shape = pillShape,
+      colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurface),
+      contentPadding = PaddingValues(start = 22.dp, end = PILL_HEIGHT),
+      interactionSource = searchTouch,
     ) {
-      Icon(rememberIcon(R.drawable.ic_search), null, Modifier.size(20.dp).roomInk { atmosphere.onTonalContainer.value })
-      Text("Search cards", Modifier.roomInk { atmosphere.onTonalContainer.value }, style = MaterialTheme.typography.bodyLarge)
+      Icon(rememberIcon(R.drawable.ic_search), null, Modifier.size(22.dp).roomInk { atmosphere.onTonalContainer.value })
+      Spacer(Modifier.width(12.dp))
+      Text("Search cards", Modifier.weight(1f).roomInk { atmosphere.onTonalContainer.value }, style = MaterialTheme.typography.bodyLarge, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
     }
 
-    Box(
-      Modifier
-        .size(64.dp, 52.dp)
-        .tactilePress {}
-        .drawBehind { drawRoundRect(atmosphere.activeContainer.value, cornerRadius = CornerRadius(size.height / 2f)) },
-      Alignment.Center,
+    FilledIconButton(
+      onClick = { haptics.segmentTick() },
+      modifier = Modifier.align(Alignment.CenterEnd).padding(end = PILL_INSET).size(PILL_HEIGHT - PILL_INSET * 2).roomControlColors(atmosphere, backdropProvider = pillColor),
+      shape = addShape,
+      colors = IconButtonDefaults.filledIconButtonColors(containerColor = ControlInk.ACTIVE, contentColor = ControlInk.ON_ACTIVE),
+      interactionSource = addTouch,
     ) {
-      Icon(rememberIcon(R.drawable.ic_add), "Add card", Modifier.size(24.dp).roomInk { atmosphere.onActiveContainer.value })
+      Icon(rememberIcon(R.drawable.ic_add), "Add card", Modifier.size(24.dp))
     }
   }
 }
@@ -372,8 +461,11 @@ private class WalletStackState(private val geometry: WalletStackGeometry, initia
   private var lastTicked = 0
   private var lastMoveMs = 0L
 
+  // Whichever drag moves the stack. A second one at the same time is ignored.
+  private var holder: Any? = null
+  private val isDragging get() = holder != null
+
   // On a slow drag the room follows along. On a quick one it waits for the card that is landed on.
-  private var isDragging = false
   private val isFast = mutableStateOf(false)
   private var swipe = newSwipe()
   private val edge = EdgePull(geometry.last, perCard, geometry.strip, reachPx = 56f * density, tickPx = 6f * density, onEdge = haptics::rowEnd)
@@ -397,10 +489,11 @@ private class WalletStackState(private val geometry: WalletStackGeometry, initia
 
   fun isVisible(index: Int) = geometry.isVisible(index, scroll, liftOf(index), cardAtTopLine)
 
-  fun grab() {
+  fun grab(hand: Any) {
+    if (isDragging) return
+    holder = hand
     moving?.cancel()
     isMoving = false
-    isDragging = true
     swipe = newSwipe()
     if (tapProgress < 1f) moveFrom(geometry.positionAt(scroll))
     raw = edge.raw(flow)
@@ -415,7 +508,8 @@ private class WalletStackState(private val geometry: WalletStackGeometry, initia
     }
   }
 
-  fun dragBy(delta: Float) {
+  fun dragBy(hand: Any, delta: Float) {
+    if (holder !== hand) return
     val now = SystemClock.uptimeMillis()
     val cardsPerSecond = abs(delta) / perCard / ((now - lastMoveMs).coerceAtLeast(4L) / 1000f)
     lastMoveMs = now
@@ -435,9 +529,10 @@ private class WalletStackState(private val geometry: WalletStackGeometry, initia
     swipe.onMove(card, cardsPerSecond)
   }
 
-  fun release(velocityPx: Float) {
+  fun release(hand: Any, velocityPx: Float) {
+    if (holder !== hand) return
+    holder = null
     swipe.cancel()
-    isDragging = false
     isFast.value = false
     val isHeldStill = SystemClock.uptimeMillis() - lastMoveMs > 80L
     val velocity = if (isHeldStill) 0f else (velocityPx / perCard).coerceIn(-60f, 60f)

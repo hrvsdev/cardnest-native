@@ -8,10 +8,10 @@ import kotlin.math.roundToInt
  * is the newest and lowest. The open card always rests in the same place, and the stack flows through it. The position counts
  * cards: dragging down raises it.
  *
- * Cards that reach the top recede: the last few peek out from behind the one before, smaller and fainter. Below, they slide
- * behind the dock.
+ * Cards that reach the top recede: the last few peek out from behind the one before, smaller and fainter. Below, they run
+ * on past the line the stack rests on, out of the screen.
  */
-internal class WalletStackGeometry(val count: Int, val cardHeight: Float, top: Float, private val dockTop: Float, private val dp: Float) {
+internal class WalletStackGeometry(val count: Int, val cardHeight: Float, top: Float, private val restLine: Float, private val screenBottom: Float, private val dp: Float) {
   private val gap = 14f * dp
 
   // The name is centered 31 dp from the card's top. The strip is a little under twice that, because the round corners of the card
@@ -21,7 +21,7 @@ internal class WalletStackGeometry(val count: Int, val cardHeight: Float, top: F
   /** How much further than the others a card moves as it uncovers the next. */
   val opening = cardHeight + gap - strip
 
-  private val front = dockTop - gap - cardHeight
+  private val front = restLine - gap - cardHeight
   private val stripsAbove = floor((front - top - peek(RECEDING)) / strip).coerceAtLeast(0f)
 
   /** Where the highest full strip rests. Cards above it recede. */
@@ -60,9 +60,9 @@ internal class WalletStackGeometry(val count: Int, val cardHeight: Float, top: F
   /** How far a card has faded into the room. */
   fun haze(depth: Float): Float = 0.2f * depth
 
-  /** False for cards that lie completely behind others or the dock. */
+  /** False for cards that lie completely behind others or below the screen. */
   fun isVisible(index: Int, scroll: Float, lift: Float, atTopLine: Float): Boolean =
-    index - atTopLine < RECEDING + 1f && cardTop(index, scroll, lift, atTopLine) < dockTop
+    index - atTopLine < RECEDING + 1f && cardTop(index, scroll, lift, atTopLine) < screenBottom
 
   /**
    * How much of the way [index] has moved down to uncover the card behind it, with the stack open at [position]. It eases in and
