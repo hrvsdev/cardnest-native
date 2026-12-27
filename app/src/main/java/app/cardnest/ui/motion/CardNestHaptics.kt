@@ -124,6 +124,19 @@ class CardNestHaptics(private val view: View) {
     playStrong({ it.thresholdEffect }, HapticFeedbackConstants.CONFIRM)
   }
 
+  /** Something held tight gives way a little: stronger the more it is under [strain], from 0 to 1. */
+  fun strainTick(strain: Float) {
+    val now = SystemClock.uptimeMillis()
+    if (now < strongUntilMs || now - lastDragTickMs < (sharedEngine?.minSliderTickIntervalMs ?: HapticEngine.MIN_SLIDER_TICK_INTERVAL_MS)) return
+    lastDragTickMs = now
+    playOrFallback({ it.strainEffects[(strain.coerceIn(0f, 1f) * it.strainEffects.lastIndex).roundToInt()] }, HapticFeedbackConstants.CLOCK_TICK)
+  }
+
+  /** What was held tight comes loose at once. The strongest of all. */
+  fun breakaway() {
+    playStrong({ it.breakawayEffect }, HapticFeedbackConstants.CONFIRM)
+  }
+
   /** Something is done that a tap cannot simply undo, such as a reset or locking up. */
   fun confirm() {
     playStrong({ it.confirmEffect }, HapticFeedbackConstants.CONFIRM)
@@ -198,6 +211,8 @@ private class HapticEngine(context: Context) {
   val rowEndEffect = composeThud(0.30f, oplusAmplitude = 135)
   val upperBookendEffect = composeClick(0.42f, oplusAmplitude = 230)
   val confirmEffect = composeThud(0.50f, oplusAmplitude = 225)
+  val breakawayEffect = composeThud(0.80f, oplusAmplitude = 255)
+  val strainEffects = Array(6) { step -> composeTick(0.12f + 0.05f * step, oplusAmplitude = 125 + 24 * step) }
 
   fun canPlay(effect: VibrationEffect?): Boolean = vibrator != null && effect != null
 

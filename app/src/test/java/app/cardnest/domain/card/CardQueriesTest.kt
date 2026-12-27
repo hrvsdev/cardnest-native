@@ -4,7 +4,6 @@ import app.cardnest.domain.model.CardNetwork
 import app.cardnest.domain.model.CardRecord
 import app.cardnest.domain.model.CardType
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -37,36 +36,18 @@ class CardQueriesTest {
   }
 
   @Test
-  fun hidesFilterChipsForSmallOrSingleTypeWallets() {
-    val threeMixed = listOf(
-      sampleCard(id = "1", type = CardType.CREDIT),
-      sampleCard(id = "2", type = CardType.DEBIT),
-      sampleCard(id = "3", type = CardType.CREDIT),
-    )
-    assertFalse(CardQueries.shouldShowTypeFilterChips(threeMixed))
-
-    val fourSingleType = List(4) { sampleCard(id = "$it", type = CardType.CREDIT) }
-    assertFalse(CardQueries.shouldShowTypeFilterChips(fourSingleType))
-
-    val fourMixed = threeMixed + sampleCard(id = "4", type = CardType.PREPAID)
-    assertTrue(CardQueries.shouldShowTypeFilterChips(fourMixed))
-    assertEquals(listOf(CardType.CREDIT, CardType.DEBIT, CardType.PREPAID), CardQueries.availableTypes(fourMixed))
-  }
-
-  @Test
-  fun searchesAcrossAllCardFieldsAndFiltersByType() {
+  fun searchesAcrossAllCardFields() {
     val hdfc = sampleCard(id = "1", number = "4111111111114821", issuer = "HDFC", nickname = "Millennia", type = CardType.CREDIT, notes = "5% Amazon cashback")
     val icici = sampleCard(id = "2", number = "6521500000009912", network = CardNetwork.RUPAY, issuer = "ICICI", nickname = "Coral", type = CardType.DEBIT, cardholderName = "Riya Vyas")
 
     val cards = listOf(hdfc, icici)
 
-    assertEquals(listOf("1"), CardQueries.filterAndSearch(cards, query = "millennia").map { it.id })
-    assertEquals(listOf("1"), CardQueries.filterAndSearch(cards, query = "amazon").map { it.id })
-    assertEquals(listOf("1"), CardQueries.filterAndSearch(cards, query = "4821").map { it.id })
-    assertEquals(listOf("2"), CardQueries.filterAndSearch(cards, query = "rupay").map { it.id })
-    assertEquals(listOf("2"), CardQueries.filterAndSearch(cards, query = "riya").map { it.id })
-    assertEquals(listOf("2"), CardQueries.filterAndSearch(cards, selectedType = CardType.DEBIT).map { it.id })
-    assertTrue(CardQueries.filterAndSearch(cards, selectedType = CardType.DEBIT, query = "hdfc").isEmpty())
+    assertEquals(listOf("1"), CardQueries.search(cards, query = "millennia").map { it.id })
+    assertEquals(listOf("1"), CardQueries.search(cards, query = "amazon").map { it.id })
+    assertEquals(listOf("1"), CardQueries.search(cards, query = "4821").map { it.id })
+    assertEquals(listOf("2"), CardQueries.search(cards, query = "rupay").map { it.id })
+    assertEquals(listOf("2"), CardQueries.search(cards, query = "riya").map { it.id })
+    assertEquals(listOf("2"), CardQueries.search(cards, query = "deb").map { it.id })
   }
 
   @Test
@@ -75,12 +56,12 @@ class CardQueriesTest {
     val other = sampleCard(id = "2", number = "4111222233339912", issuer = "HDFC", nickname = "Regalia")
     val cards = listOf(hdfc, other)
 
-    assertEquals(listOf("1"), CardQueries.filterAndSearch(cards, query = "millennia hdfc").map { it.id })
-    assertEquals(listOf("1"), CardQueries.filterAndSearch(cards, query = " hdfc  4821 ").map { it.id })
-    assertEquals(listOf("2"), CardQueries.filterAndSearch(cards, query = "4111 2222").map { it.id })
-    assertEquals(listOf("2"), CardQueries.filterAndSearch(cards, query = "4111-2222").map { it.id })
-    assertEquals(listOf("2"), CardQueries.filterAndSearch(cards, query = "hdfc 4111-2222").map { it.id })
-    assertTrue(CardQueries.filterAndSearch(cards, query = "platinum 4821").isEmpty())
+    assertEquals(listOf("1"), CardQueries.search(cards, query = "millennia hdfc").map { it.id })
+    assertEquals(listOf("1"), CardQueries.search(cards, query = " hdfc  4821 ").map { it.id })
+    assertEquals(listOf("2"), CardQueries.search(cards, query = "4111 2222").map { it.id })
+    assertEquals(listOf("2"), CardQueries.search(cards, query = "4111-2222").map { it.id })
+    assertEquals(listOf("2"), CardQueries.search(cards, query = "hdfc 4111-2222").map { it.id })
+    assertTrue(CardQueries.search(cards, query = "platinum 4821").isEmpty())
   }
 
   @Test

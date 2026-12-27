@@ -4,10 +4,12 @@ import android.os.SystemClock
 import android.view.animation.AnimationUtils
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateTo
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.clickable
@@ -34,11 +36,10 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -75,6 +76,7 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
@@ -87,6 +89,7 @@ import androidx.compose.ui.platform.SoftwareKeyboardController
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -125,15 +128,19 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private val SIDE_MARGIN = 20.dp
-private val HEADER_HEIGHT = 64.dp
+internal val SIDE_MARGIN = 20.dp
+
+/** How far above the bottom of the screen the controls there rest. */
+internal fun restingBottom(navigationBar: Dp): Dp = maxOf(navigationBar + 8.dp, 20.dp)
+
+internal val HEADER_HEIGHT = 64.dp
 
 // How far the card under the pill shows above it. Level with the pill, the two edges read as one.
 private val PILL_OVERLAP = 18.dp
 private val BLUR_HEIGHT = 172.dp
 private val KEYBOARD_GAP = 10.dp
 private val CONTACT_SHADE = Color(0xFF10131A).copy(alpha = 0.26f)
-private val SAMPLE_COUNTS = listOf(10, 30, 3)
+private val SAMPLE_COUNTS = listOf(10, 30, 3, 0)
 private const val OPEN_STIFFNESS = 260f
 private val FROM_TOP = TransformOrigin(0.5f, 0f)
 
@@ -144,26 +151,79 @@ internal fun WalletLab(studio: @Composable () -> Unit) {
   var count by rememberSaveable { mutableIntStateOf(SAMPLE_COUNTS.first()) }
   var openCard by rememberSaveable { mutableIntStateOf(0) }
 
+  val isLight = MaterialTheme.colorScheme.background.luminance() > 0.5f
+  val look = if (isLight) LIGHT_BLANK_CARD else DARK_BLANK_CARD
+
   if (isStudioOpen) {
     BackHandler { isStudioOpen = false }
     studio()
-  } else {
+    return
+  }
+
+  // After the pocket has gone it fades from over the real Wallet, which looks the same by then.
+  var isPocketLeaving by remember { mutableStateOf(false) }
+  // The pill that comes with the pocket's card can be tapped before the real one is there.
+  var isSearchWanted by remember { mutableStateOf(false) }
+  val onChangeCount = {
+    isPocketLeaving = false
+    isSearchWanted = false
+    count = SAMPLE_COUNTS[(SAMPLE_COUNTS.indexOf(count) + 1) % SAMPLE_COUNTS.size]
+    openCard = 0
+  }
+  val pocketAlpha = remember { Animatable(1f) }
+  LaunchedEffect(isPocketLeaving) {
+    if (!isPocketLeaving) {
+      pocketAlpha.snapTo(1f)
+      return@LaunchedEffect
+    }
+    pocketAlpha.animateTo(0f, tween(durationMillis = 180, delayMillis = 120))
+    isPocketLeaving = false
+  }
+
+  if (count > 0) {
     WalletLabScreen(
       count = count,
+      firstLook = look,
       openCard = openCard,
-      onChangeCount = {
-        count = SAMPLE_COUNTS[(SAMPLE_COUNTS.indexOf(count) + 1) % SAMPLE_COUNTS.size]
-        openCard = 0
-      },
+      onChangeCount = onChangeCount,
       onOpenCard = { openCard = it },
       onOpenStudio = { isStudioOpen = true },
+      isSearchWanted = isSearchWanted,
+      onSearchStarted = {
+        isSearchWanted = false
+        isPocketLeaving = false
+      },
+    )
+  }
+  if (count == 0 || isPocketLeaving) {
+    PocketWallet(
+      look = look,
+      onChangeCount = onChangeCount,
+      onOpenStudio = { isStudioOpen = true },
+      onSearch = { isSearchWanted = true },
+      onAdded = {
+        isPocketLeaving = true
+        openCard = 0
+        count = 1
+      },
+      modifier = Modifier.graphicsLayer { alpha = pocketAlpha.value },
     )
   }
 }
 
+/** Where the cards rest on a screen this high. */
+internal fun Density.walletGeometry(count: Int, screenHeight: Dp, cardHeight: Dp, statusBar: Dp, pillBottom: Dp) = WalletStackGeometry(
+  count = count,
+  cardHeight = cardHeight.toPx(),
+  top = (statusBar + HEADER_HEIGHT).toPx(),
+  restLine = (screenHeight - pillBottom - PILL_HEIGHT - PILL_OVERLAP).toPx(),
+  screenBottom = screenHeight.toPx(),
+  dp = density,
+)
+
 @Composable
-private fun WalletLabScreen(count: Int, openCard: Int, onChangeCount: () -> Unit, onOpenCard: (Int) -> Unit, onOpenStudio: () -> Unit) {
-  val cards = remember(count) { walletSampleCards(count) }
+private fun WalletLabScreen(count: Int, firstLook: String, openCard: Int, onChangeCount: () -> Unit, onOpenCard: (Int) -> Unit, onOpenStudio: () -> Unit, isSearchWanted: Boolean, onSearchStarted: () -> Unit) {
+  val cards = remember(count, firstLook) { walletSampleCards(count, firstLook) }
   val specs = remember(cards) { cards.map { CardPresets.resolve(it.appearance) } }
   val isLight = MaterialTheme.colorScheme.background.luminance() > 0.5f
   val rooms = remember(specs, isLight) { specs.map { CardPresets.steadyAtmosphere(it, isLight) } }
@@ -173,22 +233,13 @@ private fun WalletLabScreen(count: Int, openCard: Int, onChangeCount: () -> Unit
   val statusBar = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
   val navigationBar = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
-  val pillBottom = maxOf(navigationBar + 8.dp, 20.dp)
+  val pillBottom = restingBottom(navigationBar)
 
   BoxWithConstraints(Modifier.fillMaxSize()) {
     val cardWidth = maxWidth - SIDE_MARGIN * 2
     val cardHeight = cardWidth / CARD_ASPECT_RATIO
     val geometry = remember(maxWidth, maxHeight, statusBar, pillBottom, density, count) {
-      with(density) {
-        WalletStackGeometry(
-          count = count,
-          cardHeight = cardHeight.toPx(),
-          top = (statusBar + HEADER_HEIGHT).toPx(),
-          restLine = (maxHeight - pillBottom - PILL_HEIGHT - PILL_OVERLAP).toPx(),
-          screenBottom = maxHeight.toPx(),
-          dp = density.density,
-        )
-      }
+      with(density) { walletGeometry(count, maxHeight, cardHeight, statusBar, pillBottom) }
     }
     val screenHeight = with(density) { maxHeight.toPx() }
     val scope = rememberCoroutineScope()
@@ -206,16 +257,25 @@ private fun WalletLabScreen(count: Int, openCard: Int, onChangeCount: () -> Unit
     val keyboard = rememberSearchKeyboard()
     val pillLift = pillLift(pillBottom)
     fun layoutFor(typed: String, keyboardHeight: Float): WalletSearchLayout = with(density) {
-      val matching = CardQueries.filterAndSearch(cards, query = typed).mapTo(HashSet()) { it.id }
+      val matching = CardQueries.search(cards, typed).mapTo(HashSet()) { it.id }
       val lift = (keyboardHeight + KEYBOARD_GAP.toPx() - pillBottom.toPx()).coerceAtLeast(0f)
       WalletSearchLayout(geometry, cards.indices.filter { cards[it].id in matching }, geometry.restLine - lift, exit = if (keyboardHeight > 0f) screenHeight - keyboardHeight else screenHeight)
     }
     DisposableEffect(stack) { onDispose { stack.stop() } }
     LaunchedEffect(stack) {
       query.forget()
-      snapshotFlow { if (stack.isSearching) query.text.toString() to keyboard.height else null }.collect { search ->
-        if (search == null) query.forget() else stack.showFound(layoutFor(search.first, search.second))
+      snapshotFlow { if (stack.isSearching) layoutFor(query.text.toString(), keyboard.height) else null }.collect { layout ->
+        if (layout == null) query.forget() else stack.showFound(layout)
       }
+    }
+    val startSearch = {
+      keyboard.expect()
+      stack.startSearch(layoutFor("", keyboard.height))
+    }
+    LaunchedEffect(stack, isSearchWanted) {
+      if (!isSearchWanted) return@LaunchedEffect
+      startSearch()
+      onSearchStarted()
     }
     // Results scroll. With nothing typed there are none yet, so a swipe leaves the search and moves the stack as usual.
     val onSearchDrag = {
@@ -257,24 +317,16 @@ private fun WalletLabScreen(count: Int, openCard: Int, onChangeCount: () -> Unit
 
       WalletHeader(count, atmosphere, onChangeCount, onOpenStudio, Modifier.padding(top = statusBar))
       // The last cards blur and sink into the room under the search pill.
-      Spacer(
-        Modifier
-          .align(Alignment.BottomCenter)
-          .offset { IntOffset(0, -pillLift()) }
-          .fillMaxWidth()
-          .height(BLUR_HEIGHT)
-          .edgeBlur(
-            backdrop = backdrop,
-            bottom = { screenHeight - pillLift() },
-            reach = 28.dp,
-            // Leans towards the pill's own color, so the pill suits whatever card lies behind it.
-            tint = { lerp(atmosphere.stageBottom.value, pillColor(atmosphere, isLight), 0.4f) },
-            tintAmount = { lerp(0.65f, 0.75f, atmosphere.lightMix.value) },
-            onEachFrame = {
-              launchReveal()
-              stack.readMotion()
-            },
-          ),
+      PillVeil(
+        backdrop = backdrop,
+        atmosphere = atmosphere,
+        isLight = isLight,
+        bottom = { screenHeight - pillLift() },
+        onEachFrame = {
+          launchReveal()
+          stack.readMotion()
+        },
+        modifier = Modifier.align(Alignment.BottomCenter).offset { IntOffset(0, -pillLift()) },
       )
       NothingFound(stack, atmosphere, Modifier.align(Alignment.TopCenter).offset { IntOffset(0, geometry.topLine.roundToInt()) })
       WalletSearchPill(
@@ -284,10 +336,7 @@ private fun WalletLabScreen(count: Int, openCard: Int, onChangeCount: () -> Unit
         atmosphere = atmosphere,
         isLight = isLight,
         haptics = haptics,
-        onSearch = {
-          keyboard.expect()
-          stack.startSearch(layoutFor("", keyboard.height))
-        },
+        onSearch = startSearch,
         onClose = { stack.closeSearch() },
         // One card left is the one that was meant.
         onEnter = {
@@ -304,6 +353,25 @@ private fun WalletLabScreen(count: Int, openCard: Int, onChangeCount: () -> Unit
       )
     }
   }
+}
+
+/** What the search pill lies on: the bottom of [backdrop], blurred and sunk into the room. */
+@Composable
+internal fun PillVeil(backdrop: GraphicsLayer, atmosphere: AnimatedAtmosphere, isLight: Boolean, bottom: () -> Float, onEachFrame: () -> Unit, modifier: Modifier) {
+  Spacer(
+    modifier
+      .fillMaxWidth()
+      .height(BLUR_HEIGHT)
+      .edgeBlur(
+        backdrop = backdrop,
+        bottom = bottom,
+        reach = 28.dp,
+        // Leans towards the pill's own color, so the pill suits whatever card lies behind it.
+        tint = { lerp(atmosphere.stageBottom.value, pillColor(atmosphere, isLight), 0.4f) },
+        tintAmount = { lerp(0.65f, 0.75f, atmosphere.lightMix.value) },
+        onEachFrame = onEachFrame,
+      ),
+  )
 }
 
 // Clearing alone leaves the text in the undo history.
@@ -471,7 +539,7 @@ private fun BoxScope.StackedCard(card: CardRecord, spec: CardSurfaceSpec, width:
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun WalletHeader(count: Int, atmosphere: AnimatedAtmosphere, onChangeCount: () -> Unit, onOpenStudio: () -> Unit, modifier: Modifier = Modifier) {
+internal fun WalletHeader(count: Int, atmosphere: AnimatedAtmosphere, onChangeCount: () -> Unit, onOpenStudio: () -> Unit, modifier: Modifier = Modifier) {
   Row(modifier.windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Horizontal)).fillMaxWidth().height(HEADER_HEIGHT).padding(start = 24.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
     Text("Wallet", Modifier.weight(1f).roomInk { atmosphere.onStage.value }, style = MaterialTheme.typography.headlineSmall)
     // Only for trying things out.
@@ -492,7 +560,7 @@ private fun WalletHeader(count: Int, atmosphere: AnimatedAtmosphere, onChangeCou
 }
 
 @Composable
-private fun RoomSystemBars(atmosphere: AnimatedAtmosphere) {
+internal fun RoomSystemBars(atmosphere: AnimatedAtmosphere) {
   val view = LocalView.current
   val isRoomLight by remember(atmosphere) { derivedStateOf { atmosphere.lightMix.value > 0.5f } }
 

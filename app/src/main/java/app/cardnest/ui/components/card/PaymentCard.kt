@@ -687,7 +687,7 @@ private fun FixedWidthSecretChar(char: Char, revealed: Boolean, staggerIndex: In
 }
 
 @Composable
-private fun CardBackFace(card: CardRecord, revealCvv: Boolean, revealPin: Boolean, onToggleCvv: () -> Unit, onTogglePin: () -> Unit) {
+internal fun CardBackFace(card: CardRecord, revealCvv: Boolean, revealPin: Boolean, onToggleCvv: () -> Unit, onTogglePin: () -> Unit) {
   val markPrimary = Color.White
   val markHolder = Color.White.copy(alpha = 0.94f)
   val markIssuer = Color.White.copy(alpha = 0.80f)
