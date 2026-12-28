@@ -458,6 +458,8 @@ internal fun CardFrontFace(card: CardRecord, isMasked: Boolean) {
         inkSecondary = markSecondary,
         dotColor = markDot,
         modifier = Modifier.weight(1f, fill = false),
+        // With nothing there, only an empty strip would show of it in the Wallet.
+        unnamed = if (card.network == CardNetwork.OTHER) "Card" else card.network.displayName,
       )
 
       Spacer(Modifier.width(12.dp))
@@ -891,7 +893,7 @@ private fun InlineSecretField(label: String, value: String, revealed: Boolean, i
 }
 
 @Composable
-internal fun CardBrandLockup(issuer: String?, nickname: String?, inkPrimary: Color, inkSecondary: Color, dotColor: Color, modifier: Modifier = Modifier) {
+internal fun CardBrandLockup(issuer: String?, nickname: String?, inkPrimary: Color, inkSecondary: Color, dotColor: Color, modifier: Modifier = Modifier, unnamed: String = "") {
   val cleanIssuer = issuer?.trim().orEmpty()
   val cleanNickname = nickname?.trim().orEmpty()
 
@@ -938,13 +940,14 @@ internal fun CardBrandLockup(issuer: String?, nickname: String?, inkPrimary: Col
 
     if (cleanIssuer.isEmpty() && cleanNickname.isEmpty()) {
       Text(
-        text = "CardNest",
+        text = unnamed,
         style = TextStyle(
           fontFamily = CardFonts.cardFace,
-          fontWeight = CardFonts.CARD_ISSUER_WEIGHT,
+          fontWeight = FontWeight.Normal,
           fontSize = 15.sp,
+          letterSpacing = 0.sp,
         ),
-        color = inkPrimary,
+        color = inkSecondary,
       )
     }
   }

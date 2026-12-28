@@ -17,6 +17,7 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
@@ -28,7 +29,7 @@ import app.cardnest.ui.components.card.CARD_CORNER_RADIUS
 import app.cardnest.ui.screens.showcase.AnimatedAtmosphere
 import app.cardnest.ui.screens.showcase.PresetCardShadow
 
-private val REVEAL_SOFTNESS = 70.dp
+private val REVEAL_SOFTNESS = 150.dp
 
 /**
  * The search pill on its way to being a card. It grows as it is, then unfolds upwards and downwards, while the surface of the card
@@ -46,7 +47,10 @@ internal class PillMorph(private val cardWidth: Dp, private val cardHeight: Dp, 
   val labelIn get() = 1f - part(0.06f, 0.26f)
 
   /** How far the surface of the card has spread. */
-  val revealed get() = part(0.08f, 0.5f)
+  val revealed get() = part(0.08f, 0.58f)
+
+  /** How far the pill has taken on the color of the card, ahead of its surface. */
+  val tinted get() = FastOutSlowInEasing.transform(part(0.04f, 0.4f))
 
   /** Round at the ends like the pill, then with the corners of a card. */
   fun cornerAt(height: Dp): Dp = lerp(height / 2, CARD_CORNER_RADIUS, FastOutSlowInEasing.transform(((height - PILL_HEIGHT) / (cardHeight - PILL_HEIGHT) * 1.2f).coerceIn(0f, 1f)))
@@ -91,11 +95,21 @@ internal fun MorphShadow(morph: PillMorph, atmosphere: AnimatedAtmosphere, isSho
   }
 }
 
-/** What is left of the pill's own surface, giving way around its Add button first. */
-internal fun DrawScope.drawPillSurface(morph: PillMorph, color: Color) {
+/**
+ * What is left of the pill's own surface, giving way around its Add button first. It turns from [pill] to [tone], a color of the card,
+ * or a white pill would lie across a light card like a second band of light.
+ */
+internal fun DrawScope.drawPillSurface(morph: PillMorph, pill: Color, tone: Color) {
+  val color = lerp(pill, tone, morph.tinted)
   val softness = REVEAL_SOFTNESS.toPx()
   val radius = morph.revealed * (size.width * 0.8f + softness)
   if (radius <= 0f) return drawRect(color)
   val add = Offset(size.width / 2f + ((PILL_WIDTH - PILL_HEIGHT) / 2 * morph.pillScale).toPx(), size.height / 2f)
-  drawRect(Brush.radialGradient(((radius - softness) / radius).coerceAtLeast(0f) to color.copy(alpha = 0f), 1f to color, center = add, radius = radius))
+  // Eased at both ends, so that no edge shows.
+  val from = (radius - softness) / radius
+  val stops = Array(7) { step ->
+    val at = step / 6f
+    (from + (1f - from) * at).coerceAtLeast(0f) to color.copy(alpha = color.alpha * at * at * (3f - 2f * at))
+  }
+  drawRect(Brush.radialGradient(*stops, center = add, radius = radius))
 }

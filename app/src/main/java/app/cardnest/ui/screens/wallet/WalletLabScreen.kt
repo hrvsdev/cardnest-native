@@ -6,6 +6,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationState
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateTo
 import androidx.compose.animation.core.spring
@@ -358,19 +359,28 @@ private fun WalletLabScreen(cards: List<CardRecord>, openCard: Int, onChangeCoun
           }
           .graphicsLayer {
             alpha = if (arrival.isCovered) 0f else launchReveal()
+            scaleX = arrival.give()
           }
           .dragsStack(stack, startsAtOnce = stack.isMoving, onSearchDrag = onSearchDrag),
       ) {
         val oldestInSight by remember(stack) { derivedStateOf { cards.indices.lastOrNull(stack::isVisible) ?: 0 } }
         // Where the new card comes to lie.
         val deckTop = with(density) { (statusBar + HEADER_HEIGHT + 4.dp).toPx() }
-        val topOf = { index: Int -> lerp(stack.topOf(index) + screenHeight * arrival.below((oldestInSight - index).coerceAtLeast(0)), deckTop, arrival.gathered) }
+        // Worked out once for all of them, as each depends on the ones below it.
+        val carried by remember(stack, cards, deckTop) {
+          derivedStateOf {
+            val rest = FloatArray(cards.size, stack::topOf)
+            arrival.gatheredTops(rest, with(density) { CATCH_SOFTNESS.toPx() }) ?: arrival.fannedTops(rest, deckTop)
+          }
+        }
+        val topOf = { index: Int -> carried?.get(index) ?: (stack.topOf(index) + screenHeight * arrival.below((oldestInSight - index).coerceAtLeast(0)) + arrival.knock(index) * density.density) }
         val scaleOf = { index: Int -> lerp(stack.scaleOf(index), 1f, arrival.gathered) }
 
         // The only shadow on the room is the open card's. One around every card adds up to a dirty halo down both sides.
         Box(Modifier.align(Alignment.TopCenter).size(cardWidth, cardHeight).graphicsLayer {
-          translationY = lerp(stack.shadowTop(), deckTop, arrival.gathered)
-          alpha = stack.openShadow() * shadowIn()
+          translationY = stack.shadowTop() + (carried?.let { it[openCard] - stack.topOf(openCard) } ?: 0f)
+          // Gone by the time the new card covers them, which has a shadow of its own.
+          alpha = stack.openShadow() * shadowIn() * (1f - arrival.gathered)
           // Fading it as a finished picture would cut off all that lies outside the card.
           compositingStrategy = CompositingStrategy.ModulateAlpha
         }) {
@@ -425,6 +435,9 @@ private fun WalletLabScreen(cards: List<CardRecord>, openCard: Int, onChangeCoun
     }
   }
 }
+
+/** How far ahead a card begins to give way to the new one. */
+private val CATCH_SOFTNESS = 120.dp
 
 /** What the search pill lies on: the bottom of [backdrop], blurred and sunk into the room. */
 @Composable

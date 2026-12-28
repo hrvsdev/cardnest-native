@@ -2,6 +2,7 @@ package app.cardnest.ui.screens.wallet
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -152,7 +153,6 @@ private val REACH_ABOVE = 16.dp
 
 private const val HEADLINE_BIAS = -0.42f
 
-private const val RISE_MS = 820
 internal const val FLIGHT_MS = 1150
 
 /** The card is this large while small print is typed on it. */
@@ -188,6 +188,7 @@ internal fun AddCardScreen(look: String, cards: List<CardRecord>, onChangeCount:
     val tones = listOf(spec.color0, spec.color1, spec.color2).sortedBy { it.luminance() }
     if (isLight) lerp(tones[0], Color.Black, 0.14f) else lerp(tones[1], tones[2], 0.2f).richer(1.6f)
   }
+  val pillTone = remember(spec) { listOf(spec.color0, spec.color1, spec.color2).sortedBy { it.luminance() }[1] }
   val sheen = remember(spec) { lerp(listOf(spec.color0, spec.color1, spec.color2).maxBy { it.luminance() }, Color.White, 0.3f) }
   val haptics = rememberCardNestHaptics()
   val launchReveal = LocalLaunchReveal.current
@@ -287,8 +288,9 @@ internal fun AddCardScreen(look: String, cards: List<CardRecord>, onChangeCount:
       val wave = pull.ring.value
       val front = (wave * 1.4f).coerceAtMost(1f)
       val cleared = (wave * 1.4f - 0.4f).coerceAtLeast(0f)
-      if (pull.dusk > 0.004f && wave < 1f) {
-        val dusk = pull.dusk
+      // White hardly shows on a light room, so there the room deepens a little around the card while that flies up.
+      val dusk = pull.dusk + if (pull.isTurnedWhole) 1.1f * light * pull.glow else 0f
+      if (dusk > 0.004f && wave < 1f) {
         val near = if (wave > 0f) 0f else 0.45f
         drawRect(
           Brush.radialGradient(
@@ -302,17 +304,23 @@ internal fun AddCardScreen(look: String, cards: List<CardRecord>, onChangeCount:
       }
       val color = lerp(atmosphere.stageGlow.value, Color.White, lerp(0.62f, 0.94f, light))
       val strength = 1.17f
-      drawGlow(color, center, size.width * (0.7f + 0.7f * pull.burst), pull.glow * strength)
+      drawGlow(color, center, size.width * (0.7f + 0.7f * pull.burst), pull.glow * strength * if (pull.isTurnedWhole) lerp(1f, 2.4f, light) else 1f)
+      // For the same reason it also has to reach further out from behind the card.
+      if (pull.isRising) {
+        val reach = if (hasPocket) 0.6f * (pull.rising / 0.07f).coerceAtMost(1f) else 1.3f
+        drawGlow(color, center, size.width * (if (hasPocket) 1.05f + 0.7f * pull.burst else 0.86f), pull.glow * reach * light)
+      }
       val waveIn = (wave / 0.18f).coerceAtMost(1f)
       drawGlow(color, center, size.width * (0.5f + 0.9f * wave), 0.7f * strength * light * (1f - wave) * waveIn)
-      // A light room stays lit behind the wave. A dark one does not, so there the wave itself has to carry the light out.
-      val crest = (1f - light) * waveIn * (1f - ((wave - 0.55f) / 0.45f).coerceIn(0f, 1f))
+      // The wave carries the light out through the room. Against a light one it has to be whiter and stronger to be seen.
+      val crest = lerp(1f, if (hasPocket) 1.45f else 1.7f, light) * waveIn * (1f - ((wave - 0.55f) / 0.45f).coerceIn(0f, 1f))
+      val crestColor = lerp(sheen, Color.White, light)
       if (crest > 0.004f) {
         drawRect(
           Brush.radialGradient(
-            0f to sheen.copy(alpha = 0.5f * crest * (1f - wave)),
-            (cleared + front) / 2f to sheen.copy(alpha = 0.42f * crest),
-            front to sheen.copy(alpha = 0f),
+            0f to crestColor.copy(alpha = 0.5f * crest * (1f - wave)),
+            (cleared + front) / 2f to crestColor.copy(alpha = 0.42f * crest),
+            front to crestColor.copy(alpha = 0f),
             center = center,
             radius = size.height * 0.72f,
           ),
@@ -320,7 +328,20 @@ internal fun AddCardScreen(look: String, cards: List<CardRecord>, onChangeCount:
       }
     }
     val currentLight by rememberUpdatedState(drawLight)
-    LaunchedEffect(pull) { if (hasPocket) pull.beckon() else pull.arrive { currentLight() } }
+    val morph = remember(pull, cardWidth, cardHeight) { PillMorph(cardWidth, cardHeight) { pull.rising } }
+    // It holds the other cards by their lower end, so none of them shows below it. While its corners are still rounder than
+    // theirs they have to end higher up.
+    val currentEdge by rememberUpdatedState {
+      with(density) {
+        val height = if (pull.isPartlyPill) morph.height else cardHeight
+        val lowerEnd = (height / 2 - (morph.cornerAt(height) - CARD_CORNER_RADIUS)).toPx() * pull.scale
+        // It is a little nearer than they are, and so larger. Behind the middle of it, they stay hidden as it sways.
+        val aside = cardHeight.toPx() / 2f * (pull.scale - 1f)
+        cardMiddle - pull.rise + lowerEnd - aside - cardHeight.toPx()
+      }
+    }
+    val edge = remember { { currentEdge() } }
+    LaunchedEffect(pull) { if (hasPocket) pull.beckon() else pull.arrive(light = { currentLight() }, edge = edge) }
     val save: () -> Unit = {
       if (pull.isFormOpen) {
         val draft = form.draft
@@ -340,14 +361,14 @@ internal fun AddCardScreen(look: String, cards: List<CardRecord>, onChangeCount:
     val pocketShift = { with(density) { pull.sunk.value * POCKET_HEIGHT.toPx() } }
     val screenHeight = with(density) { maxHeight.toPx() }
 
-    // Comes in together with the pill it belongs to.
+    // Comes in with the wave, as it has the color of the room behind that.
     if (hasPocket) PillVeil(
       backdrop = backdrop,
       atmosphere = atmosphere,
       isLight = isLight,
       bottom = { screenHeight },
       onEachFrame = {},
-      modifier = Modifier.align(Alignment.BottomCenter).graphicsLayer { alpha = pull.pillUp.value.coerceIn(0f, 1f) },
+      modifier = Modifier.align(Alignment.BottomCenter).graphicsLayer { alpha = pull.veilIn },
     )
 
     if (hasPocket) Spacer(Modifier.fillMaxSize().drawBehind { drawLight() })
@@ -424,7 +445,6 @@ internal fun AddCardScreen(look: String, cards: List<CardRecord>, onChangeCount:
           }),
         Alignment.Center,
       ) {
-      val morph = remember(pull, cardWidth, cardHeight) { PillMorph(cardWidth, cardHeight) { pull.rising } }
       if (!hasPocket) MorphShadow(morph, atmosphere, isShown = { pull.isPartlyPill })
       Box(if (!hasPocket) Modifier.size(cardWidth, cardHeight).cutTo(morph, isCut = { pull.isPartlyPill }) else Modifier, Alignment.Center) {
       CompositionLocalProvider(LocalDensity provides Density(density.density * sharpness, density.fontScale)) {
@@ -479,7 +499,7 @@ internal fun AddCardScreen(look: String, cards: List<CardRecord>, onChangeCount:
       }
       }
       if (!hasPocket) {
-        Spacer(Modifier.matchParentSize().drawBehind { if (pull.isPartlyPill) drawPillSurface(morph, pillColor(atmosphere, isLight)) })
+        Spacer(Modifier.matchParentSize().drawBehind { if (pull.isPartlyPill) drawPillSurface(morph, pillColor(atmosphere, isLight), pillTone) })
         WalletSearchPill(
           isSearching = false,
           query = remember { TextFieldState() },
@@ -532,8 +552,14 @@ internal fun AddCardScreen(look: String, cards: List<CardRecord>, onChangeCount:
       atmosphere = atmosphere,
       isLight = isLight,
       haptics = haptics,
-      onSearch = { if (pull.isLanding) onSearch() },
-      onAdd = { if (pull.isLanding) onAddNext() },
+      onSearch = {
+        if (pull.isLanding) onSearch()
+        pull.hurry()
+      },
+      onAdd = {
+        if (pull.isLanding) onAddNext()
+        pull.hurry()
+      },
       onClose = {},
       onEnter = {},
       modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = pillBottom).clearAndSetSemantics {}.focusProperties { onEnter = { if (!pull.isLanding) cancelFocusChange() } }.focusGroup().graphicsLayer {
@@ -674,6 +700,8 @@ private class AddCardMotion(
   /** Does not have the whole shape of a card yet, or any more. */
   val isPartlyPill get() = isMorphing && rising < PillMorph.DONE
 
+  val isRising get() = phase == Phase.RISING
+
   /** The pill and the card it becomes are turned as one. */
   val isTurnedWhole get() = !hasPocket && phase == Phase.RISING
 
@@ -740,6 +768,16 @@ private class AddCardMotion(
   /** How near the card is held, from 0 to 1. */
   val near = Animatable(0f)
   val ring = Animatable(0f)
+  private var isHurried = false
+
+  /** How much narrower the cards under it are as it lands. */
+  private var give by mutableFloatStateOf(1f)
+
+  /** How long ago it touched the cards under it, in ms. */
+  private var sinceTouch by mutableFloatStateOf(0f)
+
+  /** How much of the blur under the pill is there. */
+  val veilIn get() = (ring.value / 0.7f).coerceIn(0f, 1f)
 
   private val scope = CoroutineScope(scope.coroutineContext + Job(scope.coroutineContext.job))
   private var grip = PocketGrip(ways.depth)
@@ -920,11 +958,11 @@ private class AddCardMotion(
   }
 
   /** The search pill flies up, grows, and turns into the card. */
-  suspend fun arrive(light: DrawScope.() -> Unit) {
+  suspend fun arrive(light: DrawScope.() -> Unit, edge: () -> Float) {
     // The first frame builds the whole screen and is late.
     repeat(2) { withFrameNanos { } }
     onOwnRoom(true)
-    arrival.leave(light, headerIn = { headerIn.value }, veilIn = { 1f - rising / 0.3f })
+    arrival.leave(light, edge, hold = { FastOutSlowInEasing.transform((rising / 0.24f).coerceIn(0f, 1f)) }, headerIn = { headerIn.value }, veilIn = { 1f - rising / 0.3f })
     scope.launch {
       joinAll(
         launch { fly() },
@@ -1022,7 +1060,7 @@ private class AddCardMotion(
       if (!hasPocket) {
         // From here on the Wallet itself is what lies behind.
         onSaved()
-        arrival.land(veilIn = { pillUp.value })
+        arrival.land(veilIn = { veilIn }, give = { give }, sinceTouch = { sinceTouch })
         // It has to take in the new card first, which would hold up the flight.
         repeat(2) { withFrameNanos { } }
       }
@@ -1042,23 +1080,47 @@ private class AddCardMotion(
             dusk = lerp(lerp(duskBefore, 1f, (t / 0.15f).coerceAtMost(1f)), DUSK_AT_LANDING, ((t - 0.25f) / 0.75f).coerceIn(0f, 1f))
           }
           haptics.confirm()
-          launch {
-            ring.animateTo(1f, tween(760, easing = WAVE)) {
-              // The blur under the pill has to follow the light.
-              if (!hasPocket) arrival.clock = FLIGHT_MS + 760f * value
-            }
-          }
           // Gives a little under its own weight.
           animate(1f, 1f, -0.55f, spring(dampingRatio = 0.5f, stiffness = 520f)) { value, _ -> scale = value }
+        },
+        launch {
+          delay(FLIGHT_MS - TOUCH_EARLY_MS)
+          if (!hasPocket) animate(0f, CardArrival.KNOCK_MS, animationSpec = tween(CardArrival.KNOCK_MS.toInt(), easing = LinearEasing)) { value, _ -> sinceTouch = value }
+        },
+        launch {
+          // Softer than the card itself does, and begun before it touches down, but never less, or their sides would show.
+          delay(FLIGHT_MS - GIVE_IN_MS + 30L)
+          animate(1f, 1f - GIVE, animationSpec = tween(GIVE_IN_MS, easing = GIVING)) { value, _ -> give = value }
+          animate(1f - GIVE, 1f, animationSpec = tween(GIVE_OUT_MS, easing = GIVING)) { value, _ -> give = value }
+        },
+        launch {
+          val length = if (hasPocket) FIRST_WAVE_MS else WAVE_MS
+          delay(FLIGHT_MS - (length * WAVE_EARLY).toLong())
+          if (!isHurried) spread(tween(length, easing = WAVE))
         },
         launch {
           delay(PILL_AFTER_MS)
           pillUp.animateTo(1f, spring(dampingRatio = 0.66f, stiffness = 300f, visibilityThreshold = 0.001f))
         },
       )
+      if (ring.value < 1f) spread(tween(HURRY_MS, easing = LinearOutSlowInEasing))
       if (hasPocket) onSaved()
       onLanded()
     }
+  }
+
+  private suspend fun spread(pace: AnimationSpec<Float>) {
+    ring.animateTo(1f, pace) {
+      // The blur under the pill has to follow the light, also once the card lies still.
+      if (!hasPocket && landing >= 1f) arrival.clock = FLIGHT_MS + 1000f * value
+    }
+  }
+
+  /** Lets the light run out, so that nobody has to wait for it. */
+  fun hurry() {
+    if (!isLanding || isHurried) return
+    isHurried = true
+    scope.launch { ring.stop() }
   }
 
   private companion object {
@@ -1086,13 +1148,31 @@ private class AddCardMotion(
     const val SLOWEST = 620f
     const val FASTEST = 900f
     const val NEARER = 0.17f
+    const val RISE_MS = 820
     const val CLOSE_MS = 480
     const val FOLD_FROM_BACK_MS = 780
 
+    val DESCENT = CubicBezierEasing(0.45f, 0f, 0.2f, 1f)
     // The pill first has to get going.
     val LIFT = CubicBezierEasing(0.24f, 0.3f, 0.2f, 1f)
-    val DESCENT = CubicBezierEasing(0.45f, 0f, 0.2f, 1f)
-    val WAVE = CubicBezierEasing(0.2f, 0.3f, 0.5f, 1f)
+
+    // Comes out from under the card the moment it lands, and loses speed all the way through the room. The first card has the room
+    // to itself, so there it takes longer.
+    val WAVE = CubicBezierEasing(0.25f, 0.3f, 0.35f, 1f)
+    const val WAVE_MS = 1300
+    const val FIRST_WAVE_MS = 1700
+
+    /** Its first part is hidden by the card, so it begins this share of its time before that touches down. */
+    const val WAVE_EARLY = 0.13f
+
+    /** What is left of the wave when something is wanted of the Wallet already. */
+    const val HURRY_MS = 220
+    // It is as good as down by then.
+    const val TOUCH_EARLY_MS = 60L
+    const val GIVE = 0.0145f
+    const val GIVE_IN_MS = 200
+    const val GIVE_OUT_MS = 420
+    val GIVING = CubicBezierEasing(0.4f, 0f, 0.5f, 1f)
     val SPIN = CubicBezierEasing(0.32f, 0.2f, 0.3f, 1f)
     val PILL_AFTER_MS = FLIGHT_MS - 200L
   }
