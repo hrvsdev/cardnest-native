@@ -764,6 +764,8 @@ half4 main(float2 fragCoord) {
     // Yellow (blue channel empty) = a preset name on a thumbnail. Its strokes are barely wider than the cut's own shading,
     // which would fill them with gray, so on dark cards it gets a flat bright floor instead.
     float fineName = (cov > 0.002) ? clamp(tone - float(src.b) / cov, 0.0, 1.0) : 0.0;
+    // Missing green = how freshly a character was cut while it is typed: bare metal that catches the light, then settles.
+    float fresh = (cov > 0.002) ? clamp(tone - float(src.g) / cov, 0.0, 1.0) * smoothstep(0.15, 0.45, cov) : 0.0;
 
     // Live light faces never use the dark groove central-difference taps.
     if (uMarkOnly <= 0.5 && uLightCard < 0.58) {
@@ -818,6 +820,7 @@ half4 main(float2 fragCoord) {
         }
 
         darkInk = mix(darkInk, float3(0.955, 0.965, 0.985), fineName);
+        darkInk = mix(darkInk, float3(1.0), fresh * 0.85);
         darkResult = mix(mix(shadedDarkSlab, slabSrgb, fineName), darkInk, cov);
       } else {
         darkResult = shadedDarkSlab;
@@ -870,7 +873,7 @@ half4 main(float2 fragCoord) {
       float3 textCarved = lightFloor * (1.0 - clamp(topWall * 0.58 + leftWall * 0.22, 0.0, 0.72));
       textCarved = mix(textCarved, inkLip, botWall * 0.40);
 
-      float3 lightInk = clamp(textCarved, 0.0, 1.0);
+      float3 lightInk = clamp(mix(textCarved, inkLip, fresh * 0.70), 0.0, 1.0);
       if (tone < 0.5) {
         lightInk = networkFloor(slabSrgb, lightInk);
       }

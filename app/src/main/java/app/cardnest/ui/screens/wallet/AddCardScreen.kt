@@ -9,6 +9,7 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.focusGroup
@@ -116,6 +117,7 @@ import app.cardnest.ui.components.card.CARD_CAMERA_DISTANCE_FACTOR
 import app.cardnest.ui.components.card.CARD_CORNER_RADIUS
 import app.cardnest.ui.components.card.CardAtmosphere
 import app.cardnest.ui.components.card.CardBackFace
+import app.cardnest.ui.components.card.CutLine
 import app.cardnest.ui.components.card.CardFrontFace
 import app.cardnest.ui.components.card.CardPresets
 import app.cardnest.ui.components.rememberIcon
@@ -157,6 +159,9 @@ internal const val FLIGHT_MS = 1150
 
 /** The card is this large while small print is typed on it. */
 private const val NEAR_SCALE = 1.5f
+private val CARET_MARGIN = 36.dp
+private const val TURN_MS = 1000
+private val TURNING = CubicBezierEasing(0.42f, 0f, 0.3f, 1f)
 private val BLANK = CardRecord(id = "", number = "", expiryMonth = 1, expiryYear = 2000, cardholderName = "", network = CardNetwork.OTHER, createdAt = 0L, modifiedAt = 0L)
 private val DARK_SHADE = Color(0xFF05070B).copy(alpha = 0.5f)
 
@@ -252,6 +257,9 @@ internal fun AddCardScreen(look: String, cards: List<CardRecord>, onChangeCount:
     // Small print is held nearer to be typed.
     val isNear = pull.isFormOpen && form.active?.isSmall == true
     LaunchedEffect(pull, isNear) { pull.near.animateTo(if (isNear) 1f else 0f, spring(dampingRatio = 1f, stiffness = if (pull.isFormOpen) 190f else 700f, visibilityThreshold = 0.0005f)) }
+    // A long name takes the caret out of sight, so the card moves along under it.
+    val bankLine = remember { CutLine("") }
+    val bankHeld = animateFloatAsState(if (form.active == CardField.BANK) 1f else 0f, spring(dampingRatio = 1f, stiffness = 190f), label = "bankHeld")
     // With the keyboard put away nothing is typed, and the whole card is in sight.
     val keyboardTarget = WindowInsets.imeAnimationTarget
     LaunchedEffect(pull, keyboardTarget) {
@@ -412,7 +420,10 @@ internal fun AddCardScreen(look: String, cards: List<CardRecord>, onChangeCount:
             // Comes nearer from its upper left corner, which stays where it is. It turns over further away, where there is room.
             val facing = cos(Math.toRadians(pull.turn.y.toDouble())).toFloat()
             val near = lerp(1f, NEAR_SCALE, pull.near.value * facing * facing)
-            translationX = (near - 1f) / 2f * size.width
+            val nameRoom = size.width - (FACE_INSET * 2 + 31.dp).toPx()
+            val caret = (screenWidth.toPx() - size.width) / 2f + (FACE_INSET.toPx() + bankLine.x.dp.toPx().coerceAtMost(nameRoom)) * near
+            val along = (caret - screenWidth.toPx() + CARET_MARGIN.toPx()).coerceAtLeast(0f) * bankHeld.value
+            translationX = (near - 1f) / 2f * size.width - along
             translationY = (near - 1f) / 2f * size.height - pull.rise
             // Shudders in the grip of the pocket's edge, so that is what it turns about.
             transformOrigin = if (!hasPocket || pull.rising > 0f) TransformOrigin.Center else TransformOrigin(0.5f, (cardInSight.toPx() + pull.rise) / size.height)
@@ -476,7 +487,7 @@ internal fun AddCardScreen(look: String, cards: List<CardRecord>, onChangeCount:
           Box(Modifier.fillMaxSize().clearAndSetSemantics {}) {
             val draft = form.draft
             val shown = remember(draft, form.isOnBack) { BLANK.copy(network = draft.network, cardholderName = draft.name, issuer = draft.issuer, nickname = draft.nickname, cvv = if (draft.cvv.isEmpty() && !form.isOnBack) null else draft.cvv.padEnd(draft.network.cvvLength.first, '•'), pin = draft.pin.ifEmpty { null }) }
-            CardBackFace(shown, revealCvv = saved == null, revealPin = saved == null, onToggleCvv = {}, onTogglePin = {}, cvvCaretAt = if (form.isOnBack) draft.cvv.length else -1) { Caret(draft, 18.dp) }
+            CardBackFace(shown, revealCvv = saved == null, revealPin = saved == null, onToggleCvv = {}, onTogglePin = {}, isTyped = true, isCvvActive = form.isOnBack)
           }
         },
       ) {
@@ -493,7 +504,7 @@ internal fun AddCardScreen(look: String, cards: List<CardRecord>, onChangeCount:
           )
           Icon(rememberIcon(R.drawable.ic_add), null, Modifier.requiredSize(23.dp), tint = Color.White.copy(alpha = 0.86f))
         }
-        Box(Modifier.fillMaxSize().clearAndSetSemantics {}.graphicsLayer { alpha = if (pull.isFilled) 0f else pull.draftIn }) { CardDraftFace(form.draft, form.active) }
+        Box(Modifier.fillMaxSize().clearAndSetSemantics {}.graphicsLayer { alpha = if (pull.isFilled) 0f else pull.draftIn }) { CardDraftFace(form.draft, form.active, bankLine) }
         // Changes while only the back is in sight.
         saved?.let { card -> Box(Modifier.fillMaxSize().clearAndSetSemantics {}.graphicsLayer { alpha = if (pull.isFilled) 1f else 0f }) { CardFrontFace(card, isMasked = true) } }
       }
@@ -783,6 +794,7 @@ private class AddCardMotion(
   private var grip = PocketGrip(ways.depth)
   private var motion: Job? = null
   private var turning: Job? = null
+  private var sideUp = 0f
   private var lastTickAt = 0f
   private var isCaught = true
   private var isTouched = false
@@ -993,13 +1005,16 @@ private class AddCardMotion(
 
   private suspend fun moveStack(lengthMs: Int) = animate(0f, lengthMs.toFloat(), animationSpec = tween(lengthMs, easing = LinearEasing)) { ms, _ -> arrival.clock = ms }
 
-  /** Turns to the side that is being filled in. */
+  /** Turns to the side that is being filled in. A turn already begun is always finished first, so quick typing on the back is still seen. */
   fun show(isBack: Boolean) {
-    val side = if (isBack) 180f else 0f
-    if (!isFormOpen || (turning?.isActive != true && turn.y == side)) return
-    turning?.cancel()
-    haptics.segmentTick()
-    turning = scope.launch { animate(turn.y, side, animationSpec = spring(dampingRatio = 0.86f, stiffness = 95f)) { value, _ -> turn = Offset(0f, value) } }
+    sideUp = if (isBack) 180f else 0f
+    if (!isFormOpen || turning?.isActive == true) return
+    turning = scope.launch {
+      while (turn.y != sideUp) {
+        haptics.segmentTick()
+        animate(turn.y, sideUp, animationSpec = tween(TURN_MS, easing = TURNING)) { value, _ -> turn = Offset(0f, value) }
+      }
+    }
   }
 
   /** Puts the card back where it came from. [onHidden] is when what was typed can be cleared from it. */

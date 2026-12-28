@@ -617,6 +617,10 @@ private fun FixedSlotCardNumber(rawNumber: String, network: CardNetwork, isMaske
   }
 }
 
+/** Of a digit's slot and how far its dot sits above the middle, as shares of the font size. */
+internal const val SECRET_SLOT_HEIGHT = 1.42f
+internal const val SECRET_DOT_RISE = 0.045f
+
 private val DIGIT_ROLL_EASING = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
 
 @Composable
@@ -632,7 +636,7 @@ private fun FixedWidthSecretChar(char: Char, revealed: Boolean, staggerIndex: In
     revealProgress.animateTo(target, tween(durationMillis = if (revealed) 420 else 300, delayMillis = stagger, easing = DIGIT_ROLL_EASING))
   }
 
-  val slotHeight = with(LocalDensity.current) { (style.fontSize.toPx() * 1.42f).toDp() }
+  val slotHeight = with(LocalDensity.current) { (style.fontSize.toPx() * SECRET_SLOT_HEIGHT).toDp() }
   val edgeFadeBrush = remember {
     Brush.verticalGradient(
       0.0f to Color.Transparent,
@@ -657,7 +661,7 @@ private fun FixedWidthSecretChar(char: Char, revealed: Boolean, staggerIndex: In
       if (isRolling()) drawRect(brush = edgeFadeBrush, blendMode = BlendMode.DstIn)
     }
 
-  val dotVerticalOffsetPx = with(LocalDensity.current) { -style.fontSize.toPx() * 0.045f }
+  val dotVerticalOffsetPx = with(LocalDensity.current) { -style.fontSize.toPx() * SECRET_DOT_RISE }
 
   Box(slotModifier, Alignment.Center) {
     Canvas(Modifier.fillMaxSize().graphicsLayer {
@@ -689,7 +693,7 @@ private fun FixedWidthSecretChar(char: Char, revealed: Boolean, staggerIndex: In
 }
 
 @Composable
-internal fun CardBackFace(card: CardRecord, revealCvv: Boolean, revealPin: Boolean, onToggleCvv: () -> Unit, onTogglePin: () -> Unit, cvvCaretAt: Int = -1, caret: @Composable () -> Unit = {}) {
+internal fun CardBackFace(card: CardRecord, revealCvv: Boolean, revealPin: Boolean, onToggleCvv: () -> Unit, onTogglePin: () -> Unit, isTyped: Boolean = false, isCvvActive: Boolean = false) {
   val markPrimary = Color.White
   val markHolder = Color.White.copy(alpha = 0.94f)
   val markIssuer = Color.White.copy(alpha = 0.80f)
@@ -717,8 +721,8 @@ internal fun CardBackFace(card: CardRecord, revealCvv: Boolean, revealPin: Boole
               inkPrimary = markPrimary,
               inkLabel = markLabel,
               onToggle = onToggleCvv,
-              caretAt = cvvCaretAt,
-              caret = caret,
+              isTyped = isTyped,
+              isActive = isCvvActive,
             )
           }
 
@@ -730,6 +734,7 @@ internal fun CardBackFace(card: CardRecord, revealCvv: Boolean, revealPin: Boole
               inkPrimary = markPrimary,
               inkLabel = markLabel,
               onToggle = onTogglePin,
+              isTyped = isTyped,
             )
           }
         }
@@ -826,7 +831,7 @@ private fun CardBackFooter(cardholderName: String, issuer: String?, nickname: St
 }
 
 @Composable
-private fun InlineSecretField(label: String, value: String, revealed: Boolean, inkPrimary: Color, inkLabel: Color, onToggle: () -> Unit, caretAt: Int = -1, caret: @Composable () -> Unit = {}) {
+private fun InlineSecretField(label: String, value: String, revealed: Boolean, inkPrimary: Color, inkLabel: Color, onToggle: () -> Unit, isTyped: Boolean = false, isActive: Boolean = false) {
   val textMeasurer = rememberTextMeasurer()
   val density = LocalDensity.current
   val fontSize: TextUnit = 16.5.sp
@@ -873,13 +878,26 @@ private fun InlineSecretField(label: String, value: String, revealed: Boolean, i
 
     Spacer(Modifier.width(9.dp))
 
+    if (isTyped) {
+      CutDigits(
+        // The dots are still to be typed.
+        text = if (revealed) value.trimEnd('•') else "",
+        starts = value.indices.map { slotWidthDp * it },
+        slotWidth = slotWidthDp,
+        style = secretStyle,
+        isActive = isActive,
+        caretHeight = 18.dp,
+        blankAlpha = 1f,
+        dotShare = 0.122f,
+      )
+      return@Row
+    }
+
     Row(verticalAlignment = Alignment.CenterVertically) {
       value.forEachIndexed { index, ch ->
-        if (index == caretAt) caret()
         FixedWidthSecretChar(
           char = ch,
-          // Still to be typed.
-          revealed = revealed && ch != '•',
+          revealed = revealed,
           staggerIndex = index,
           slotWidth = slotWidthDp,
           dotRadius = dotRadiusDp,
@@ -887,7 +905,6 @@ private fun InlineSecretField(label: String, value: String, revealed: Boolean, i
           color = inkPrimary,
         )
       }
-      if (caretAt == value.length) caret()
     }
   }
 }
