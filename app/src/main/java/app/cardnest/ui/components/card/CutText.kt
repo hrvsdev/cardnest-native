@@ -1,9 +1,10 @@
 package app.cardnest.ui.components.card
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -36,7 +37,9 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.constrain
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.util.lerp
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.exp
@@ -59,6 +62,7 @@ private const val PULL_ENDS_MS = 200f
 private const val TOP_SPEED = 600f
 private val SCROLL_FADE = 22.dp
 private const val FRESH_MS = 340f
+private const val PLACES_MS = 320
 
 /**
  * Typing as if the caret cuts it into the card. Nothing that is written ever moves or fades, as an engraving cannot: the caret glides over its place,
@@ -126,6 +130,11 @@ internal class CutLine(text: String) {
     }
   }
 
+  /** Its place is measured anew, as what it runs along was laid out differently. */
+  fun shift(to: Float) {
+    x = to
+  }
+
   private fun glide(seconds: Float, eagerness: Float) {
     val away = x - goal
     val pull = (speed + eagerness * away) * seconds
@@ -180,8 +189,62 @@ internal fun widthOf(text: String, style: TextStyle): Dp {
   return with(LocalDensity.current) { (measurer.measure(text, style.copy(fontSize = style.fontSize * MEASURED_LARGER)).size.width / MEASURED_LARGER).toDp() }
 }
 
+/** Where digits stand, in dp. When a card needs other places, those there glide to them, and only new ones come and old ones go. */
+@Stable
+private class DigitPlaces(starts: List<Float>, private val slot: Float) {
+  private var from = starts
+  private var fromThere = starts.map { 1f }
+  private var to = starts
+  private var there = starts.map { 1f }
+  private var way by mutableFloatStateOf(1f)
+  var count by mutableIntStateOf(starts.size)
+    private set
+
+  /** Also those on their way out. */
+  val all get() = to.size
+  fun startOf(index: Int) = lerp(from[index], to[index], way)
+  fun presenceOf(index: Int) = lerp(fromThere[index], there[index], way)
+  val end get() = lerp(from[from.lastIndex.coerceAtMost(all - 1)], to[count - 1], way) + slot
+
+  /** Where the caret belongs before the character at [index] once all is in place. */
+  fun restOf(index: Int) = if (index < count) to[index] else if (index == count) to[index - 1] + slot else to.getOrNull(index) ?: (to.last() + slot)
+
+  /** Where [x], which is measured along the places to come, is right now. */
+  fun nowAt(x: Float) = if (way == 1f) x else moved(x, to, List(all, ::startOf))
+
+  fun change(starts: List<Float>, line: CutLine) {
+    if (starts == to.take(count) && starts.size == count) return
+    val now = List(all, ::startOf)
+    val nowThere = List(all, ::presenceOf)
+    val x = nowAt(line.x)
+    val most = maxOf(all, starts.size)
+    from = List(most) { now.getOrNull(it) ?: starts[it] }
+    // A place that goes with the digit in it never had a dot to be seen.
+    fromThere = List(most) { if (it >= starts.size && it < line.shown.length) 0f else nowThere.getOrNull(it) ?: 0f }
+    to = List(most) { starts.getOrNull(it) ?: now[it] }
+    there = List(most) { if (it < starts.size) 1f else 0f }
+    count = starts.size
+    way = 0f
+    line.shift(moved(x, from, to))
+  }
+
+  suspend fun settle() {
+    if (way < 1f) animate(way, 1f, animationSpec = tween(PLACES_MS, easing = FastOutSlowInEasing)) { value, _ -> way = value }
+  }
+
+  private fun moved(x: Float, before: List<Float>, after: List<Float>): Float {
+    val index = before.indexOfLast { it <= x }.coerceAtLeast(0)
+    if (index == before.lastIndex) return after[index] + x - before[index]
+    // A group's gap may open or close between two places, but the places themselves keep their width.
+    val into = x - before[index]
+    if (into <= slot) return after[index] + into
+    val gap = before[index + 1] - before[index] - slot
+    return after[index] + slot + (into - slot) / gap * (after[index + 1] - after[index] - slot)
+  }
+}
+
 /**
- * Digits typed into places that never move, each [slotWidth] wide and beginning at one of [starts]. An empty place shows its letter of [blanks], or a dot.
+ * Digits typed into places of their own, each [slotWidth] wide and beginning at one of [starts]. An empty place shows its letter of [blanks], or a dot.
  * [slashAt] is where a slash stands between them.
  */
 @Composable
@@ -199,38 +262,51 @@ internal fun CutDigits(
   slashAt: Dp? = null,
 ) {
   val line = remember { CutLine(text) }
-  LaunchedEffect(line, text) { line.moveTo(text) { { index -> (starts.getOrNull(index) ?: (starts.last() + slotWidth)).value } } }
+  val places = remember(slotWidth) { DigitPlaces(starts.map { it.value }, slotWidth.value) }
+  // At once, or for one frame the digits would already stand in their new places.
+  remember(places, starts) { places.change(starts.map { it.value }, line) }
+  LaunchedEffect(places, starts) { places.settle() }
+  LaunchedEffect(line, text, places, starts) { line.moveTo(text) { places::restOf } }
+  var room by remember { mutableFloatStateOf(Float.MAX_VALUE) }
   val isOn = rememberBlink(text, isActive)
   val measurer = rememberTextMeasurer(cacheSize = 16)
   // An M is wider than a digit. Widening its place would shift everything after it, so all letters are set a little smaller and the M a little narrower.
   val fit = if (blanks == null) 1f else sqrt((slotWidth / blanks.toSet().map { widthOf(it.toString(), style) }.max()).coerceAtMost(1f))
   val blankStyle = if (fit == 1f) style else style.copy(fontSize = style.fontSize * fit)
-  val end = starts.last() + slotWidth
   val height = with(LocalDensity.current) { (style.fontSize.toPx() * SECRET_SLOT_HEIGHT).toDp() }
 
   Spacer(
-    modifier.size(end, height).drawBehind {
-      val x = line.x.dp.toPx()
-      val far = size.width + size.height
-      val baseline = (size.height - measurer.measure("8", style).size.height) / 2f + measurer.measure("8", style).firstBaseline
+    modifier.layout { measurable, constraints ->
+      room = constraints.maxWidth.toFloat()
+      val placeable = measurable.measure(constraints.constrain(Constraints.fixed((starts.last() + slotWidth).roundToPx(), height.roundToPx())))
+      layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+    }.drawBehind {
+      // Only the longest numbers on a narrow phone need it.
+      val narrower = (room / places.end.dp.toPx()).coerceAtMost(1f)
+      scale(narrower, Offset(0f, size.height / 2f)) {
+        val x = places.nowAt(line.x).dp.toPx()
+        val far = size.width + size.height + room.coerceAtMost(10_000f)
+        val baseline = (size.height - measurer.measure("8", style).size.height) / 2f + measurer.measure("8", style).firstBaseline
+        fun middleOf(index: Int) = places.startOf(index).dp.toPx() + slotWidth.toPx() / 2f
 
-      clipRect(left = if (line.isMoving) x else -far, top = -far, right = far, bottom = far) {
-        for (index in (if (line.isMoving) 0 else line.shown.length) until starts.size) {
-          val middle = (starts[index] + slotWidth / 2f).toPx()
-          if (blanks == null) drawCircle(Color.White.copy(alpha = blankAlpha), style.fontSize.toPx() * dotShare, Offset(middle, size.height / 2f - style.fontSize.toPx() * SECRET_DOT_RISE))
-          else drawSet(measurer, blanks[index].toString(), blankStyle, middle, baseline, Color.White.copy(alpha = blankAlpha), most = slotWidth.toPx())
+        clipRect(left = if (line.isMoving) x else -far, top = -far, right = far, bottom = far) {
+          for (index in (if (line.isMoving) 0 else line.shown.length) until places.all) {
+            val color = Color.White.copy(alpha = blankAlpha * places.presenceOf(index))
+            if (blanks == null) drawCircle(color, style.fontSize.toPx() * dotShare, Offset(middleOf(index), size.height / 2f - style.fontSize.toPx() * SECRET_DOT_RISE))
+            else drawSet(measurer, blanks[index].toString(), blankStyle, middleOf(index), baseline, color, most = slotWidth.toPx())
+          }
         }
+        if (slashAt != null) {
+          val slash = measurer.measure("/", style)
+          val middle = slashAt.toPx() + slash.size.width / 2f
+          clipRect(left = x, top = -far, right = far, bottom = far) { drawSet(measurer, "/", style, middle, baseline, Color.White.copy(alpha = blankAlpha)) }
+          clipRect(left = -far, top = -far, right = x, bottom = far) { drawSet(measurer, "/", style, middle, baseline, Color.White) }
+        }
+        clipRect(left = -far, top = -far, right = if (line.isMoving) x else far, bottom = far) {
+          line.shown.take(places.all).forEachIndexed { index, char -> drawSet(measurer, char.toString(), style, middleOf(index), baseline, inkOf(line.freshness(index))) }
+        }
+        if (line.isGliding || (isActive && (line.isMoving || isOn()))) drawCaret(x, caretHeight)
       }
-      if (slashAt != null) {
-        val slash = measurer.measure("/", style)
-        val middle = slashAt.toPx() + slash.size.width / 2f
-        clipRect(left = x, top = -far, right = far, bottom = far) { drawSet(measurer, "/", style, middle, baseline, Color.White.copy(alpha = blankAlpha)) }
-        clipRect(left = -far, top = -far, right = x, bottom = far) { drawSet(measurer, "/", style, middle, baseline, Color.White) }
-      }
-      clipRect(left = -far, top = -far, right = if (line.isMoving) x else far, bottom = far) {
-        line.shown.take(starts.size).forEachIndexed { index, char -> drawSet(measurer, char.toString(), style, (starts[index] + slotWidth / 2f).toPx(), baseline, inkOf(line.freshness(index))) }
-      }
-      if (line.isGliding || (isActive && (line.isMoving || isOn()))) drawCaret(x, caretHeight)
     },
   )
 }

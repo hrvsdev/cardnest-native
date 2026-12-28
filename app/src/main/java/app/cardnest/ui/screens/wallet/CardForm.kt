@@ -96,6 +96,7 @@ internal class CardFormState(private val suggestedName: String) {
   var active by mutableStateOf<CardField?>(null)
     private set
   val isOnBack get() = active == CardField.CVV
+  private var lastOnFront = CardField.NUMBER
 
   val numberFocus = FocusRequester()
   val expiryFocus = FocusRequester()
@@ -119,6 +120,7 @@ internal class CardFormState(private val suggestedName: String) {
   fun onFocus(field: CardField, isFocused: Boolean) {
     if (isFocused) {
       active = field
+      if (field != CardField.CVV) lastOnFront = field
     } else if (active == field) {
       active = null
     }
@@ -132,6 +134,17 @@ internal class CardFormState(private val suggestedName: String) {
     x < 0.55f -> expiryFocus
     else -> cvvFocus
   }.requestFocus()
+
+  /** Goes on typing on the side the card was turned to by hand. */
+  fun focusSide(isBack: Boolean) {
+    if (isBack == isOnBack) return
+    if (isBack) cvvFocus.requestFocus()
+    else when (lastOnFront) {
+      CardField.EXPIRY -> expiryFocus
+      CardField.BANK -> issuerFocus
+      else -> numberFocus
+    }.requestFocus()
+  }
 
   val isTouched get() = draft != CardDraft(name = suggestedName)
 }

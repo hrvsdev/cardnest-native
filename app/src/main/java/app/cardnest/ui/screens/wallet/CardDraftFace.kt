@@ -88,7 +88,7 @@ private fun DraftExpiry(draft: CardDraft, isActive: Boolean) {
 @Composable
 private fun DraftNumber(draft: CardDraft, isActive: Boolean) {
   val length = maxOf(draft.number.length, draft.network.validLengths.first.coerceAtLeast(if (draft.network == CardNetwork.OTHER) 16 else 0))
-  val style = numeralStyle(if (length > 16) 18.sp else 21.sp)
+  val style = numeralStyle(21.sp)
   val slot = widthOf("8", style) + 0.4.dp
   val ends = draft.network.grouping.runningReduce(Int::plus).dropLast(1)
   CutDigits(draft.number, List(length) { at -> slot * at + 11.dp * ends.count { at >= it } }, slot, style, isActive, caretHeight = 22.dp, dotShare = 0.118f)

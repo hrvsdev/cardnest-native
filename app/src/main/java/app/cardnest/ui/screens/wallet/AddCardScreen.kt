@@ -134,10 +134,12 @@ import app.cardnest.ui.theme.CardFonts
 import java.util.UUID
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.pow
 import kotlin.math.sin
+import kotlin.math.sqrt
 import kotlin.random.Random
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -161,6 +163,11 @@ internal const val FLIGHT_MS = 1150
 private const val NEAR_SCALE = 1.5f
 private val CARET_MARGIN = 36.dp
 private const val TURN_MS = 1000
+
+/** Degrees the card turns under a finger that crosses all of it. */
+private const val TURN_REACH = 200f
+private const val TURN_TOP_SPEED = 380f
+private const val TURN_STIFFNESS = 34f
 private val TURNING = CubicBezierEasing(0.42f, 0f, 0.3f, 1f)
 private val BLANK = CardRecord(id = "", number = "", expiryMonth = 1, expiryYear = 2000, cardholderName = "", network = CardNetwork.OTHER, createdAt = 0L, modifiedAt = 0L)
 private val DARK_SHADE = Color(0xFF05070B).copy(alpha = 0.5f)
@@ -436,6 +443,13 @@ internal fun AddCardScreen(look: String, cards: List<CardRecord>, onChangeCount:
               cameraDistance = CARD_CAMERA_DISTANCE_FACTOR * density.density
             }
           }
+          .draggable(
+            state = rememberDraggableState { pull.turnBy(it / with(density) { cardWidth.toPx() } * TURN_REACH) },
+            orientation = Orientation.Horizontal,
+            enabled = pull.isFormOpen,
+            onDragStarted = { pull.holdTurn() },
+            onDragStopped = { speed -> pull.letTurnGo(speed / with(density) { cardWidth.toPx() } * TURN_REACH)?.let { form.focusSide(it) } },
+          )
           .pointerInput(pull) {
             detectTapGestures { at ->
               if (!pull.isOut) {
@@ -795,6 +809,8 @@ private class AddCardMotion(
   private var motion: Job? = null
   private var turning: Job? = null
   private var sideUp = 0f
+  private var isTurnHeld = false
+  private var heldFrom = 0f
   private var lastTickAt = 0f
   private var isCaught = true
   private var isTouched = false
@@ -1007,9 +1023,45 @@ private class AddCardMotion(
 
   /** Turns to the side that is being filled in. A turn already begun is always finished first, so quick typing on the back is still seen. */
   fun show(isBack: Boolean) {
-    sideUp = if (isBack) 180f else 0f
-    if (!isFormOpen || turning?.isActive == true) return
+    val side = if (isBack) 180f else 0f
+    // Turned by hand it may be on its way to the same side the other way around.
+    if (sideUp.mod(360f) != side) sideUp = side
+    if (isFormOpen && !isTurnHeld && turning?.isActive != true) settleTurn(null)
+  }
+
+  /** The card is turned by hand. */
+  fun holdTurn() {
+    if (!isFormOpen) return
+    turning?.cancel()
+    isTurnHeld = true
+    heldFrom = sideUp
+  }
+
+  fun turnBy(degrees: Float) {
+    if (isTurnHeld && isFormOpen) spinTo(Offset(0f, (turn.y + degrees).coerceIn(heldFrom - 180f, heldFrom + 180f)))
+  }
+
+  /** Let go at [speed], in degrees a second. Falls to the side it is nearer to or was flicked to. Gives whether that is the back. */
+  fun letTurnGo(speed: Float): Boolean? {
+    if (!isTurnHeld) return null
+    isTurnHeld = false
+    if (!isFormOpen) return null
+    sideUp = (((turn.y + speed * 0.16f) / 180f).roundToInt() * 180f).coerceIn(heldFrom - 180f, heldFrom + 180f)
+    settleTurn(speed)
+    return sideUp.mod(360f) == 180f
+  }
+
+  private fun settleTurn(thrownAt: Float?) {
     turning = scope.launch {
+      if (thrownAt != null) {
+        // As heavy as when it turns by itself, however hard it is thrown, and never past its side.
+        val left = sideUp - turn.y
+        val most = minOf(TURN_TOP_SPEED, abs(left) * sqrt(TURN_STIFFNESS))
+        val speed = if (thrownAt * left > 0f) thrownAt.coerceIn(-most, most) else 0f
+        animate(turn.y, sideUp, speed, spring(dampingRatio = 1f, stiffness = TURN_STIFFNESS, visibilityThreshold = 0.05f)) { value, _ -> spinTo(Offset(0f, value)) }
+      }
+      turn = Offset(0f, turn.y.mod(360f))
+      sideUp = sideUp.mod(360f)
       while (turn.y != sideUp) {
         haptics.segmentTick()
         animate(turn.y, sideUp, animationSpec = tween(TURN_MS, easing = TURNING)) { value, _ -> turn = Offset(0f, value) }
@@ -1017,16 +1069,19 @@ private class AddCardMotion(
     }
   }
 
+  // The same place, the short way from the front.
+  private val shortTurn get() = if (turn.y > 180f) turn.y - 360f else turn.y
+
   /** Puts the card back where it came from. [onHidden] is when what was typed can be cleared from it. */
   fun close(onHidden: () -> Unit) {
     if (!isFormOpen) return
     phase = Phase.CLOSING
     turning?.cancel()
     val from = rise
-    val turned = turn.y
+    val turned = shortTurn
     val duskBefore = dusk
     // With its back up it has to turn over before it folds up into the pill.
-    val isOver = !hasPocket && turned > 1f
+    val isOver = !hasPocket && abs(turned) > 1f
     val length = if (hasPocket) CLOSE_MS else if (isOver) FOLD_FROM_BACK_MS else CardArrival.RETURN_MS
     canType = false
     onOwnRoom(hasPocket)
@@ -1067,7 +1122,7 @@ private class AddCardMotion(
     turning?.cancel()
     haptics.threshold()
     val from = rise
-    val turned = turn.y
+    val turned = shortTurn
     // Whichever side is up, both have to come past, as the print changes while the back hides it.
     spinEnd = if (turned > 90f) 720f else 360f
     val duskBefore = dusk
