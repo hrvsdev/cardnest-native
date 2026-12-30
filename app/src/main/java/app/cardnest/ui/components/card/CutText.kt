@@ -88,6 +88,7 @@ internal class CutLine(text: String) {
     private set
 
   private var goal = 0f
+  private var isBegun = text.isEmpty()
   private var now by mutableLongStateOf(0L)
   private var cut = text.length
   private var speed = 0f
@@ -98,6 +99,9 @@ internal class CutLine(text: String) {
     shown = text + shown.drop(text.length)
     val placeOf = placesOf(shown)
     goal = placeOf(text.length)
+    // Text that was there from the start was not just typed.
+    if (!isBegun && shown == text) x = goal
+    isBegun = true
     val word = if (text.isEmpty()) 1f else 0f
     // Still on its way from the last key, it goes on without losing speed or a frame.
     var isUnderWay = isMoving
@@ -343,7 +347,10 @@ internal fun CutName(text: String, line: CutLine, blank: String, style: TextStyl
       .layout { measurable, constraints ->
         room = constraints.maxWidth
         val laid = layOut(text)
-        val placeable = measurable.measure(Constraints.fixed(ceil(laid.startOf(text.length)).toInt().coerceIn(constraints.minWidth, constraints.maxWidth), laid.size.height))
+        // Never without any width: no text at all is painted in a place that has none, not even past its edges, and the last letter would be gone before
+        // the caret has cleared it.
+        val width = ceil(laid.startOf(text.length)).toInt().coerceAtLeast(1).coerceIn(constraints.minWidth, constraints.maxWidth)
+        val placeable = measurable.measure(Constraints.fixed(width, laid.size.height))
         layout(placeable.width, placeable.height) { placeable.place(0, 0) }
       }
       .drawBehind {

@@ -20,6 +20,9 @@ private val WALLET_SAMPLE_CARDS: List<CardRecord> = listOf(
   sample("HSBC", "Live+", CardNetwork.VISA, "4000000000000077", CardType.CREDIT, "sakura_frost"),
 )
 
+/** Nobody. A new card does not suggest it. */
+internal const val SAMPLE_HOLDER = "Sample Name"
+
 // Enough to see how a long list ends. The extra cards repeat the names in other looks.
 internal fun walletSampleCards(count: Int): List<CardRecord> {
   val others = CardPresets.deckOrder.map { it.id } - WALLET_SAMPLE_CARDS.map { it.id }.toSet()
@@ -34,7 +37,7 @@ private fun sample(issuer: String, nickname: String?, network: CardNetwork, numb
   number = number,
   expiryMonth = 9,
   expiryYear = 2029,
-  cardholderName = "Sample Name",
+  cardholderName = SAMPLE_HOLDER,
   network = network,
   issuer = issuer,
   nickname = nickname,

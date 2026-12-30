@@ -420,7 +420,7 @@ fun PaymentCard(card: CardRecord, isMasked: Boolean, isFlipped: Boolean, modifie
  * smaller size rounds differently, which doubles the text while the hero crossfades into its gallery slot.
  */
 @Composable
-internal fun CardFrontFaceThumbnail(card: CardRecord, isMasked: Boolean, referenceWidth: Dp) {
+internal fun CardFrontFaceThumbnail(card: CardRecord, isMasked: Boolean, referenceWidth: Dp, face: (@Composable () -> Unit)? = null) {
   Box(
     Modifier.layout { measurable, constraints ->
       val refWidth = referenceWidth.roundToPx()
@@ -435,7 +435,7 @@ internal fun CardFrontFaceThumbnail(card: CardRecord, isMasked: Boolean, referen
       }
     },
   ) {
-    CardFrontFace(card = card, isMasked = isMasked)
+    if (face != null) face() else CardFrontFace(card = card, isMasked = isMasked)
   }
 }
 
@@ -459,7 +459,7 @@ internal fun CardFrontFace(card: CardRecord, isMasked: Boolean) {
         dotColor = markDot,
         modifier = Modifier.weight(1f, fill = false),
         // With nothing there, only an empty strip would show of it in the Wallet.
-        unnamed = if (card.network == CardNetwork.OTHER) "Card" else card.network.displayName,
+        unnamed = if (card.network != CardNetwork.OTHER) card.network.displayName else card.type?.let { "${it.displayName} card" } ?: "Unnamed",
       )
 
       Spacer(Modifier.width(12.dp))
@@ -486,7 +486,8 @@ internal fun CardFrontFace(card: CardRecord, isMasked: Boolean) {
     Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.Bottom) {
       Row(Modifier.height(23.5.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(
-          text = CardFormatter.formatExpiry(card.expiryMonth, card.expiryYear),
+          // A card still being added may not have one yet.
+          text = if (card.expiryMonth == 0) "" else CardFormatter.formatExpiry(card.expiryMonth, card.expiryYear),
           style = TextStyle(
             fontFamily = CardFonts.cardFace,
             fontWeight = CardFonts.CARD_NUMERAL_WEIGHT,
@@ -692,8 +693,11 @@ private fun FixedWidthSecretChar(char: Char, revealed: Boolean, staggerIndex: In
   }
 }
 
+/** The back while it is typed on, and where on it that is right now. [holderLine] is the line the name is written along. */
+internal class BackTyping(val holderLine: CutLine, val isHolderBlankShown: Boolean, val isCvvActive: Boolean, val isPinActive: Boolean, val isHolderActive: Boolean)
+
 @Composable
-internal fun CardBackFace(card: CardRecord, revealCvv: Boolean, revealPin: Boolean, onToggleCvv: () -> Unit, onTogglePin: () -> Unit, isTyped: Boolean = false, isCvvActive: Boolean = false) {
+internal fun CardBackFace(card: CardRecord, revealCvv: Boolean, revealPin: Boolean, onToggleCvv: () -> Unit, onTogglePin: () -> Unit, typing: BackTyping? = null) {
   val markPrimary = Color.White
   val markHolder = Color.White.copy(alpha = 0.94f)
   val markIssuer = Color.White.copy(alpha = 0.80f)
@@ -721,8 +725,8 @@ internal fun CardBackFace(card: CardRecord, revealCvv: Boolean, revealPin: Boole
               inkPrimary = markPrimary,
               inkLabel = markLabel,
               onToggle = onToggleCvv,
-              isTyped = isTyped,
-              isActive = isCvvActive,
+              isTyped = typing != null,
+              isActive = typing?.isCvvActive == true,
             )
           }
 
@@ -734,7 +738,8 @@ internal fun CardBackFace(card: CardRecord, revealCvv: Boolean, revealPin: Boole
               inkPrimary = markPrimary,
               inkLabel = markLabel,
               onToggle = onTogglePin,
-              isTyped = isTyped,
+              isTyped = typing != null,
+              isActive = typing?.isPinActive == true,
             )
           }
         }
@@ -750,27 +755,31 @@ internal fun CardBackFace(card: CardRecord, revealCvv: Boolean, revealPin: Boole
         inkIssuer = markIssuer,
         inkNickname = markNickname,
         dotColor = markDot,
+        typing = typing,
       )
     }
   }
 }
 
 @Composable
-private fun CardBackFooter(cardholderName: String, issuer: String?, nickname: String?, inkHolder: Color, inkIssuer: Color, inkNickname: Color, dotColor: Color) {
+private fun CardBackFooter(cardholderName: String, issuer: String?, nickname: String?, inkHolder: Color, inkIssuer: Color, inkNickname: Color, dotColor: Color, typing: BackTyping?) {
   val cleanHolder = cardholderName.trim()
   val cleanIssuer = issuer?.trim().orEmpty()
   val cleanNickname = nickname?.trim().orEmpty()
 
   Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-    if (cleanHolder.isNotEmpty()) {
+    val holderStyle = TextStyle(
+      fontFamily = CardFonts.cardFace,
+      fontWeight = CardFonts.CARD_LABEL_WEIGHT,
+      fontSize = 12.5.sp,
+      letterSpacing = 0.005.em,
+    )
+    if (typing != null) {
+      CutName(cardholderName, typing.holderLine, blank = if (typing.isHolderBlankShown) "Name on card" else "", holderStyle, typing.isHolderActive, caretHeight = 14.dp, modifier = Modifier.weight(1f, fill = false))
+    } else if (cleanHolder.isNotEmpty()) {
       Text(
         text = cleanHolder,
-        style = TextStyle(
-          fontFamily = CardFonts.cardFace,
-          fontWeight = CardFonts.CARD_LABEL_WEIGHT,
-          fontSize = 12.5.sp,
-          letterSpacing = 0.005.em,
-        ),
+        style = holderStyle,
         color = inkHolder,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
@@ -853,7 +862,8 @@ private fun InlineSecretField(label: String, value: String, revealed: Boolean, i
   val dotRadiusDp = with(density) { (fontSize.toPx() * 0.122f).toDp() }
   val fieldSemantics = if (revealed) "$label $value" else "$label hidden"
   val actionLabel = if (revealed) "Hide $label" else "Reveal $label"
-  val fieldModifier = Modifier
+  // Typed on, the whole card takes the touches, and says where they go.
+  val fieldModifier = if (isTyped) Modifier.padding(vertical = 5.dp).clearAndSetSemantics { contentDescription = fieldSemantics } else Modifier
     .tactilePress(pressedScale = 0.96f, hapticEnabled = false, onClick = onToggle)
     .padding(vertical = 5.dp)
     .clearAndSetSemantics {
@@ -972,6 +982,7 @@ internal fun CardBrandLockup(issuer: String?, nickname: String?, inkPrimary: Col
 
 private data class NetworkMarkSpec(val iconRes: Int, val opticalHeight: Dp, val offsetY: Dp = 0.dp)
 
+/** Nothing for a network that is not known, as on a plain card. */
 @Composable
 internal fun NetworkMark(network: CardNetwork, tint: Color, slotHeight: Dp) {
   // Optical heights calibrated against Mastercard (21.dp) and Visa (14.5.dp), with per-mark vertical
@@ -1001,17 +1012,6 @@ internal fun NetworkMark(network: CardNetwork, tint: Color, slotHeight: Dp) {
           .offset(y = markSpec.offsetY)
           .height(markSpec.opticalHeight)
           .aspectRatio(ratio, matchHeightConstraintsFirst = true),
-      )
-    } else {
-      Text(
-        text = "CARD",
-        style = TextStyle(
-          fontFamily = CardFonts.cardFace,
-          fontWeight = CardFonts.CARD_ISSUER_WEIGHT,
-          fontSize = 12.sp,
-          letterSpacing = 0.10.em,
-        ),
-        color = tint,
       )
     }
   }

@@ -6,7 +6,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationState
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateTo
 import androidx.compose.animation.core.spring
@@ -157,7 +156,10 @@ internal fun WalletLab(studio: @Composable () -> Unit) {
   var openCard by rememberSaveable { mutableIntStateOf(0) }
 
   val isLight = MaterialTheme.colorScheme.background.luminance() > 0.5f
-  val look = if (isLight) LIGHT_BLANK_CARD else DARK_BLANK_CARD
+  var addSession by remember { mutableIntStateOf(0) }
+  // Chosen for the card that is being added.
+  var chosenLook by remember(addSession) { mutableStateOf<String?>(null) }
+  val look = chosenLook ?: if (isLight) LIGHT_BLANK_CARD else DARK_BLANK_CARD
 
   // Cards typed in while trying things out. They are gone with the app, as nothing is stored yet.
   var added by remember { mutableStateOf(emptyList<CardRecord>()) }
@@ -174,7 +176,6 @@ internal fun WalletLab(studio: @Composable () -> Unit) {
   // The pill that comes with the new card can be tapped before the real one is there.
   var isSearchWanted by remember { mutableStateOf(false) }
   var isAddWanted by remember { mutableStateOf(false) }
-  var addSession by remember { mutableIntStateOf(0) }
   val arrival = remember { CardArrival() }
   val startAdding = {
     addSession++
@@ -191,12 +192,15 @@ internal fun WalletLab(studio: @Composable () -> Unit) {
     isAddOpen = false
     arrival.end()
     added = emptyList()
+    chosenLook = null
     count = SAMPLE_COUNTS[(SAMPLE_COUNTS.indexOf(count) + 1) % SAMPLE_COUNTS.size]
     openCard = 0
   }
   val addAlpha = remember { Animatable(1f) }
+  // While a card is being added the room is as light or dark as that card.
+  var isAddRoomLight by remember { mutableStateOf<Boolean?>(null) }
   val steady = { card: CardRecord -> CardPresets.steadyAtmosphere(CardPresets.resolve(card.appearance), isLight) }
-  val blankRoom = remember(look, isLight) { CardPresets.steadyAtmosphere(CardPresets.resolve(CardAppearance.Preset(look)), isLight) }
+  val blankRoom = remember(look, isAddRoomLight, isLight) { CardPresets.steadyAtmosphere(CardPresets.resolve(CardAppearance.Preset(look)), isAddRoomLight ?: isLight) }
   LaunchedEffect(isAddLeaving) {
     if (!isAddLeaving) {
       addAlpha.snapTo(1f)
@@ -233,6 +237,8 @@ internal fun WalletLab(studio: @Composable () -> Unit) {
   if (isAdding || isAddLeaving) key(addSession) {
     AddCardScreen(
       look = look,
+      onLook = { chosenLook = it },
+      onRoomLight = { isAddRoomLight = it },
       cards = cards,
       onChangeCount = onChangeCount,
       onOpenStudio = { isStudioOpen = true },

@@ -1,6 +1,7 @@
 package app.cardnest.ui.screens.wallet
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.CubicBezierEasing
@@ -30,6 +31,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imeAnimationTarget
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
@@ -57,6 +59,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -82,6 +85,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -93,6 +97,7 @@ import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -106,25 +111,38 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
+import androidx.compose.ui.zIndex
 import app.cardnest.R
+import app.cardnest.domain.card.CardFormatter
 import app.cardnest.domain.card.CardQueries
 import app.cardnest.domain.model.CardAppearance
 import app.cardnest.domain.model.CardNetwork
 import app.cardnest.domain.model.CardRecord
 import app.cardnest.ui.components.ControlInk
+import app.cardnest.ui.components.card.BackTyping
 import app.cardnest.ui.components.card.CARD_ASPECT_RATIO
 import app.cardnest.ui.components.card.CARD_CAMERA_DISTANCE_FACTOR
 import app.cardnest.ui.components.card.CARD_CORNER_RADIUS
 import app.cardnest.ui.components.card.CardAtmosphere
 import app.cardnest.ui.components.card.CardBackFace
-import app.cardnest.ui.components.card.CutLine
+import app.cardnest.ui.components.card.CardFlip
 import app.cardnest.ui.components.card.CardFrontFace
 import app.cardnest.ui.components.card.CardPresets
+import app.cardnest.ui.components.card.CardSurfaceSpec
 import app.cardnest.ui.components.rememberIcon
 import app.cardnest.ui.motion.CardNestHaptics
+import app.cardnest.ui.motion.CardNestMotion
 import app.cardnest.ui.motion.LocalLaunchReveal
 import app.cardnest.ui.motion.rememberCardNestHaptics
+import app.cardnest.ui.motion.rememberTiltOffset
 import app.cardnest.ui.screens.showcase.AnimatedAtmosphere
+import app.cardnest.ui.screens.showcase.ExpandedGridGeometry
+import app.cardnest.ui.screens.showcase.HandoverPose
+import app.cardnest.ui.screens.showcase.OpenMotion
+import app.cardnest.ui.screens.showcase.OpeningMath
+import app.cardnest.ui.screens.showcase.PresetGrid
+import app.cardnest.ui.screens.showcase.PresetGridBackHandler
+import app.cardnest.ui.screens.showcase.StackedDeckMath
 import app.cardnest.ui.screens.showcase.drawRoom
 import app.cardnest.ui.screens.showcase.heroBackdrop
 import app.cardnest.ui.screens.showcase.rememberAnimatedAtmosphere
@@ -134,10 +152,10 @@ import app.cardnest.ui.theme.CardFonts
 import java.util.UUID
 import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.roundToInt
 import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.pow
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.random.Random
@@ -145,6 +163,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.job
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
@@ -162,6 +183,16 @@ internal const val FLIGHT_MS = 1150
 /** The card is this large while small print is typed on it. */
 private const val NEAR_SCALE = 1.5f
 private val CARET_MARGIN = 36.dp
+
+// The strip of looks, all the rest of the dock around it, and what the strip grows to as a page.
+private val STRIP = 166.dp
+private val DOCK_AROUND_STRIP = 148.dp
+private val GRID_LEAST = 430.dp
+private val GRID_MOST = 586.dp
+
+/** As many places as are shown for a PIN before there is one. */
+private const val PIN_LENGTH = 4
+
 private const val TURN_MS = 1000
 
 /** Degrees the card turns under a finger that crosses all of it. */
@@ -169,45 +200,51 @@ private const val TURN_REACH = 200f
 private const val TURN_TOP_SPEED = 380f
 private const val TURN_STIFFNESS = 34f
 private val TURNING = CubicBezierEasing(0.42f, 0f, 0.3f, 1f)
-private val BLANK = CardRecord(id = "", number = "", expiryMonth = 1, expiryYear = 2000, cardholderName = "", network = CardNetwork.OTHER, createdAt = 0L, modifiedAt = 0L)
+private val BLANK = CardRecord(id = "", number = "", expiryMonth = 0, expiryYear = 2000, cardholderName = "", network = CardNetwork.OTHER, createdAt = 0L, modifiedAt = 0L)
 private val DARK_SHADE = Color(0xFF05070B).copy(alpha = 0.5f)
 
 /**
- * Where a card is added. The first one stands blank in a pocket, to be pulled or tapped out. It rises to the top and is
+ * Where a card is added. The first one stands blank in a pocket, to be pulled out. It rises to the top and is
  * written on there, and once saved it spins around and lands in the Wallet. With [cards] there already, nothing is pulled: the
  * search pill flies up over the Wallet, in its [startRoom], and turns into the blank card on the way. It turns back if [onClosed]. The Wallet gets the
  * card when it is [onSaved], and shows it once it has [onLanded]. The pill that comes with it asks for the next with [onAddNext].
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
 @Composable
-internal fun AddCardScreen(look: String, cards: List<CardRecord>, onChangeCount: () -> Unit, onOpenStudio: () -> Unit, onSearch: () -> Unit, onAddNext: () -> Unit, onClosed: () -> Unit, onSaved: (CardRecord) -> Unit, onLanded: () -> Unit, arrival: CardArrival, startRoom: CardAtmosphere?, isLeaving: Boolean, modifier: Modifier = Modifier) {
+internal fun AddCardScreen(look: String, onLook: (String?) -> Unit, onRoomLight: (Boolean?) -> Unit, cards: List<CardRecord>, onChangeCount: () -> Unit, onOpenStudio: () -> Unit, onSearch: () -> Unit, onAddNext: () -> Unit, onClosed: () -> Unit, onSaved: (CardRecord) -> Unit, onLanded: () -> Unit, arrival: CardArrival, startRoom: CardAtmosphere?, isLeaving: Boolean, modifier: Modifier = Modifier) {
   // Until the card has landed it is not among them, and the Wallet behind may already have it by then.
   val hasPocket = remember { cards.isEmpty() }
   val count = remember { cards.size }
   val isLight = MaterialTheme.colorScheme.background.luminance() > 0.5f
-  var form by remember { mutableStateOf(CardFormState(CardQueries.mostCommonCardholderName(cards).orEmpty())) }
+  var form by remember { mutableStateOf(CardFormState(CardQueries.mostCommonCardholderName(cards.filter { it.cardholderName != SAMPLE_HOLDER }).orEmpty())) }
   var saved by remember { mutableStateOf<CardRecord?>(null) }
   var isAskingToDiscard by remember { mutableStateOf(false) }
   val spec = remember(look) { CardPresets.resolve(CardAppearance.Preset(look)) }
-  val room by rememberUpdatedState(remember(spec, isLight) { CardPresets.steadyAtmosphere(spec, isLight) })
+  val preset = remember(look) { CardPresets.deckOrder.first { it.id == look } }
+  // What the room turns to under the pull, taken from the card itself: its deepest tone in a light room, its sheen in a dark one.
+  // While its look is chosen the room follows the card, as in the Studio. On its way it has the light of the Wallet it comes from or goes to.
+  var isCardsOwnRoom by remember { mutableStateOf(false) }
+  val isRoomLight = if (isCardsOwnRoom) spec.useDarkInk else isLight
+  LaunchedEffect(isCardsOwnRoom, isRoomLight) { onRoomLight(if (isCardsOwnRoom) isRoomLight else null) }
+  val duskColor = remember(spec, isRoomLight) { duskOf(spec, isRoomLight) }
+  val room by rememberUpdatedState(remember(spec, isRoomLight) { addCardRoom(spec, isRoomLight) })
   // In a light room a shadow is only a deeper tone of the room. Black would look like dirt.
   val shade = if (isLight) lerp(room.stageBottom, room.onStage, 0.6f).copy(alpha = 0.3f) else DARK_SHADE
   // Begins in the colors of the Wallet it lies over, as the pill has to look the same.
   var isInStartRoom by remember { mutableStateOf(!hasPocket) }
   val atmosphere = rememberAnimatedAtmosphere(target = { startRoom.takeIf { isInStartRoom } ?: room }, isFast = { false })
-  // What the room turns to under the pull, taken from the card itself: its deepest tone in a light room, its sheen in a dark one.
-  val duskColor = remember(spec, isLight) {
-    val tones = listOf(spec.color0, spec.color1, spec.color2).sortedBy { it.luminance() }
-    if (isLight) lerp(tones[0], Color.Black, 0.14f) else lerp(tones[1], tones[2], 0.2f).richer(1.6f)
-  }
   val pillTone = remember(spec) { listOf(spec.color0, spec.color1, spec.color2).sortedBy { it.luminance() }[1] }
-  val sheen = remember(spec) { lerp(listOf(spec.color0, spec.color1, spec.color2).maxBy { it.luminance() }, Color.White, 0.3f) }
+  val sheenColor = remember(spec) { lerp(listOf(spec.color0, spec.color1, spec.color2).maxBy { it.luminance() }, Color.White, 0.3f) }
+  // Another look changes them together with the room.
+  val dusk by animateColorAsState(duskColor, spring(dampingRatio = 1f, stiffness = 240f), label = "dusk")
+  val sheen by animateColorAsState(sheenColor, spring(dampingRatio = 1f, stiffness = 240f), label = "sheen")
   val haptics = rememberCardNestHaptics()
   val launchReveal = LocalLaunchReveal.current
   val density = LocalDensity.current
   val scope = rememberCoroutineScope()
   val statusBar = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-  val pillBottom = restingBottom(WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding())
+  val navigationBar = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+  val pillBottom = restingBottom(navigationBar)
   RoomSystemBars(atmosphere)
 
   val backdrop = rememberGraphicsLayer()
@@ -260,21 +297,47 @@ internal fun AddCardScreen(look: String, cards: List<CardRecord>, onChangeCount:
     }
     SideEffect { pull.fit(ways) }
     DisposableEffect(pull) { onDispose { pull.stop() } }
-    LaunchedEffect(pull, pull.canType) { if (pull.canType) form.numberFocus.requestFocus() }
+    LaunchedEffect(pull, pull.canType) { if (pull.canType) form.begin(CardField.NUMBER) }
+    LaunchedEffect(pull, pull.isFormOpen) { isCardsOwnRoom = pull.isFormOpen }
     // Small print is held nearer to be typed.
     val isNear = pull.isFormOpen && form.active?.isSmall == true
-    LaunchedEffect(pull, isNear) { pull.near.animateTo(if (isNear) 1f else 0f, spring(dampingRatio = 1f, stiffness = if (pull.isFormOpen) 190f else 700f, visibilityThreshold = 0.0005f)) }
+    // When it also has to turn over for that, both are one move and take the same time.
+    val hasToTurn = pull.isFormOpen && pull.isBackUp != form.isOnBack
+    // How little it steps back while it turns. It does that to have room, but not on the way from one size to the other.
+    val steadyTurn = remember { Animatable(0f) }
+    LaunchedEffect(pull, isNear) {
+      if (hasToTurn) steadyTurn.snapTo(1f)
+      pull.near.animateTo(if (isNear) 1f else 0f, if (hasToTurn) tween(TURN_MS, easing = TURNING) else spring(dampingRatio = 1f, stiffness = if (pull.isFormOpen) 190f else 700f, visibilityThreshold = 0.0005f))
+      steadyTurn.animateTo(0f)
+    }
     // A long name takes the caret out of sight, so the card moves along under it.
-    val bankLine = remember { CutLine("") }
-    val bankHeld = animateFloatAsState(if (form.active == CardField.BANK) 1f else 0f, spring(dampingRatio = 1f, stiffness = 190f), label = "bankHeld")
-    // With the keyboard put away nothing is typed, and the whole card is in sight.
+    val lines = remember(form) { FaceLines() }
+    val isNaming = form.active == CardField.BANK || form.active == CardField.CARD_NAME || form.active == CardField.HOLDER
+    val nameHeld = animateFloatAsState(if (isNaming) 1f else 0f, spring(dampingRatio = 1f, stiffness = 190f), label = "nameHeld")
+    // With the keyboard put away nothing is typed, and the whole card is in sight. The field is only let go once the keyboard is gone, or
+    // that turns from digits to letters on its way out.
     val keyboardTarget = WindowInsets.imeAnimationTarget
-    LaunchedEffect(pull, keyboardTarget) {
+    val keyboardNow = WindowInsets.ime
+    LaunchedEffect(pull, form, keyboardTarget) {
       var wasThere = false
-      snapshotFlow { keyboardTarget.getBottom(density) > 0 }.collect { isThere ->
-        if (wasThere && !isThere) focus.clearFocus()
+      snapshotFlow { keyboardTarget.getBottom(density) > 0 }.collectLatest { isThere ->
+        val hasLeft = wasThere && !isThere
         wasThere = isThere
+        if (!hasLeft) return@collectLatest
+        if (form.active != null && form.hasJustBegun) {
+          form.showKeyboard()
+          return@collectLatest
+        }
+        form.rest()
+        snapshotFlow { keyboardNow.getBottom(density) }.first { it == 0 }
+        if (form.active == null) focus.clearFocus()
       }
+    }
+    val softKeyboard = LocalSoftwareKeyboardController.current
+    form.showKeyboard = { softKeyboard?.show() }
+    val putKeyboardAway: () -> Unit = {
+      form.rest()
+      if (keyboardTarget.getBottom(density) > 0) softKeyboard?.hide() else focus.clearFocus()
     }
     // The card is a picture, which would be blurred when nearer. While it is typed on it is drawn larger, and shown smaller.
     var sharpness by remember { mutableFloatStateOf(1f) }
@@ -282,11 +345,56 @@ internal fun AddCardScreen(look: String, cards: List<CardRecord>, onChangeCount:
       if (pull.isFormOpen) delay(450)
       sharpness = if (pull.isFormOpen) NEAR_SCALE else 1f
     }
-    LaunchedEffect(pull, form, form.isOnBack, pull.isFormOpen) { if (pull.isFormOpen) pull.show(isBack = form.isOnBack) }
-    val close = {
+    val spans = remember { StackedDeckMath.computeFamilySpans(CardPresets.deckOrder) }
+    val lookIndex = CardPresets.deckOrder.indexOf(preset)
+    val family = StackedDeckMath.familyIndexForPreset(spans, lookIndex)
+    val grid = remember { PresetGrid(scope, haptics, family, spans.lastIndex) }
+    // Leaves the header free, as in the Studio.
+    val gridExtra = (maxHeight - formTop - DOCK_AROUND_STRIP - pillBottom).coerceIn(GRID_LEAST, GRID_MOST) - STRIP
+    val dock = rememberDockPlace(pull.isFormOpen, form, grid, maxHeight, formTop + cardHeight, navigationBar, gridExtra)
+    val currentFamily by rememberUpdatedState(family)
+    LaunchedEffect(grid) { grid.followMotion(isBackUp = { pull.isBackUp }, family = { currentFamily }) }
+    LaunchedEffect(grid) {
+      // Turned back only once the dock hides it, and all at once, as it may be asked back the next moment.
+      snapshotFlow { grid.progress > 0.985f }.collect { if (it && pull.isFormOpen) pull.layFaceUp() }
+    }
+    val isGridOpening by remember { derivedStateOf { grid.progress > 0f } }
+    val isInGrid by remember { derivedStateOf { grid.progress > 0.965f } }
+    var snapToken by remember { mutableIntStateOf(0) }
+    // Lies in the middle between the header and the dock. To be written on it is at the top, clear of the keyboard. Notes are not written on it, so it
+    // stays where it is, also as they get longer.
+    val isNoting = form.active == CardField.NOTES
+    val isResting = pull.isFormOpen && (form.active == null || isNoting) && dock.gone.targetValue == 0f
+    val restingMiddle = remember { floatArrayOf(0f) }
+    if (!isNoting || restingMiddle[0] == 0f) restingMiddle[0] = with(density) { (statusBar + HEADER_HEIGHT).toPx() + dock.restingTop } / 2f
+    val middle = restingMiddle[0]
+    val drop = animateFloatAsState(if (isResting) (middle - with(density) { (formTop + cardHeight / 2).toPx() }).coerceAtLeast(0f) else 0f, if (hasToTurn) tween(TURN_MS, easing = TURNING) else spring(dampingRatio = 1f, stiffness = 190f), label = "drop")
+    val lift = { pull.rise - drop.value.coerceAtMost((dock.cardLimit - dock.cardBottom).coerceAtLeast(0f)) }
+    val slotIndex = lookIndex - spans[family].startIdx
+    val geometry = remember(maxWidth, gridExtra) { ExpandedGridGeometry.compute(maxWidth.value.coerceAtLeast(320f), (STRIP + gridExtra).value - StackedDeckMath.STAGE_RAIL_AND_CHROME_DP) }
+    SideEffect { grid.bounds.heroRest = with(density) { HandoverPose(maxWidth.toPx() / 2f, (formTop + cardHeight / 2).toPx() + drop.value, cardWidth.toPx()) } }
+    // Where the card is on its way into the grid, or null while it stays where it is.
+    val heroPose = {
+      val p = grid.progress.coerceIn(0f, 1f)
+      val rest = with(density) { HandoverPose(maxWidth.toPx() / 2f, (formTop + cardHeight / 2).toPx() + drop.value, cardWidth.toPx()) }
+      if (p <= 0.0005f || grid.motion == OpenMotion.COVER || !grid.bounds.hasBounds) null
+      else {
+        grid.bounds.heroRest = rest
+        grid.bounds.heroPose(grid.motion, grid.bounds.slotPose(geometry, slotIndex, density.density, 1f, pagesAway = family - grid.page.value), density.density, p)
+      }
+    }
+    val lying = animateFloatAsState(if (pull.isFormOpen) 1f else 0f, tween(200), label = "lying")
+    val phoneTilt = rememberTiltOffset()
+    LaunchedEffect(pull, form, form.active, pull.isFormOpen) { if (pull.isFormOpen) pull.show(isBack = form.isOnBack) }
+    val close: () -> Unit = {
       isAskingToDiscard = false
-      if (pull.isFormOpen) {
+      if (pull.isFormOpen) scope.launch {
+        // It can only fly from its own place.
+        grid.awaitClosed()
+        if (!pull.isFormOpen) return@launch
         focus.clearFocus()
+        // Back in the pocket it is nobody's card again. The pill it folds up into has the same colors either way.
+        if (hasPocket) onLook(null)
         pull.close { form = CardFormState(suggestedName = "") }
       }
     }
@@ -296,7 +404,7 @@ internal fun AddCardScreen(look: String, cards: List<CardRecord>, onChangeCount:
     // Not worked out while drawing, as the layer the Wallet is recorded into cannot tell its density.
     val cardMiddle = with(density) { (pocketTop - cardInSight + cardHeight / 2).toPx() }
     val drawLight: DrawScope.() -> Unit = {
-      val center = Offset(size.width / 2f, cardMiddle - pull.rise)
+      val center = Offset(size.width / 2f, cardMiddle - lift())
       val light = atmosphere.lightMix.value
       // The room takes on the color of the card as it is pulled, which in a light room is also what makes the light show. The
       // wave of light from the landing card clears it away.
@@ -304,14 +412,14 @@ internal fun AddCardScreen(look: String, cards: List<CardRecord>, onChangeCount:
       val front = (wave * 1.4f).coerceAtMost(1f)
       val cleared = (wave * 1.4f - 0.4f).coerceAtLeast(0f)
       // White hardly shows on a light room, so there the room deepens a little around the card while that flies up.
-      val dusk = pull.dusk + if (pull.isTurnedWhole) 1.1f * light * pull.glow else 0f
-      if (dusk > 0.004f && wave < 1f) {
+      val dark = pull.dusk + if (pull.isTurnedWhole) 1.1f * light * pull.glow else 0f
+      if (dark > 0.004f && wave < 1f) {
         val near = if (wave > 0f) 0f else 0.45f
         drawRect(
           Brush.radialGradient(
-            cleared to duskColor.copy(alpha = near * dusk),
-            front to duskColor.copy(alpha = lerp(0.45f, 0.95f, front) * dusk),
-            1f to duskColor.copy(alpha = 0.95f * dusk),
+            cleared to dusk.copy(alpha = near * dark),
+            front to dusk.copy(alpha = lerp(0.45f, 0.95f, front) * dark),
+            1f to dusk.copy(alpha = 0.95f * dark),
             center = center,
             radius = size.height * 0.72f,
           ),
@@ -352,19 +460,22 @@ internal fun AddCardScreen(look: String, cards: List<CardRecord>, onChangeCount:
         val lowerEnd = (height / 2 - (morph.cornerAt(height) - CARD_CORNER_RADIUS)).toPx() * pull.scale
         // It is a little nearer than they are, and so larger. Behind the middle of it, they stay hidden as it sways.
         val aside = cardHeight.toPx() / 2f * (pull.scale - 1f)
-        cardMiddle - pull.rise + lowerEnd - aside - cardHeight.toPx()
+        cardMiddle - lift() + lowerEnd - aside - cardHeight.toPx()
       }
     }
     val edge = remember { { currentEdge() } }
     LaunchedEffect(pull) { if (hasPocket) pull.beckon() else pull.arrive(light = { currentLight() }, edge = edge) }
     val save: () -> Unit = {
-      if (pull.isFormOpen) {
+      if (pull.isFormOpen) scope.launch {
+        grid.awaitClosed()
+        // Tapped twice, it was already saved by the first.
+        if (!pull.isFormOpen) return@launch
         val draft = form.draft
         val card = draft.toCard(UUID.randomUUID().toString(), CardAppearance.Preset(look), System.currentTimeMillis())
         if (card == null) {
           form.isMissingShown = true
           haptics.toggleOff()
-          (if (draft.isNumberMissing) form.numberFocus else if (draft.isExpiryMissing) form.expiryFocus else form.cvvFocus).requestFocus()
+          form.begin(if (draft.isNumberMissing) CardField.NUMBER else if (draft.isExpiryMissing) CardField.EXPIRY else CardField.CVV)
         } else {
           saved = card
           focus.clearFocus()
@@ -372,7 +483,15 @@ internal fun AddCardScreen(look: String, cards: List<CardRecord>, onChangeCount:
         }
       }
     }
+    // Once saved the codes are hidden, but not while someone is looking at them.
+    var isPrivate by remember { mutableStateOf(false) }
+    LaunchedEffect(saved) {
+      if (saved == null) return@LaunchedEffect
+      snapshotFlow { pull.isBackUp }.first { !it }
+      isPrivate = true
+    }
     BackHandler(pull.isOut, askToClose)
+    PresetGridBackHandler(isEnabled = { grid.progress > 0.05f }) { events -> grid.followBack(events.map { it.progress }) }
     val pocketShift = { with(density) { pull.sunk.value * POCKET_HEIGHT.toPx() } }
     val screenHeight = with(density) { maxHeight.toPx() }
 
@@ -406,16 +525,22 @@ internal fun AddCardScreen(look: String, cards: List<CardRecord>, onChangeCount:
     Box(
       Modifier
         .align(Alignment.BottomCenter)
+        // Over the dock while it is on its way into the grid, and out of the way again once it lies there.
+        .zIndex(if (isGridOpening && (!isInGrid || dock.departure.isUnderway) && grid.motion == OpenMotion.SEAT) 1f else 0f)
         .fillMaxWidth()
         .height(POCKET_HEIGHT + cardHeight + REACH_ABOVE)
         .graphicsLayer { alpha = launchReveal() }
-        .draggable(
-          state = rememberDraggableState { pull.dragBy(it) },
-          orientation = Orientation.Vertical,
-          enabled = !pull.isOut,
-          startDragImmediately = false,
-          onDragStarted = { pull.grab() },
-          onDragStopped = { pull.release() },
+        // Even switched off it would keep touches from the dock it then lies over.
+        .then(
+          if (isGridOpening) Modifier
+          else Modifier.draggable(
+            state = rememberDraggableState { pull.dragBy(it) },
+            orientation = Orientation.Vertical,
+            enabled = !pull.isOut,
+            startDragImmediately = false,
+            onDragStarted = { pull.grab() },
+            onDragStopped = { pull.release() },
+          ),
         ),
     ) {
       Box(
@@ -426,40 +551,56 @@ internal fun AddCardScreen(look: String, cards: List<CardRecord>, onChangeCount:
           .graphicsLayer {
             // Comes nearer from its upper left corner, which stays where it is. It turns over further away, where there is room.
             val facing = cos(Math.toRadians(pull.turn.y.toDouble())).toFloat()
-            val near = lerp(1f, NEAR_SCALE, pull.near.value * facing * facing)
+            val near = lerp(1f, NEAR_SCALE, pull.near.value * lerp(facing * facing, 1f, steadyTurn.value))
             val nameRoom = size.width - (FACE_INSET * 2 + 31.dp).toPx()
-            val caret = (screenWidth.toPx() - size.width) / 2f + (FACE_INSET.toPx() + bankLine.x.dp.toPx().coerceAtMost(nameRoom)) * near
-            val along = (caret - screenWidth.toPx() + CARET_MARGIN.toPx()).coerceAtLeast(0f) * bankHeld.value
+            val caret = (screenWidth.toPx() - size.width) / 2f + (FACE_INSET.toPx() + lines.caretIn(form.last).dp.toPx().coerceAtMost(nameRoom)) * near
+            val along = (caret - screenWidth.toPx() + CARET_MARGIN.toPx()).coerceAtLeast(0f) * nameHeld.value
             translationX = (near - 1f) / 2f * size.width - along
-            translationY = (near - 1f) / 2f * size.height - pull.rise
+            translationY = (near - 1f) / 2f * size.height - lift()
             // Shudders in the grip of the pocket's edge, so that is what it turns about.
             transformOrigin = if (!hasPocket || pull.rising > 0f) TransformOrigin.Center else TransformOrigin(0.5f, (cardInSight.toPx() + pull.rise) / size.height)
             rotationZ = pull.shudder
             scaleX = pull.scale * near
             scaleY = pull.scale * near
+            val p = grid.progress.coerceIn(0f, 1f)
+            if (p > 0.0005f) {
+              val pose = heroPose()
+              if (pose == null) {
+                scaleX *= StackedDeckMath.coveredHeroScale(p)
+              } else {
+                translationX += pose.centerX - grid.bounds.heroRest.centerX
+                translationY += pose.centerY - grid.bounds.heroRest.centerY
+                scaleX *= pose.width / grid.bounds.heroRest.width
+              }
+              scaleY = scaleX
+              alpha = OpeningMath.heroAlpha(grid.motion, p, dock.departure.isUnderway)
+            }
             if (pull.isTurnedWhole) {
               rotationX = pull.turn.x
               rotationY = pull.turn.y
               cameraDistance = CARD_CAMERA_DISTANCE_FACTOR * density.density
             }
           }
-          .draggable(
-            state = rememberDraggableState { pull.turnBy(it / with(density) { cardWidth.toPx() } * TURN_REACH) },
-            orientation = Orientation.Horizontal,
-            enabled = pull.isFormOpen,
-            onDragStarted = { pull.holdTurn() },
-            onDragStopped = { speed -> pull.letTurnGo(speed / with(density) { cardWidth.toPx() } * TURN_REACH)?.let { form.focusSide(it) } },
+          .then(
+            if (isGridOpening) Modifier
+            else Modifier.draggable(
+              state = rememberDraggableState { pull.turnBy(it / with(density) { cardWidth.toPx() }) },
+              orientation = Orientation.Horizontal,
+              enabled = pull.isFormOpen,
+              onDragStarted = { pull.holdTurn(isHeavy = form.active != null && form.active != CardField.NOTES) },
+              onDragStopped = { speed -> pull.letTurnGo(speed / with(density) { cardWidth.toPx() })?.let { form.focusSide(it) } },
+            ),
           )
-          .pointerInput(pull) {
+          .then(if (isGridOpening) Modifier else Modifier.pointerInput(pull) {
             detectTapGestures { at ->
               if (!pull.isOut) {
-                pull.takeOut()
+                pull.nudge()
               } else if (pull.isFormOpen) {
                 haptics.segmentTick()
-                form.focusAt(at.x / size.width, at.y / size.height)
+                form.focusAt(at.x / size.width, at.y / size.height, pull.isBackUp, isPastBank = at.x > (FACE_INSET + lines.nicknameStart.dp).toPx())
               }
             }
-          }
+          })
           .then(if (pull.isOut) Modifier else Modifier.semantics {
             contentDescription = "Add Card"
             role = Role.Button
@@ -480,7 +621,13 @@ internal fun AddCardScreen(look: String, cards: List<CardRecord>, onChangeCount:
         liveAmount = { (2f - 2f * pull.landing).coerceIn(0f, 1f) * (1f - pull.near.value).coerceIn(0f, 1f) * pull.settled },
         turn = { pull.turn },
         near = { pull.near.value },
+        lying = { lying.value },
         isTurnedOutside = { pull.isTurnedWhole },
+        snapToken = snapToken,
+        dock = { OpeningMath.dockAmount(grid.motion, grid.progress.coerceIn(0f, 1f)) },
+        dockTilt = { StackedDeckMath.cardTilt(phoneTilt.value, slotIndex, focusProx = 1f, p = grid.progress.coerceIn(0f, 1f), onVisiblePage = true) },
+        pxScale = { heroPose()?.let { it.width / grid.bounds.heroRest.width } ?: 1f },
+        isCovered = { grid.progress >= 0.9995f && !dock.departure.isUnderway },
         modifier = Modifier.requiredSize(cardWidth, cardHeight).graphicsLayer {
           scaleX = 1f / sharpness
           scaleY = 1f / sharpness
@@ -500,8 +647,10 @@ internal fun AddCardScreen(look: String, cards: List<CardRecord>, onChangeCount:
         back = {
           Box(Modifier.fillMaxSize().clearAndSetSemantics {}) {
             val draft = form.draft
-            val shown = remember(draft, form.isOnBack) { BLANK.copy(network = draft.network, cardholderName = draft.name, issuer = draft.issuer, nickname = draft.nickname, cvv = if (draft.cvv.isEmpty() && !form.isOnBack) null else draft.cvv.padEnd(draft.network.cvvLength.first, '•'), pin = draft.pin.ifEmpty { null }) }
-            CardBackFace(shown, revealCvv = saved == null, revealPin = saved == null, onToggleCvv = {}, onTogglePin = {}, isTyped = true, isCvvActive = form.isOnBack)
+            // Stays until the back is out of sight again.
+            val isTypedOn = form.isOnBack || (form.last.isOnBack && pull.isBackUp)
+            val shown = remember(draft, form.active, pull.isBackUp) { BLANK.copy(network = draft.network, cardholderName = draft.name, issuer = draft.issuer, nickname = draft.nickname, cvv = if (draft.cvv.isEmpty() && !isTypedOn) null else draft.cvv.padEnd(draft.network.cvvLength.first, '•'), pin = if (draft.pin.isEmpty() && !(isTypedOn && form.last == CardField.PIN)) null else draft.pin.padEnd(PIN_LENGTH, '•')) }
+            CardBackFace(shown, revealCvv = !isPrivate, revealPin = !isPrivate, onToggleCvv = {}, onTogglePin = {}, typing = BackTyping(lines.holder, isHolderBlankShown = isTypedOn, form.active == CardField.CVV, form.active == CardField.PIN, form.active == CardField.HOLDER))
           }
         },
       ) {
@@ -518,7 +667,7 @@ internal fun AddCardScreen(look: String, cards: List<CardRecord>, onChangeCount:
           )
           Icon(rememberIcon(R.drawable.ic_add), null, Modifier.requiredSize(23.dp), tint = Color.White.copy(alpha = 0.86f))
         }
-        Box(Modifier.fillMaxSize().clearAndSetSemantics {}.graphicsLayer { alpha = if (pull.isFilled) 0f else pull.draftIn }) { CardDraftFace(form.draft, form.active, bankLine) }
+        Box(Modifier.fillMaxSize().clearAndSetSemantics {}.graphicsLayer { alpha = if (pull.isFilled) 0f else pull.draftIn }) { CardDraftFace(form.draft, form.active, lines) }
         // Changes while only the back is in sight.
         saved?.let { card -> Box(Modifier.fillMaxSize().clearAndSetSemantics {}.graphicsLayer { alpha = if (pull.isFilled) 1f else 0f }) { CardFrontFace(card, isMasked = true) } }
       }
@@ -600,7 +749,7 @@ internal fun AddCardScreen(look: String, cards: List<CardRecord>, onChangeCount:
     }
 
     // Also there from the start, out of reach below the screen.
-    val container = if (isLight) lerp(room.dockSurface, Color.White, 0.6f) else lerp(room.stageBottom, room.tonalContainer, 0.72f)
+    val container = if (isRoomLight) lerp(room.dockSurface, Color.White, 0.6f) else lerp(room.stageBottom, room.tonalContainer, 0.72f)
     Box(
       Modifier
         .fillMaxSize()
@@ -612,11 +761,38 @@ internal fun AddCardScreen(look: String, cards: List<CardRecord>, onChangeCount:
           translationY = if (pull.canType || pull.formIn.value > 0f) 0f else size.height * 2f
         },
     ) {
-      CardFormHeader(room, onClose = askToClose, onSave = save, Modifier.padding(top = statusBar, start = 10.dp, end = SIDE_MARGIN))
-      val line = Modifier.offset { IntOffset(0, (formTop + cardHeight * lerp(1f, NEAR_SCALE, pull.near.value) + 26.dp).roundToPx()) }
-      CardEntry(form, line.fillMaxWidth().height(56.dp))
-      CardEntryProblem(form, line)
+      CardFormHeader(atmosphere, isTyping = form.active != null || form.isFresh, onClose = askToClose, onDone = putKeyboardAway, onSave = save, Modifier.padding(top = statusBar, start = 10.dp, end = SIDE_MARGIN))
+      // Stays right under the card, never over it, as it would take the touches meant for that.
+      val line = Modifier.offset { IntOffset(0, (formTop + cardHeight * lerp(1f, NEAR_SCALE, pull.near.value) + 26.dp).roundToPx() + drop.value.roundToInt()) }
+      CardEntry(form, putKeyboardAway, line.fillMaxWidth().height(56.dp))
+      CardEntryProblem(form, isRoomLight, line)
     }
+    val print = remember(form.draft) {
+      val draft = form.draft
+      val (month, year) = CardFormatter.parseExpiry(draft.expiry) ?: (0 to 2000)
+      BLANK.copy(number = draft.number, network = draft.network, issuer = draft.issuer, nickname = draft.nickname, type = draft.type, expiryMonth = month, expiryYear = year)
+    }
+    AddCardDock(
+      place = dock,
+      form = form,
+      isFormOpen = pull.isFormOpen,
+      isAtRest = { pull.isFormOpen && !grid.isMoving && !dock.turned.isRunning && atmosphere.isSettled },
+      grid = grid,
+      look = preset,
+      spec = spec,
+      onLook = {
+        // Hidden in the grid, it changes at once, so closing lifts the card that was just chosen.
+        if (grid.progress > 0.5f && it.id != look) snapToken++
+        onLook(it.id)
+      },
+      print = print,
+      printFace = { CardDraftFace(form.draft, active = null, remember { FaceLines(form.draft) }) },
+      stageWidth = maxWidth,
+      gridExtra = gridExtra,
+      tilt = { phoneTilt.value },
+      atmosphere = atmosphere,
+      haptics = haptics,
+    )
     if (isAskingToDiscard) {
       AlertDialog(
         onDismissRequest = { isAskingToDiscard = false },
@@ -638,6 +814,20 @@ private fun Modifier.sweptAway(pull: AddCardMotion, order: Int) = graphicsLayer 
   alpha = (1f - gone) * (1f - gone)
   translationY = -56.dp.toPx() * gone * gone
   renderEffect = if (gone > 0f && gone < 1f) BlurEffect(12.dp.toPx() * gone, 12.dp.toPx() * gone, TileMode.Decal) else null
+}
+
+private fun duskOf(spec: CardSurfaceSpec, isLight: Boolean): Color {
+  val tones = listOf(spec.color0, spec.color1, spec.color2).sortedBy { it.luminance() }
+  return if (isLight) lerp(tones[0], Color.Black, 0.14f) else lerp(tones[1], tones[2], 0.2f).richer(1.6f)
+}
+
+/** What is seen right above the dock: the room there, with the card's own color over it. */
+internal fun behindDock(room: CardAtmosphere, spec: CardSurfaceSpec): Color =
+  duskOf(spec, room.isLight).copy(alpha = 0.18f).compositeOver(lerp(room.stageTop, room.stageBottom, 0.62f))
+
+internal fun addCardRoom(spec: CardSurfaceSpec, isLight: Boolean): CardAtmosphere {
+  val room = CardPresets.steadyAtmosphere(spec, isLight)
+  return CardPresets.withDockApartFrom(room, behindDock(room, spec))
 }
 
 /** The same color with more of it in it. */
@@ -734,6 +924,9 @@ private class AddCardMotion(
   val settled get() = if (isMorphing) ((rising - PillMorph.DONE) / 0.3f).coerceIn(0f, 1f) else 1f
   val isFormOpen get() = phase == Phase.IN_FORM
 
+  /** The back is what is seen. */
+  val isBackUp by derivedStateOf { turn.y.mod(360f) in 90f..270f }
+
   /** The keyboard may come. That is a little before the card lies still, so that both end together. */
   var canType by mutableStateOf(false)
     private set
@@ -807,12 +1000,14 @@ private class AddCardMotion(
   private val scope = CoroutineScope(scope.coroutineContext + Job(scope.coroutineContext.job))
   private var grip = PocketGrip(ways.depth)
   private var motion: Job? = null
+  private var nudging: Job? = null
   private var turning: Job? = null
   private var sideUp = 0f
   private var isTurnHeld = false
+  private var isTurnHeavy = true
   private var heldFrom = 0f
+  private var caughtAt = 0f
   private var lastTickAt = 0f
-  private var isCaught = true
   private var isTouched = false
   private var shudderSpeed = 0f
   private var knockSide = 1f
@@ -855,10 +1050,14 @@ private class AddCardMotion(
   }
 
   fun grab() {
+    nudging?.cancel()
+    take()
+  }
+
+  private fun take() {
     if (isOut) return
     isTouched = true
     grip.grab()
-    isCaught = false
     lastTickAt = grip.height
     move()
   }
@@ -872,7 +1071,21 @@ private class AddCardMotion(
     if (!isOut) grip.letGo()
   }
 
-  /** A tap: the same pull, made for you. */
+  /** A tap is not enough to take it out: the card hops and falls back in. */
+  fun nudge() {
+    if (isOut || grip.isPulled) return
+    nudging = scope.launch {
+      take()
+      var gone = 0f
+      animate(0f, HOP, animationSpec = tween(HOP_MS, easing = LinearOutSlowInEasing)) { value, _ ->
+        grip.pull(value - gone)
+        gone = value
+      }
+      grip.letGo()
+    }
+  }
+
+  /** The same pull, made for whoever cannot make it. */
   fun takeOut() {
     if (isOut) return
     grab()
@@ -895,6 +1108,7 @@ private class AddCardMotion(
       do {
         withFrameNanos { now ->
           val wasLoose = grip.isLoose
+          val before = grip.height
           val seconds = ((now - last) / 1e9f).coerceAtMost(0.034f)
           grip.step(seconds)
           shake(seconds)
@@ -906,6 +1120,10 @@ private class AddCardMotion(
             glow = 0.3f * grip.load * grip.progress
             dusk = DUSK_BEFORE * grip.progress
             feel()
+            if (isTouched && !grip.isPulled && before > 0f && grip.height == 0f) {
+              haptics.segmentTick()
+              knock(0.5f)
+            }
           } else if (!wasLoose) {
             breakLoose()
           }
@@ -921,10 +1139,6 @@ private class AddCardMotion(
       lastTickAt = grip.height
       if (isTouched) haptics.strainTick(0.35f + 0.65f * grip.progress)
       knock(0.22f + 0.5f * grip.progress)
-    }
-    if (!isCaught && !grip.isPulled && grip.speed == 0f) {
-      isCaught = true
-      if (grip.height >= PocketGrip.SEAT) haptics.threshold()
     }
   }
 
@@ -1029,31 +1243,53 @@ private class AddCardMotion(
     if (isFormOpen && !isTurnHeld && turning?.isActive != true) settleTurn(null)
   }
 
-  /** The card is turned by hand. */
-  fun holdTurn() {
+  /** Its front is up again at once, for when nobody can see it turn. */
+  fun layFaceUp() {
+    turning?.cancel()
+    isTurnHeld = false
+    sideUp = 0f
+    turn = Offset.Zero
+  }
+
+  /** The card is turned by hand: like the one in the Studio, or [isHeavy] while it is held near to be typed on. */
+  fun holdTurn(isHeavy: Boolean) {
     if (!isFormOpen) return
     turning?.cancel()
     isTurnHeld = true
+    isTurnHeavy = isHeavy
     heldFrom = sideUp
+    caughtAt = turn.y
   }
 
-  fun turnBy(degrees: Float) {
-    if (isTurnHeld && isFormOpen) spinTo(Offset(0f, (turn.y + degrees).coerceIn(heldFrom - 180f, heldFrom + 180f)))
+  /** Moved by this share of the card's width. */
+  fun turnBy(share: Float) {
+    if (!isTurnHeld || !isFormOpen) return
+    val next = turn.y + share * if (isTurnHeavy) TURN_REACH else CardFlip.DEGREES_PER_WIDTH
+    spinTo(Offset(0f, if (isTurnHeavy) next.coerceIn(heldFrom - 180f, heldFrom + 180f) else next))
   }
 
-  /** Let go at [speed], in degrees a second. Falls to the side it is nearer to or was flicked to. Gives whether that is the back. */
+  /** Let go at [speed], in widths of the card a second. Falls to the side it is nearer to or was flicked to. Gives whether that is the back. */
   fun letTurnGo(speed: Float): Boolean? {
     if (!isTurnHeld) return null
     isTurnHeld = false
     if (!isFormOpen) return null
-    sideUp = (((turn.y + speed * 0.16f) / 180f).roundToInt() * 180f).coerceIn(heldFrom - 180f, heldFrom + 180f)
-    settleTurn(speed)
+    if (isTurnHeavy) {
+      val degrees = speed * TURN_REACH
+      sideUp = (((turn.y + degrees * 0.16f) / 180f).roundToInt() * 180f).coerceIn(heldFrom - 180f, heldFrom + 180f)
+      settleTurn(degrees)
+    } else {
+      val degrees = (speed * CardFlip.DEGREES_PER_WIDTH).coerceIn(-CardFlip.MAX_DEGREES_PER_SEC, CardFlip.MAX_DEGREES_PER_SEC)
+      sideUp = CardFlip.restAfterDrag(caughtAt, (heldFrom / 180f).roundToInt(), turn.y - caughtAt, degrees) * 180f
+      settleTurn(degrees)
+    }
     return sideUp.mod(360f) == 180f
   }
 
   private fun settleTurn(thrownAt: Float?) {
     turning = scope.launch {
-      if (thrownAt != null) {
+      if (thrownAt != null && !isTurnHeavy) {
+        animate(turn.y, sideUp, thrownAt, CardNestMotion.cardFlipSpring()) { value, _ -> spinTo(Offset(0f, value)) }
+      } else if (thrownAt != null) {
         // As heavy as when it turns by itself, however hard it is thrown, and never past its side.
         val left = sideUp - turn.y
         val most = minOf(TURN_TOP_SPEED, abs(left) * sqrt(TURN_STIFFNESS))
@@ -1200,12 +1436,16 @@ private class AddCardMotion(
     const val BECKON_TUG_MS = 420
     const val BECKON_TIMES = 3
 
-    // How far the finger would move, in dp. Little enough for the card to slide back in.
+    // How far the finger would move, in dp. Little enough to be only a hint.
     val BECKON_TUGS = listOf(16f, 25f)
 
     /** As far as the pocket sinks, in its own heights, to be gone with its stretched edge. */
     const val AWAY = 1.2f
     const val TAP_PULL = 560f
+
+    // How far a finger would move for the hop, in dp.
+    const val HOP = 27f
+    const val HOP_MS = 150
     const val TICK_EVERY = 4f
     const val DUSK_BEFORE = 0.6f
     const val DUSK_IN_FORM = 0.3f

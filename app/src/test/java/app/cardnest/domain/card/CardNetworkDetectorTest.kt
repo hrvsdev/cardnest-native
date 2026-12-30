@@ -39,6 +39,26 @@ class CardNetworkDetectorTest {
   }
 
   @Test
+  fun readsRuPayAndUnionPayRangesToTheSixthDigit() {
+    for ((start, network) in listOf(
+      "652149" to CardNetwork.DISCOVER, "652150" to CardNetwork.RUPAY, "652700" to CardNetwork.RUPAY, "653149" to CardNetwork.RUPAY, "653150" to CardNetwork.DISCOVER,
+      "508500" to CardNetwork.RUPAY, "606985" to CardNetwork.RUPAY, "608500" to CardNetwork.RUPAY,
+      "810000" to CardNetwork.UNIONPAY, "817199" to CardNetwork.UNIONPAY, "817200" to CardNetwork.RUPAY, "820199" to CardNetwork.RUPAY,
+      "353011" to CardNetwork.JCB, "356600" to CardNetwork.JCB,
+    )) assertEquals(start, network, CardNetworkDetector.detect(start + "0000000000"))
+  }
+
+  @Test
+  fun tellsNoNetworkUntilTheDigitsDo() {
+    for ((typed, network) in listOf(
+      "4" to CardNetwork.VISA, "5" to CardNetwork.OTHER, "51" to CardNetwork.MASTERCARD, "22" to CardNetwork.OTHER, "2221" to CardNetwork.MASTERCARD, "37" to CardNetwork.AMEX,
+      "6" to CardNetwork.OTHER, "60" to CardNetwork.OTHER, "6011" to CardNetwork.DISCOVER, "607" to CardNetwork.RUPAY,
+      "65" to CardNetwork.OTHER, "650" to CardNetwork.DISCOVER, "6521" to CardNetwork.OTHER, "65215" to CardNetwork.RUPAY, "6522" to CardNetwork.RUPAY, "6531" to CardNetwork.OTHER,
+      "81" to CardNetwork.OTHER, "816" to CardNetwork.UNIONPAY, "8172" to CardNetwork.RUPAY,
+    )) assertEquals(typed, network, CardNetworkDetector.detect(typed))
+  }
+
+  @Test
   fun fallsBackToOtherForUnknownOrEmpty() {
     assertEquals(CardNetwork.OTHER, CardNetworkDetector.detect(""))
     assertEquals(CardNetwork.OTHER, CardNetworkDetector.detect("   "))

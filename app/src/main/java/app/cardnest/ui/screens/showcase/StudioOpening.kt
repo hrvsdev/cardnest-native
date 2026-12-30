@@ -52,8 +52,9 @@ internal object OpeningMath {
   fun seatTrayWidth(stripWidth: Float, slotWidth: Float, p: Float): Float = if (p >= SEAT_AT) slotWidth else mix(stripWidth, slotWidth * 0.94f, ramp(partedDeal.growFrom, SEAT_AT, p))
 
   // How far the thumbnail has faded into the dock. A trace stays, in the card's own colour, to show where the hero will land. It is whole again the moment the hero covers it.
-  fun thumbnailFade(motion: OpenMotion, p: Float): Float = when {
-    motion != OpenMotion.SEAT || p >= SEAT_AT -> 0f
+  // While its page [isHeld], carried away from under the hero, the two never lie on each other.
+  fun thumbnailFade(motion: OpenMotion, p: Float, isHeld: Boolean = false): Float = when {
+    motion != OpenMotion.SEAT || (p >= SEAT_AT && !isHeld) -> 0f
     else -> ramp(0f, 0.20f, p)
   }
 
@@ -70,13 +71,13 @@ internal object OpeningMath {
   }
 
   // A fading card stops casting a shadow, and takes over the hero's the moment that lies on it.
-  fun thumbnailShadow(p: Float): Float = if (p >= SEAT_AT) 1f else 1f - ramp(0f, 0.20f, p)
+  fun thumbnailShadow(p: Float, isHeld: Boolean = false): Float = if (p >= SEAT_AT && !isHeld) 1f else 1f - ramp(0f, 0.20f, p)
 
   fun seatHero(rest: HandoverPose, tray: HandoverPose, p: Float): HandoverPose = mix(rest, tray, ramp(0f, 1f, (p / SEAT_AT).coerceIn(0f, 1f).pow(1.45f)))
 
   // Over the dock the hero casts the same shadow as a grid card. It keeps it until it lands: faded out before that, the grid
   // card's own shadow appeared all at once.
-  fun heroDockShadow(motion: OpenMotion, p: Float): Float = if (motion == OpenMotion.COVER || p >= SEAT_AT) 0f else ramp(0.10f, 0.35f, p)
+  fun heroDockShadow(motion: OpenMotion, p: Float, isHeld: Boolean = false): Float = if (motion == OpenMotion.COVER || (p >= SEAT_AT && !isHeld)) 0f else ramp(0.10f, 0.35f, p)
 
   // How far the hero has given up its own tilt, thickness and drift to match a card lying in the grid.
   fun dockAmount(motion: OpenMotion, p: Float): Float = when (motion) {
@@ -85,14 +86,14 @@ internal object OpeningMath {
   }
 
   // Past the landing the grid card lies exactly under the hero, already printed, so the hero can go without anything changing.
-  fun heroAlpha(motion: OpenMotion, p: Float): Float = when (motion) {
+  fun heroAlpha(motion: OpenMotion, p: Float, isHeld: Boolean = false): Float = when (motion) {
     OpenMotion.COVER -> 1f - ramp(0.62f, 0.98f, p)
-    OpenMotion.SEAT -> 1f - ramp(SEAT_AT, 0.96f, p)
+    OpenMotion.SEAT -> if (isHeld) 1f else 1f - ramp(SEAT_AT, 0.96f, p)
   }
 
   // How much of the hero's print the selected grid card carries. It changes only while the card is out of sight.
-  fun thumbnailPrint(motion: OpenMotion, p: Float): Float = when (motion) {
+  fun thumbnailPrint(motion: OpenMotion, p: Float, isHeld: Boolean = false): Float = when (motion) {
     OpenMotion.COVER -> 0f
-    OpenMotion.SEAT -> if (p >= SEAT_AT) 1f else 0f
+    OpenMotion.SEAT -> if (p >= SEAT_AT && !isHeld) 1f else 0f
   }
 }

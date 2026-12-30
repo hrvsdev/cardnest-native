@@ -6,7 +6,7 @@ import kotlin.math.pow
 /**
  * How tightly the pocket holds its card. The card follows the finger from the first moment, always by less than the finger moves,
  * and by least where the pocket's edge pinches it shortly before it comes loose. The faster the pull, the more the finger slips
- * over it, so one quick flick is not enough. Left alone, the card stays where friction stops it.
+ * over it, so one quick flick is not enough. Let go before it is out, the card falls back in.
  *
  * Lengths in dp, times in seconds.
  *
@@ -36,8 +36,9 @@ internal class PocketGrip(private val depth: Float) {
   val rise get() = height + if (isLoose) 0f else 0.35f * lip
 
   /** False when nothing moves until it is touched again. */
-  val isBusy get() = isPulled || speed != 0f || load > 0.004f || lip !in -0.05f..0.05f || lipSpeed !in -1f..1f || (!isLoose && height > 0f && height < SEAT)
+  val isBusy get() = isPulled || speed != 0f || load > 0.004f || lip !in -0.05f..0.05f || lipSpeed !in -1f..1f || (!isLoose && height > 0f)
 
+  private var fallSpeed = 0f
   private var lipSpeed = 0f
   private var pulled = 0f
   private var fingerSpeed = 0f
@@ -77,8 +78,10 @@ internal class PocketGrip(private val depth: Float) {
         height += speed * seconds
       } else {
         speed = 0f
-        if (height < SEAT) height = (height - SLIDE_BACK * seconds).coerceAtLeast(0f)
+        fallSpeed = maxOf(fallSpeed, FALLS_FROM) + FALL * seconds
+        height = (height - fallSpeed * seconds).coerceAtLeast(0f)
       }
+      if (isPulled || height == 0f) fallSpeed = 0f
       // Let go with only its last edge inside, it slips out rather than stop a hair short.
       isLoose = height >= if (isPulled) depth else depth - LAST_EDGE
     } else {
@@ -102,13 +105,12 @@ internal class PocketGrip(private val depth: Float) {
   }
 
   companion object {
-    /** Less far out than this, the card slides back in. */
-    const val SEAT = 18f
     private const val LAST_EDGE = 3f
     private const val SLIPS_AT = 920f
     private const val FULL_EFFORT = 280f
     private const val BRAKING = 18f
-    private const val SLIDE_BACK = 140f
+    private const val FALLS_FROM = 40f
+    private const val FALL = 900f
     private const val MOST_LIP = 13f
     private const val LIP_STIFFNESS = 540f
     private const val LIP_STEPS = 4

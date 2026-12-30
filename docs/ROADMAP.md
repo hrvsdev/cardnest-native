@@ -33,7 +33,7 @@ Screens will use Navigation 3 (`androidx.navigation3`).
 
 ### Card Editor (Add & Edit)
 - Live card preview that auto-flips to the back when focusing CVV or PIN, with a handoff to Card Studio for appearance customization.
-- BIN auto-detection (manual network override supported), smart `MM/YY` input, non-blocking Luhn warning, auto-filled most-common cardholder name on Add, and discard confirmation when dirty.
+- Network told from the first six digits (no way to choose it by hand), smart `MM/YY` input, non-blocking Luhn warning, auto-filled most-common cardholder name on Add, and discard confirmation when dirty.
 
 ### Backup & Multi-Device Transfer (`.cardnest`)
 - Export: length-first passphrase (12+ chars, confirmation field, optional offline EFF wordlist generator) with both Quick Share (`FileProvider` temp cache cleaned up afterward) and SAF file save (`ACTION_CREATE_DOCUMENT`).

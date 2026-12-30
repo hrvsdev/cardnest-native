@@ -832,6 +832,35 @@ object CardPresets {
     return deriveAtmosphere(steady(spec.color0, base), steady(spec.color1, body), steady(spec.ambientColor, body), steady(spec.color3, body), isLight, spec.finish)
   }
 
+  /**
+   * The same room with a dock that parts from [behind] it. A dark room is about as dark as its dock, and on some cards they would meet, so there the
+   * dock goes a little darker, or lighter with its buttons where the room has no darkness left to give.
+   */
+  fun withDockApartFrom(room: CardAtmosphere, behind: Color): CardAtmosphere {
+    fun ratio(a: Color, b: Color): Float {
+      val first = relativeLuminance(a) + 0.05f
+      val second = relativeLuminance(b) + 0.05f
+      return maxOf(first, second) / minOf(first, second)
+    }
+    fun Color.at(lightness: Float): Color {
+      val tone = toOklch(this)
+      return Color(CardColorRecipe.oklchToPackedArgb(lightness, minOf(tone.c, CardColorRecipe.maxChromaInSrgb(lightness, tone.h)), tone.h))
+    }
+    if (room.isLight || ratio(room.dockSurface, behind) >= DOCK_CONTRAST) return room
+
+    val own = toOklch(room.dockSurface).l
+    val darker = generateSequence(own) { it - 0.005f }.takeWhile { it >= DARKEST_DOCK }.map { room.dockSurface.at(it) }
+      .firstOrNull { relativeLuminance(it) < relativeLuminance(behind) && ratio(it, behind) >= DOCK_CONTRAST }
+    val dock = darker ?: generateSequence(own) { it + 0.005f }.map { room.dockSurface.at(it) }
+      .first { relativeLuminance(it) > relativeLuminance(behind) && ratio(it, behind) >= DOCK_CONTRAST }
+    val raised = (toOklch(dock).l - own).coerceAtLeast(0f)
+    val tonal = room.tonalContainer.at(toOklch(room.tonalContainer).l + raised)
+    return room.copy(dockSurface = dock, dockStart = dock, dockEnd = dock, tonalContainer = tonal, tonalStart = tonal, tonalEnd = tonal, onTonalContainer = room.onTonalContainer.at((toOklch(room.onTonalContainer).l + raised).coerceAtMost(0.99f)))
+  }
+
+  private const val DOCK_CONTRAST = 1.32f
+  private const val DARKEST_DOCK = 0.19f
+
   private fun buildSpec(shader: CardShader, finish: CardFinish, colors: List<Long>, seed: Float, grain: Float): CardSurfaceSpec {
     val safeColors = if (colors.isEmpty()) listOf(0xFF0B0D14, 0xFF242B3A, 0xFF7B8AA6) else colors
     val c0 = Color(safeColors[0])

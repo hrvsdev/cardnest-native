@@ -11,6 +11,7 @@ import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -35,6 +36,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -55,8 +57,8 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -98,6 +100,7 @@ import androidx.compose.ui.graphics.Matrix
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.withTransform
@@ -247,6 +250,9 @@ fun CardShowcaseScreen(onLockNow: () -> Unit) {
   }
   val expandedPresetPagePos = remember { Animatable(activePresetFamilyIdx.toFloat()) }
   val presetStageBoundsHolder = remember { PresetStageBoundsHolder() }
+  val stageDensity = LocalDensity.current
+  val tabDeparture = remember(stageDensity) { TabDeparture(StudioTab.PRESETS, restHeight = { with(stageDensity) { activeTab.stageHeight.roundToPx() } }, reopen = { scope.launch { presetExpandProgress.animateTo(1f, TabDeparture.SPRING) } }) { presetExpandProgress.value } }
+  presetStageBoundsHolder.isHeld = { tabDeparture.isUnderway }
   val isPresetGestureActive = remember { mutableStateOf(false) }
   // The default threshold ends a 0..1 spring 1% early, which showed as a jump of several dp when the hero landed.
   val expandSpring = remember { spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 420f, visibilityThreshold = 0.0002f) }
@@ -297,6 +303,9 @@ fun CardShowcaseScreen(onLockNow: () -> Unit) {
 
   // Discrete threshold states (derivedStateOf) keep drag frames from recomposing CardShowcaseScreen root!
   val isCatalogOpening by remember { derivedStateOf { activeTab == StudioTab.PRESETS && presetExpandProgress.value > 0.02f } }
+  // They come out from under the card in their own time once it is nearly back, as the last of the way takes it no time at all.
+  val hasRoomForActions by remember { derivedStateOf { presetExpandProgress.value < 0.2f } }
+  val actionsShown = animateFloatAsState(if (hasRoomForActions) 1f else 0f, if (hasRoomForActions) tween(420, easing = LinearOutSlowInEasing) else tween(140), label = "actionsShown")
   val canShowNetworkTray by remember { derivedStateOf { activeTab != StudioTab.COLORS && presetExpandProgress.value < 0.08f } }
 
   LaunchedEffect(isCatalogOpening) {
@@ -308,9 +317,15 @@ fun CardShowcaseScreen(onLockNow: () -> Unit) {
     }
   }
 
-  // Leaving Presets closes an open gallery. Coming back mid-close finishes the close instead of stopping halfway.
+  // Leaving Presets carries an open gallery away. Coming back finds it closed, or opening again if it could still be seen.
   LaunchedEffect(activeTab) {
-    if (presetExpandProgress.value > 0f) presetExpandProgress.animateTo(0f, expandSpring)
+    if (activeTab == StudioTab.PRESETS && tabDeparture.isUnderway) return@LaunchedEffect
+    if (tabDeparture.isUnderway || (activeTab != StudioTab.PRESETS && presetExpandProgress.value > TabDeparture.LEAST)) {
+      finishPageGlide()
+      scope.launch { presetExpandProgress.animateTo(0f, TabDeparture.SPRING) }
+    } else if (presetExpandProgress.value > 0f) {
+      presetExpandProgress.animateTo(0f, expandSpring)
+    }
   }
 
   PresetGridBackHandler(isEnabled = { activeTab == StudioTab.PRESETS && presetExpandProgress.value > 0.05f }) { progressFlow ->
@@ -437,12 +452,12 @@ fun CardShowcaseScreen(onLockNow: () -> Unit) {
   // Followed while measuring only: read here, they rebuilt the whole screen on every frame of a tab change.
   val baseTabHeight = animateDpAsState(
     targetValue = activeTab.stageHeight,
-    animationSpec = CardNestMotion.layoutSpring(),
+    animationSpec = tabSpring(),
     label = "dockStageBaseHeight",
   )
   val dockTopContentPad = animateDpAsState(
     targetValue = if (activeTab == StudioTab.PRESETS) 25.dp else 14.dp,
-    animationSpec = CardNestMotion.layoutSpring(),
+    animationSpec = tabSpring(),
     label = "dockTopContentPad",
   )
   var modeBarHeightPx by remember { mutableIntStateOf(with(density) { 48.dp.roundToPx() }) }
@@ -564,8 +579,12 @@ fun CardShowcaseScreen(onLockNow: () -> Unit) {
             modifier = Modifier.graphicsLayer {
               val p = presetExpandProgress.value.coerceIn(0f, 1f)
               val r = launchReveal().coerceIn(0f, 1f)
-              alpha = (1f - (p / 0.25f).coerceIn(0f, 1f)) * (r * 1.35f).coerceIn(0f, 1f)
-              translationY = -16.dp.toPx() * p + 10.dp.toPx() * (1f - r)
+              val shown = actionsShown.value
+              alpha = shown * (1f - (p / 0.4f).coerceIn(0f, 1f)) * (r * 1.35f).coerceIn(0f, 1f)
+              translationY = -22.dp.toPx() * (1f - shown) + 10.dp.toPx() * (1f - r)
+              scaleX = 0.92f + 0.08f * shown
+              scaleY = scaleX
+              transformOrigin = TransformOrigin(0.5f, 0f)
             },
           ) {
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -642,6 +661,7 @@ fun CardShowcaseScreen(onLockNow: () -> Unit) {
           topContentPad = { dockTopContentPad.value },
           stageWidth = this@BoxWithConstraints.maxWidth - sideInsets,
           isAtRest = isAtRest,
+          tabDeparture = tabDeparture,
           expandedPresetStageHeight = expandedStageHeight,
           expandedPresetPagePos = expandedPresetPagePos,
           presetStageBoundsHolder = presetStageBoundsHolder,
@@ -782,13 +802,13 @@ fun CardShowcaseScreen(onLockNow: () -> Unit) {
                   scaleX = (pose.width / heroRestBoundsInRoot.width) * revealScale
                 }
                 scaleY = scaleX
-                alpha = OpeningMath.heroAlpha(openMotion, p) * (r * 1.3f).coerceIn(0f, 1f)
+                alpha = OpeningMath.heroAlpha(openMotion, p, tabDeparture.isUnderway) * (r * 1.3f).coerceIn(0f, 1f)
               }
             }
           },
       ) {
         PresetCardShadow(RoundedCornerShape(22.dp), { atmosphere.lightMix.value }, sizeFactor = 2f) {
-          OpeningMath.heroDockShadow(openMotion, presetExpandProgress.value.coerceIn(0f, 1f))
+          OpeningMath.heroDockShadow(openMotion, presetExpandProgress.value.coerceIn(0f, 1f), tabDeparture.isUnderway)
         }
 
         PaymentCard(
@@ -802,7 +822,7 @@ fun CardShowcaseScreen(onLockNow: () -> Unit) {
           liveColorsProvider = { liveDragColorsState.value },
           snapToken = snapToken,
           animateSurface = { !isPresetGestureActive.value && !isCatalogOpening && activeShader != CardShader.METALLIC },
-          isCoveredProvider = { presetExpandProgress.value >= 0.9995f },
+          isCoveredProvider = { presetExpandProgress.value >= 0.9995f && !tabDeparture.isUnderway },
           pxScaleProvider = {
             val p = presetExpandProgress.value.coerceIn(0f, 1f)
             (if (p > 0.0005f) heroPose(p) else null)?.let { it.width / heroRestBoundsInRoot.width } ?: 1f
@@ -875,7 +895,7 @@ internal class GridDrag {
 
 // On its own, so that switching it on mid-gesture does not rebuild the screen.
 @Composable
-private fun PresetGridBackHandler(isEnabled: () -> Boolean, onBack: suspend (Flow<BackEventCompat>) -> Unit) {
+internal fun PresetGridBackHandler(isEnabled: () -> Boolean, onBack: suspend (Flow<BackEventCompat>) -> Unit) {
   val enabled by remember { derivedStateOf { isEnabled() } }
   PredictiveBackHandler(enabled = enabled, onBack = onBack)
 }
@@ -960,7 +980,8 @@ private fun StudioTopBar(lookName: () -> LookName, networkLabel: String, isNetwo
   val networkLabelStyle = remember { TextStyle(fontFamily = CardFonts.appUi, fontWeight = CardFonts.UI_ACTIVE_WEIGHT, fontSize = 13.sp, letterSpacing = 0.015.em) }
   val networkPadding = PaddingValues(start = 16.dp, end = 12.dp, top = 10.dp, bottom = 10.dp)
 
-  Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+  // As high as its highest button, so nothing moves when that one goes.
+  Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp).heightIn(min = 48.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
     Row(Modifier.weight(1f), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
       FilledTonalIconButton(onLockNow, iconShapes, lockColors.size(44.dp), colors = iconButtonColors) {
         Icon(
@@ -1014,10 +1035,10 @@ private fun StudioTopBar(lookName: () -> LookName, networkLabel: String, isNetwo
 private class EditedLook(val presetId: String?, val shader: CardShader, val finish: CardFinish, val recipe: CardColorRecipe, val seed: Float, val grain: Float)
 
 // Each part changes on its own, so a new finish leaves the name, and the shader next to it, standing still.
-private data class LookName(val preset: String, val change: String, val shader: String, val finish: String)
+internal data class LookName(val preset: String, val change: String, val shader: String, val finish: String)
 
 @Composable
-private fun StudioTitle(lookName: () -> LookName, atmosphere: AnimatedAtmosphere, modifier: Modifier = Modifier) {
+internal fun StudioTitle(lookName: () -> LookName, atmosphere: AnimatedAtmosphere, modifier: Modifier = Modifier) {
   val name = nextFrame(lookName())
   val titleStyle = remember { TextStyle(fontFamily = CardFonts.appUi, fontWeight = FontWeight.SemiBold, fontSize = 19.sp, letterSpacing = 0.sp) }
   val subtitleStyle = remember { TextStyle(fontFamily = CardFonts.appUi, fontWeight = FontWeight.Normal, fontSize = 12.5.sp, letterSpacing = 0.005.em) }
@@ -1041,7 +1062,7 @@ private fun StudioTitle(lookName: () -> LookName, atmosphere: AnimatedAtmosphere
 
 /** Text that changes calmly: the old clears before the new comes in, so the two never overlap, and what follows glides over. */
 @Composable
-private fun SwapText(text: String, style: TextStyle, modifier: Modifier = Modifier, color: Color = Color.White) {
+internal fun SwapText(text: String, style: TextStyle, modifier: Modifier = Modifier, color: Color = Color.White) {
   AnimatedContent(text, modifier, transitionSpec = { swapTransition() }, contentAlignment = Alignment.CenterStart, label = "swapText") { shown ->
     Text(text = shown, color = color, style = style, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
   }
@@ -1243,9 +1264,70 @@ private fun HeroActionCluster(isMasked: Boolean, isFlipped: Boolean, shuffleRota
   }
 }
 
+/** Pulls the preset grid open or closed from the dock around it. Followed in the root, as the dock moves under the finger. */
+internal fun Modifier.presetGridDrag(progress: () -> Float, bounds: PresetStageBoundsHolder, topInRoot: () -> Float, onDelta: (Float) -> Unit, onEnd: (Float) -> Unit, onCancel: (Boolean) -> Unit, onGestureActive: (Boolean) -> Unit): Modifier = pointerInput(Unit) {
+  awaitEachGesture {
+    val down = awaitFirstDown(requireUnconsumed = false)
+    val expandedAtStart = progress() >= 0.5f
+    val isCaughtMoving = StackedDeckMath.isGridMoving(progress())
+    val startX = down.position.x
+    val startScreenY = topInRoot() + down.position.y
+    var prevScreenY = startScreenY
+    val velocityTracker = VelocityTracker()
+    velocityTracker.addPosition(down.uptimeMillis, Offset(down.position.x, startScreenY))
+    var verticalMorphMode = false
+    var completedCleanly = false
+
+    try {
+      while (true) {
+        val event = awaitPointerEvent()
+        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+        val curScreenY = topInRoot() + change.position.y
+        if (!change.pressed) {
+          if (!change.isConsumed) {
+            velocityTracker.addPosition(change.uptimeMillis, Offset(change.position.x, curScreenY))
+            completedCleanly = true
+          }
+          break
+        }
+        if (change.isConsumed) break
+
+        val dyScreen = curScreenY - prevScreenY
+        prevScreenY = curScreenY
+
+        if (!verticalMorphMode) {
+          val totalDx = abs(change.position.x - startX)
+          val dyFromStart = curScreenY - startScreenY
+          val validDirection = isCaughtMoving || if (expandedAtStart) dyFromStart > 0f else dyFromStart < 0f
+          if (validDirection && abs(dyFromStart) >= viewConfiguration.touchSlop && abs(dyFromStart) > totalDx * 1.15f) {
+            if (bounds.gestureOwner.value != null) break
+            bounds.gestureOwner.value = down
+            verticalMorphMode = true
+            onGestureActive(true)
+          } else if (totalDx >= viewConfiguration.touchSlop && totalDx > abs(dyFromStart)) {
+            break
+          }
+        }
+
+        if (verticalMorphMode) {
+          velocityTracker.addPosition(change.uptimeMillis, Offset(change.position.x, curScreenY))
+          onDelta(dyScreen)
+          change.consume()
+        }
+      }
+    } finally {
+      if (verticalMorphMode) {
+        bounds.gestureOwner.value = null
+        onGestureActive(false)
+        if (completedCleanly) onEnd(velocityTracker.calculateVelocity().y) else onCancel(expandedAtStart)
+      }
+    }
+  }
+}
+
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun StudioDock(demoCard: CardRecord, isMasked: Boolean, activeTab: StudioTab, activePresetId: String?, selectedCardSpec: CardSurfaceSpec, isPresetEdited: Boolean, presetExpandProgressProvider: () -> Float, baseTabHeight: () -> Dp, topContentPad: () -> Dp, stageWidth: Dp, isAtRest: () -> Boolean, expandedPresetStageHeight: Dp, expandedPresetPagePos: Animatable<Float, AnimationVector1D>, presetStageBoundsHolder: PresetStageBoundsHolder, openMotionProvider: () -> OpenMotion, activeShader: CardShader, activeFinish: CardFinish, activeRecipe: CardColorRecipe, activeSeed: Float, surfaceSpec: CardSurfaceSpec, tiltProvider: () -> Offset, colorHud: ColorHudState, atmosphere: AnimatedAtmosphere, haptics: CardNestHaptics, onModeBarHeightChange: (Int) -> Unit, onGestureActiveChange: (Boolean) -> Unit, onExpandDragDeltaPx: (Float) -> Unit, onExpandDragEndPx: (Float) -> Unit, onExpandDragCancel: (Boolean) -> Unit, onTogglePresetExpand: () -> Unit, onCollapsePresetExpand: () -> Unit, onSelectTab: (StudioTab) -> Unit, onSelectPreset: (CardPreset) -> Unit, onRestoreLook: () -> Unit, onResetPreset: () -> Unit, onSelectShader: (CardShader) -> Unit, onSelectFinish: (CardFinish) -> Unit, onLiveRecipeChange: (CardColorRecipe) -> Unit, onCommitRecipe: (CardColorRecipe, Boolean) -> Unit, onCancelGesture: () -> Unit) {
+private fun StudioDock(demoCard: CardRecord, isMasked: Boolean, activeTab: StudioTab, activePresetId: String?, selectedCardSpec: CardSurfaceSpec, isPresetEdited: Boolean, presetExpandProgressProvider: () -> Float, baseTabHeight: () -> Dp, topContentPad: () -> Dp, stageWidth: Dp, isAtRest: () -> Boolean, tabDeparture: TabDeparture<StudioTab>, expandedPresetStageHeight: Dp, expandedPresetPagePos: Animatable<Float, AnimationVector1D>, presetStageBoundsHolder: PresetStageBoundsHolder, openMotionProvider: () -> OpenMotion, activeShader: CardShader, activeFinish: CardFinish, activeRecipe: CardColorRecipe, activeSeed: Float, surfaceSpec: CardSurfaceSpec, tiltProvider: () -> Offset, colorHud: ColorHudState, atmosphere: AnimatedAtmosphere, haptics: CardNestHaptics, onModeBarHeightChange: (Int) -> Unit, onGestureActiveChange: (Boolean) -> Unit, onExpandDragDeltaPx: (Float) -> Unit, onExpandDragEndPx: (Float) -> Unit, onExpandDragCancel: (Boolean) -> Unit, onTogglePresetExpand: () -> Unit, onCollapsePresetExpand: () -> Unit, onSelectTab: (StudioTab) -> Unit, onSelectPreset: (CardPreset) -> Unit, onRestoreLook: () -> Unit, onResetPreset: () -> Unit, onSelectShader: (CardShader) -> Unit, onSelectFinish: (CardFinish) -> Unit, onLiveRecipeChange: (CardColorRecipe) -> Unit, onCommitRecipe: (CardColorRecipe, Boolean) -> Unit, onCancelGesture: () -> Unit) {
   val dockShape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)
 
   val viewConfig = LocalViewConfiguration.current
@@ -1276,65 +1358,7 @@ private fun StudioDock(demoCard: CardRecord, isMasked: Boolean, activeTab: Studi
 
   val dockTopInRootY = remember { mutableFloatStateOf(0f) }
   val dockChromeVerticalDragModifier = if (activeTab == StudioTab.PRESETS) {
-    Modifier.pointerInput(Unit) {
-      awaitEachGesture {
-        val down = awaitFirstDown(requireUnconsumed = false)
-        val expandedAtStart = presetExpandProgressProvider() >= 0.5f
-        val isCaughtMoving = StackedDeckMath.isGridMoving(presetExpandProgressProvider())
-        val startX = down.position.x
-        val startScreenY = dockTopInRootY.floatValue + down.position.y
-        var prevScreenY = startScreenY
-        val velocityTracker = VelocityTracker()
-        velocityTracker.addPosition(down.uptimeMillis, Offset(down.position.x, startScreenY))
-        var verticalMorphMode = false
-        var completedCleanly = false
-
-        try {
-          while (true) {
-            val event = awaitPointerEvent()
-            val change = event.changes.firstOrNull { it.id == down.id } ?: break
-            val curScreenY = dockTopInRootY.floatValue + change.position.y
-            if (!change.pressed) {
-              if (!change.isConsumed) {
-                velocityTracker.addPosition(change.uptimeMillis, Offset(change.position.x, curScreenY))
-                completedCleanly = true
-              }
-              break
-            }
-            if (change.isConsumed) break
-
-            val dyScreen = curScreenY - prevScreenY
-            prevScreenY = curScreenY
-
-            if (!verticalMorphMode) {
-              val totalDx = abs(change.position.x - startX)
-              val dyFromStart = curScreenY - startScreenY
-              val validDirection = isCaughtMoving || if (expandedAtStart) dyFromStart > 0f else dyFromStart < 0f
-              if (validDirection && abs(dyFromStart) >= viewConfig.touchSlop && abs(dyFromStart) > totalDx * 1.15f) {
-                if (presetStageBoundsHolder.gestureOwner.value != null) break
-                presetStageBoundsHolder.gestureOwner.value = down
-                verticalMorphMode = true
-                currentOnGestureActive(true)
-              } else if (totalDx >= viewConfig.touchSlop && totalDx > abs(dyFromStart)) {
-                break
-              }
-            }
-
-            if (verticalMorphMode) {
-              velocityTracker.addPosition(change.uptimeMillis, Offset(change.position.x, curScreenY))
-              currentOnExpandDelta(dyScreen)
-              change.consume()
-            }
-          }
-        } finally {
-          if (verticalMorphMode) {
-            presetStageBoundsHolder.gestureOwner.value = null
-            currentOnGestureActive(false)
-            if (completedCleanly) currentOnExpandEnd(velocityTracker.calculateVelocity().y) else currentOnExpandCancel(expandedAtStart)
-          }
-        }
-      }
-    }
+    Modifier.presetGridDrag(presetExpandProgressProvider, presetStageBoundsHolder, { dockTopInRootY.floatValue }, { currentOnExpandDelta(it) }, { currentOnExpandEnd(it) }, { currentOnExpandCancel(it) }, { currentOnGestureActive(it) })
   } else {
     Modifier
   }
@@ -1379,7 +1403,9 @@ private fun StudioDock(demoCard: CardRecord, isMasked: Boolean, activeTab: Studi
         },
       ) {
         Box(Modifier.fillMaxWidth().onSizeChanged { onModeBarHeightChange(it.height) }) {
-          StudioModeButtonGroup(
+          DockTabs(
+            tabs = StudioTab.entries,
+            labelOf = { it.label },
             activeTab = activeTab,
             atmosphere = atmosphere,
             onSelectTab = onSelectTab,
@@ -1391,11 +1417,8 @@ private fun StudioDock(demoCard: CardRecord, isMasked: Boolean, activeTab: Studi
         StudioTabStage(
           tabs = StudioTab.entries,
           activeTab = activeTab,
-          // Whenever the dock itself changes height, a sideways slide would fight it.
-          fadesOnly = { leaving, entering ->
-            leaving == StudioTab.COLORS || entering == StudioTab.COLORS || (leaving == StudioTab.PRESETS && presetExpandProgressProvider() > 0.05f)
-          },
           isAtRest = isAtRest,
+          departure = tabDeparture,
           modifier = dynamicStageHeightModifier,
         ) { tab, isActive ->
           when (tab) {
@@ -1406,7 +1429,7 @@ private fun StudioDock(demoCard: CardRecord, isMasked: Boolean, activeTab: Studi
               selectedPresetId = activePresetId,
               selectedSpec = selectedCardSpec,
               isEdited = isPresetEdited,
-              expandProgressProvider = presetExpandProgressProvider,
+              expandProgressProvider = { tabDeparture.pageOpenness },
               stageWidthDp = stageWidth.value.coerceAtLeast(320f),
               expandedStageHeightDp = expandedPresetStageHeight.value,
               expandedPagePos = expandedPresetPagePos,
@@ -1433,8 +1456,7 @@ private fun StudioDock(demoCard: CardRecord, isMasked: Boolean, activeTab: Studi
               Box(
                 Modifier
                   .fillMaxWidth()
-                  .height(160.dp)
-                  .graphicsLayer { alpha = 1f - (presetExpandProgressProvider() / 0.6f).coerceIn(0f, 1f) },
+                  .height(160.dp),
               ) {
                 ShaderVisualRail(
                   selectedShader = heldWhileHidden(isActive) { activeShader },
@@ -1453,8 +1475,7 @@ private fun StudioDock(demoCard: CardRecord, isMasked: Boolean, activeTab: Studi
               Box(
                 Modifier
                   .fillMaxWidth()
-                  .height(160.dp)
-                  .graphicsLayer { alpha = 1f - (presetExpandProgressProvider() / 0.6f).coerceIn(0f, 1f) },
+                  .height(160.dp),
               ) {
                 FinishTactileRuler(
                   selectedFinish = heldWhileHidden(isActive, catchUpDelayMs = 800L) { activeFinish },
@@ -1471,8 +1492,7 @@ private fun StudioDock(demoCard: CardRecord, isMasked: Boolean, activeTab: Studi
               Box(
                 Modifier
                   .fillMaxWidth()
-                  .height(304.dp)
-                  .graphicsLayer { alpha = 1f - (presetExpandProgressProvider() / 0.6f).coerceIn(0f, 1f) },
+                  .height(304.dp),
               ) {
                 MoodPadInstrument(
                   recipe = heldWhileHidden(isActive, catchUpDelayMs = 950L) { activeRecipe },
@@ -1582,8 +1602,7 @@ private fun StudioDock(demoCard: CardRecord, isMasked: Boolean, activeTab: Studi
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun StudioModeButtonGroup(activeTab: StudioTab, atmosphere: AnimatedAtmosphere, onSelectTab: (StudioTab) -> Unit) {
-  val tabs = StudioTab.entries
+internal fun <T> DockTabs(tabs: List<T>, labelOf: (T) -> String, activeTab: T, atmosphere: AnimatedAtmosphere, onSelectTab: (T) -> Unit) {
   val interactions = remember { List(tabs.size) { MutableInteractionSource() } }
   val leadingShapes = ButtonGroupDefaults.connectedLeadingButtonShapes()
   val middleShapes = ButtonGroupDefaults.connectedMiddleButtonShapes()
@@ -1609,7 +1628,7 @@ private fun StudioModeButtonGroup(activeTab: StudioTab, atmosphere: AnimatedAtmo
         buttonGroupContent = {
           ToggleButton(activeTab == tab, { if (it) onSelectTab(tab) }, Modifier.weight(1f).animateWidth(interactions[index]), shapes = shapes, colors = toggleColors, contentPadding = tabPadding, interactionSource = interactions[index]) {
             Text(
-              text = tab.label,
+              text = labelOf(tab),
               fontFamily = CardFonts.appUi,
               fontWeight = if (activeTab == tab) CardFonts.UI_ACTIVE_WEIGHT else FontWeight.Medium,
               fontSize = 13.sp,
@@ -1621,7 +1640,7 @@ private fun StudioModeButtonGroup(activeTab: StudioTab, atmosphere: AnimatedAtmo
         },
         menuContent = { state ->
           DropdownMenuItem(
-            text = { Text(tab.label) },
+            text = { Text(labelOf(tab)) },
             onClick = {
               onSelectTab(tab)
               state.dismiss()
@@ -2101,7 +2120,7 @@ internal tailrec fun Context.findActivity(): Activity? = when (this) {
   else -> null
 }
 
-private fun CardShader.label(): String = when (this) {
+internal fun CardShader.label(): String = when (this) {
   CardShader.MESH -> "Mesh"
   CardShader.HORIZON -> "Horizon"
   CardShader.ORBS -> "Orbs"
@@ -2109,7 +2128,7 @@ private fun CardShader.label(): String = when (this) {
   CardShader.METALLIC -> "Metallic"
 }
 
-private fun CardFinish.label(): String = when (this) {
+internal fun CardFinish.label(): String = when (this) {
   CardFinish.ANODIZED_GRAIN -> "Anodized"
   CardFinish.SATIN_MATTE -> "Satin Matte"
   CardFinish.BRUSHED_METAL -> "Brushed"

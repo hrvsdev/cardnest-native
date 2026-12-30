@@ -41,7 +41,9 @@ private const val SHEEN_ASIDE = 0.5f
  * A card for the pocket: a real one in material, edge and light, but with its faces left to [front] and [back]. It leans with the
  * phone, less so as [liveAmount] goes to 0. [turn] turns it further, in degrees: x leans it back and y spins it around. [overlay]
  * lies on the front without becoming part of its material. [near] is how far it is held closer to be typed on, which moves the light
- * out of the way. While [isTurnedOutside], whoever shows the card also turns it, and here [turn] only moves the light.
+ * out of the way. While [isTurnedOutside], whoever shows the card also turns it, and here [turn] only moves the light. As [dock] goes to 1 it lies in
+ * the grid of presets like any card there: still, and lit by [dockTilt]. [lying] is how much it lies over something with either side up, and so
+ * casts its shadow with the back up too.
  */
 @Composable
 internal fun PocketCard(
@@ -51,7 +53,13 @@ internal fun PocketCard(
   turn: () -> Offset,
   modifier: Modifier = Modifier,
   near: () -> Float = { 0f },
+  lying: () -> Float = { 0f },
   isTurnedOutside: () -> Boolean = { false },
+  snapToken: Int = 0,
+  dock: () -> Float = { 0f },
+  dockTilt: () -> Offset = { Offset.Zero },
+  pxScale: () -> Float = { 1f },
+  isCovered: () -> Boolean = { false },
   overlay: @Composable BoxScope.() -> Unit,
   back: @Composable BoxScope.() -> Unit,
   front: @Composable BoxScope.() -> Unit,
@@ -59,11 +67,12 @@ internal fun PocketCard(
   val phoneTilt = rememberTiltOffset()
   val density = LocalDensity.current
   val thickness = with(density) { CARD_SLAB_THICKNESS.toPx() }
-  val shaderState = rememberCardShaderState(spec = spec, animateTime = { liveAmount() > 0f }, morphTransitions = false)
+  val shaderState = rememberCardShaderState(spec = spec, animateTime = { liveAmount() > 0f && dock() == 0f }, snapToken = snapToken)
   val spin = { Math.toRadians(turn().y.toDouble()).toFloat() }
-  val lean = { liveAmount().let { if (it > 0f) phoneTilt.value * it else Offset.Zero } }
+  val lean = { (liveAmount() * (1f - dock())).let { if (it > 0f) phoneTilt.value * it else Offset.Zero } }
+  val drift = { liveAmount() * (1f - dock()) }
   // The light runs across the card as it spins.
-  val tilt = { lean() + Offset(sin(spin()) * 0.42f + SHEEN_ASIDE * near(), 0f) }
+  val tilt = { lean() + Offset(sin(spin()) * 0.42f + SHEEN_ASIDE * near(), 0f) + dockTilt() * dock() }
   val pose = {
     val turned = if (isTurnedOutside()) Offset.Zero else turn()
     val leant = lean() * abs(cos(spin()))
@@ -84,8 +93,7 @@ internal fun PocketCard(
     Box(Modifier.matchParentSize().graphicsLayer {
       // Lost as the card turns in the air, and back once it lies flat again.
       val facing = if (isTurnedOutside()) 1f else cos(spin())
-      // Held near, the back lies as flat as the front.
-      val flat = if (facing < 0f) -facing * near() else facing
+      val flat = if (facing < 0f) -facing * lying() else facing
       alpha = flat * flat * flat
       // Fading it as a finished picture would cut off all that lies outside the card.
       compositingStrategy = CompositingStrategy.ModulateAlpha
@@ -110,11 +118,11 @@ internal fun PocketCard(
       },
     ) {
       Box(side(isBack = false)) {
-        Box(Modifier.fillMaxSize().cardUnifiedFaceSurface(shaderState, tilt, cornerRadius = CARD_CORNER_RADIUS, isVisibleProvider = { !isShowingBack }, driftAmountProvider = liveAmount), content = front)
+        Box(Modifier.fillMaxSize().cardUnifiedFaceSurface(shaderState, tilt, cornerRadius = CARD_CORNER_RADIUS, isVisibleProvider = { !isShowingBack && !isCovered() }, pxScaleProvider = pxScale, driftAmountProvider = drift), content = front)
         overlay()
       }
       Box(side(isBack = true)) {
-        Box(Modifier.fillMaxSize().cardUnifiedFaceSurface(shaderState, tilt, showStripe = true, cornerRadius = CARD_CORNER_RADIUS, isVisibleProvider = { isShowingBack }, driftAmountProvider = liveAmount), content = back)
+        Box(Modifier.fillMaxSize().cardUnifiedFaceSurface(shaderState, tilt, showStripe = true, cornerRadius = CARD_CORNER_RADIUS, isVisibleProvider = { isShowingBack && !isCovered() }, pxScaleProvider = pxScale, driftAmountProvider = drift), content = back)
       }
     }
     CardRimLightLayer(CARD_CORNER_RADIUS, CARD_SLAB_THICKNESS, isShowingBack = { isShowingBack }, finish = spec.finish, poseProvider = pose)

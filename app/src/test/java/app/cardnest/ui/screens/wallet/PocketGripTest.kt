@@ -10,19 +10,15 @@ class PocketGripTest {
   private val heights = mutableListOf<Float>()
 
   @Test
-  fun `one flick leaves the card partway out and a few take it out`() {
+  fun `one flick is not enough and the card falls back in`() {
     for ((distance, seconds) in listOf(95f to 0.085f, 135f to 0.085f, 170f to 0.095f)) {
       val grip = PocketGrip(DEPTH)
       grip.swipe(distance, seconds)
-      grip.rest(0.6f)
+      assertTrue(grip.height > 0f)
+      grip.rest(0.9f)
       assertFalse(grip.isLoose)
-      assertTrue("$distance dp stopped at ${grip.height}", grip.height in PocketGrip.SEAT..0.8f * DEPTH)
+      assertEquals(0f, grip.height, 0f)
       assertFalse(grip.isBusy)
-      repeat(2) {
-        grip.swipe(distance, seconds)
-        grip.rest(0.6f)
-      }
-      assertTrue("$distance dp stopped at ${grip.height}", grip.isLoose)
     }
   }
 
@@ -40,7 +36,7 @@ class PocketGripTest {
   }
 
   @Test
-  fun `let go almost out it waits in the pocket`() {
+  fun `let go almost out it still falls back in`() {
     grip.grab()
     while (grip.progress < 0.9f) {
       grip.pull(1f)
@@ -50,7 +46,7 @@ class PocketGripTest {
     grip.letGo()
     grip.rest(1f)
     assertFalse(grip.isLoose)
-    assertTrue(grip.progress >= 0.9f)
+    assertEquals(0f, grip.height, 0f)
   }
 
   @Test
@@ -63,12 +59,29 @@ class PocketGripTest {
 
   @Test
   fun `the card can be pushed back in`() {
-    grip.swipe(70f, 0.5f)
-    grip.rest(0.4f)
-    assertTrue(grip.height > PocketGrip.SEAT)
-    grip.swipe(-90f, 0.5f)
-    grip.rest(0.4f)
-    assertEquals(0f, grip.height, 0f)
+    grip.grab()
+    repeat(60) {
+      grip.pull(1f)
+      grip.step(FRAME)
+    }
+    val from = grip.height
+    repeat(60) {
+      grip.pull(-0.4f)
+      grip.step(FRAME)
+    }
+    assertTrue(grip.height in 1f..from - 1f)
+  }
+
+  @Test
+  fun `it can be caught while it falls`() {
+    grip.swipe(110f, 0.5f)
+    val from = grip.height
+    grip.rest(0.15f)
+    assertTrue(grip.height in 1f..from - 1f)
+    grip.grab()
+    val caught = grip.height
+    repeat(10) { grip.step(FRAME) }
+    assertEquals(caught, grip.height, 0f)
   }
 
   private fun PocketGrip.swipe(distance: Float, seconds: Float) {

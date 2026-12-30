@@ -128,6 +128,7 @@ import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.exp
 import kotlin.math.floor
+import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sign
 import kotlinx.coroutines.CoroutineScope
@@ -143,6 +144,9 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+
+private val DECK_FADE = 46.dp
+private val DECK_FADE_STOPS = List(13) { 1f - (1f - it / 12f).pow(1.6f) }
 
 internal data class FamilySpan(
   val collection: PresetCollection,
@@ -241,6 +245,9 @@ internal class PresetStageBoundsHolder {
 
   var hasBounds: Boolean = false
 
+  /** Kept as they are while the page is carried away, as the card is lifted from where it lay. */
+  var isHeld: () -> Boolean = { false }
+
   // Whether the strip or its folding is still moving on its own.
   var isGliding: () -> Boolean = { false }
 
@@ -264,9 +271,9 @@ internal class PresetStageBoundsHolder {
 
   // The selected thumbnail's own path, where it differs from its neighbours'.
   fun thumbnailPose(motion: OpenMotion, open: GalleryCardPose, compact: StackedCardPose, geometry: ExpandedGridGeometry, localIdx: Int, density: Float, dirSign: Float, p: Float, pagesAway: Float = 0f): GalleryCardPose {
-    if (motion == OpenMotion.COVER || !hasBounds || p <= 0.0005f || p >= 0.9995f) return open
-    val fade = OpeningMath.thumbnailFade(motion, p)
-    val shadow = OpeningMath.thumbnailShadow(p)
+    if (motion == OpenMotion.COVER || !hasBounds || p <= 0.0005f || (p >= 0.9995f && !isHeld())) return open
+    val fade = OpeningMath.thumbnailFade(motion, p, isHeld())
+    val shadow = OpeningMath.thumbnailShadow(p, isHeld())
     val slot = slotPose(geometry, localIdx, density, dirSign, pagesAway)
     val strip = HandoverPose(
       centerX = centerX + compact.xDp * density * dirSign,
@@ -922,9 +929,13 @@ internal object StackedDeckMath {
   }
 }
 
+/** What is printed on the chosen card in the grid while the card is still being written, blanks and all. Drawn anew whenever [of] changes. */
+internal class DraftPrint(val of: Any, val face: @Composable () -> Unit)
+
 @Composable
 internal fun PresetStudioStage(
   demoCard: CardRecord,
+  draftFace: DraftPrint? = null,
   isMasked: Boolean,
   isActive: Boolean,
   selectedPresetId: String?,
@@ -1312,7 +1323,7 @@ internal fun PresetStudioStage(
   }
 
   LaunchedEffect(Unit) {
-    snapshotFlow { expandProgressProvider() < 0.9995f && overviewProgress.value > 0f }.collect { isClosing ->
+    snapshotFlow { (expandProgressProvider() < 0.9995f || stageBoundsHolder.isHeld()) && overviewProgress.value > 0f }.collect { isClosing ->
       if (isClosing) {
         overviewJob.value?.cancel()
         overviewTarget.value = null
@@ -1368,7 +1379,8 @@ internal fun PresetStudioStage(
 
   fun edgePull(lastIdx: Int, fingerPx: Float, contentPx: Float, reachDp: Float) =
     EdgePull(lastIdx.toFloat(), fingerPx, contentPx, reachDp * density.density, tickPx = 6f * density.density, onEdge = haptics::rowEnd)
-  val deckFadePx = with(density) { 18.dp.toPx() }
+  // As wide as the piece of the last card in view, or it dissolves in a band. Begins softly and is only gone right at the edge, or the strip seems to end before the screen does.
+  val deckFadePx = with(density) { DECK_FADE.toPx() }
   val railFadePx = with(density) { 40.dp.toPx() }
 
   val lightTickColors = remember(presets, familyStartSet) { presetTickColors(presets, familyStartSet, useDarkInk = true) }
@@ -2276,7 +2288,7 @@ internal fun PresetStudioStage(
         }
       }
 
-    val printMask = rememberPrintMask(demoCard, isMasked, isActive, gridGeometry, heroRefWidthDp.dp, expandProgressProvider)
+    val printMask = rememberPrintMask(demoCard, draftFace, isMasked, isActive, gridGeometry, heroRefWidthDp.dp, expandProgressProvider)
     val currentPrintMask by rememberUpdatedState(printMask)
     val areNamesShown by remember { derivedStateOf { expandProgressProvider() > 0.98f && overviewProgress.value < 0.02f } }
 
@@ -2356,7 +2368,7 @@ internal fun PresetStudioStage(
         openingPrint = { i ->
           val p = expandProgressProvider()
           val motion = openMotionProvider()
-          if (motion == OpenMotion.COVER || i != currentSelectedIdx || p <= 0.0005f || p >= 0.9995f) null else OpeningMath.thumbnailPrint(motion, p)
+          if (motion == OpenMotion.COVER || i != currentSelectedIdx || p <= 0.0005f || (p >= 0.9995f && !stageBoundsHolder.isHeld())) null else OpeningMath.thumbnailPrint(motion, p, stageBoundsHolder.isHeld())
         },
         deckName = { i ->
           familyFrontsRev.intValue
@@ -2417,19 +2429,10 @@ internal fun PresetStudioStage(
         drawContent()
         val fadeStrength = deckFadeStrength()
         if (fadeStrength > 0.01f && size.width > deckFadePx * 2f) {
-          val edgeColor = Color.Black.copy(alpha = 1f - fadeStrength)
-          drawRect(
-            brush = Brush.horizontalGradient(listOf(edgeColor, Color.Black), startX = 0f, endX = deckFadePx),
-            topLeft = Offset.Zero,
-            size = Size(deckFadePx, size.height),
-            blendMode = BlendMode.DstIn,
-          )
-          drawRect(
-            brush = Brush.horizontalGradient(listOf(Color.Black, edgeColor), startX = size.width - deckFadePx, endX = size.width),
-            topLeft = Offset(size.width - deckFadePx, 0f),
-            size = Size(deckFadePx, size.height),
-            blendMode = BlendMode.DstIn,
-          )
+          val stops = DECK_FADE_STOPS.map { Color.Black.copy(alpha = 1f - fadeStrength * (1f - it)) }
+          val strip = Size(deckFadePx, size.height)
+          drawRect(Brush.horizontalGradient(stops, startX = 0f, endX = deckFadePx), Offset.Zero, strip, blendMode = BlendMode.DstIn)
+          drawRect(Brush.horizontalGradient(stops.asReversed(), startX = size.width - deckFadePx, endX = size.width), Offset(size.width - deckFadePx, 0f), strip, blendMode = BlendMode.DstIn)
         }
       }
 
@@ -2460,6 +2463,7 @@ internal fun PresetStudioStage(
         Modifier
           .weight(1f)
           .onGloballyPositioned { coords ->
+            if (stageBoundsHolder.isHeld()) return@onGloballyPositioned
             val bounds = coords.boundsInRoot()
             stageBoundsHolder.centerX = bounds.center.x
             stageBoundsHolder.bottomY = bounds.bottom
@@ -3059,12 +3063,12 @@ private val PRESET_NAME_STYLE = TextStyle(
 // What the selected card has printed on it. Every preset prints the same card, so it is drawn once, at rest, and then only
 // engraved. Building it from text on each selection took half a frame. Kept in memory only, never written anywhere.
 @Composable
-private fun rememberPrintMask(card: CardRecord, isMasked: Boolean, isActive: Boolean, geometry: ExpandedGridGeometry, faceReferenceWidth: Dp, expandProgress: () -> Float): EngravingMask? {
+private fun rememberPrintMask(card: CardRecord, draft: DraftPrint?, isMasked: Boolean, isActive: Boolean, geometry: ExpandedGridGeometry, faceReferenceWidth: Dp, expandProgress: () -> Float): EngravingMask? {
   val density = LocalDensity.current
   val layoutDirection = LocalLayoutDirection.current
   val layer = rememberGraphicsLayer()
   // Forgotten the moment anything printed changes, so digits that were just hidden can never show from an old copy.
-  val inputs = listOf(card.number, card.network, isMasked, geometry, density, layoutDirection)
+  val inputs = listOf(card, draft?.of, isMasked, geometry, density, layoutDirection)
   var mask by remember(inputs) { mutableStateOf<EngravingMask?>(null) }
   var isDrawing by remember(inputs) { mutableStateOf(false) }
   val drawn = remember(inputs) { Channel<Unit>(Channel.CONFLATED) }
@@ -3076,6 +3080,8 @@ private fun rememberPrintMask(card: CardRecord, isMasked: Boolean, isActive: Boo
     isDrawing = true
     try {
       drawn.receive()
+      // What is written there finds its places in the first frames.
+      if (draft != null) repeat(3) { withFrameNanos {} }
       val inset = with(density) { minOf(PRINT_MASK_INSET, FACE_MARGIN * (geometry.cardWidthDp.dp / faceReferenceWidth) * 0.5f).roundToPx() }
       mask = EngravingMask(layer.toImageBitmap().asAndroidBitmap(), Offset.Zero, inset.toFloat())
     } finally {
@@ -3098,7 +3104,7 @@ private fun rememberPrintMask(card: CardRecord, isMasked: Boolean, isActive: Boo
           drawn.trySend(Unit)
         },
     ) {
-      key(isMasked, card.number) { CardFrontFaceThumbnail(card = card, isMasked = isMasked, referenceWidth = faceReferenceWidth) }
+      key(isMasked, card, draft?.of) { CardFrontFaceThumbnail(card = card, isMasked = isMasked, referenceWidth = faceReferenceWidth, draft?.face) }
     }
   }
   return mask

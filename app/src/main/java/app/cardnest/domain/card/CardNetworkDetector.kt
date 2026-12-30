@@ -1,72 +1,58 @@
 package app.cardnest.domain.card
 
 import app.cardnest.domain.model.CardNetwork
+import app.cardnest.domain.model.CardNetwork.AMEX
+import app.cardnest.domain.model.CardNetwork.DINERS
+import app.cardnest.domain.model.CardNetwork.DISCOVER
+import app.cardnest.domain.model.CardNetwork.JCB
+import app.cardnest.domain.model.CardNetwork.MASTERCARD
+import app.cardnest.domain.model.CardNetwork.RUPAY
+import app.cardnest.domain.model.CardNetwork.UNIONPAY
+import app.cardnest.domain.model.CardNetwork.VISA
 
+/**
+ * Tells the network from the first six digits, by which numbers are given out. Discover, Diners, JCB and UnionPay are from the range summary Discover
+ * publishes (2026), RuPay from the ranges credited to NPCI. As long as the digits typed so far could still be of more than one network there is none.
+ */
 object CardNetworkDetector {
+  private const val DIGITS = 6
+
+  private class Range(val network: CardNetwork, val first: Int, val last: Int)
+
+  // The first that matches counts, so what lies within another range comes before it.
+  private val RANGES = listOf(
+    Range(VISA, 400000, 499999),
+    Range(MASTERCARD, 510000, 559999),
+    Range(MASTERCARD, 222100, 272099),
+    Range(AMEX, 340000, 349999),
+    Range(AMEX, 370000, 379999),
+    Range(RUPAY, 652150, 653149),
+    Range(RUPAY, 508000, 508999),
+    Range(RUPAY, 817200, 829999),
+    Range(DISCOVER, 601100, 601199),
+    Range(DISCOVER, 644000, 659999),
+    // Not only those of RuPay's own list: nobody else shown here has any of them.
+    Range(RUPAY, 600000, 609999),
+    Range(UNIONPAY, 620000, 629999),
+    Range(UNIONPAY, 810000, 817199),
+    // Also RuPay's cards with JCB, which are both.
+    Range(JCB, 352800, 358999),
+    Range(DINERS, 300000, 305999),
+    Range(DINERS, 309500, 309599),
+    Range(DINERS, 360000, 369999),
+    Range(DINERS, 380000, 399999),
+  )
+
   fun detect(rawNumber: String): CardNetwork {
-    val digits = rawNumber.filter(Char::isDigit)
-
-    return when {
-      digits.isEmpty() -> CardNetwork.OTHER
-      digits.startsWith("4") -> CardNetwork.VISA
-      digits.startsWith("34") || digits.startsWith("37") -> CardNetwork.AMEX
-      isJcb(digits) -> CardNetwork.JCB
-      isDiners(digits) -> CardNetwork.DINERS
-      isMastercard(digits) -> CardNetwork.MASTERCARD
-      isSpecificRuPay(digits) -> CardNetwork.RUPAY
-      digits.startsWith("62") -> CardNetwork.UNIONPAY
-      isDiscover(digits) -> CardNetwork.DISCOVER
-      digits.startsWith("60") -> CardNetwork.RUPAY
-      else -> CardNetwork.OTHER
-    }
+    val digits = rawNumber.filter(Char::isDigit).take(DIGITS)
+    if (digits.isEmpty()) return CardNetwork.OTHER
+    val first = digits.padEnd(DIGITS, '0').toInt()
+    val last = digits.padEnd(DIGITS, '9').toInt()
+    val lowest = networkOf(first)
+    // It can only change where a range begins or ends.
+    val isSure = RANGES.none { (it.first in first + 1..last && networkOf(it.first) != lowest) || (it.last in first until last && networkOf(it.last + 1) != lowest) }
+    return if (isSure) lowest else CardNetwork.OTHER
   }
 
-  private fun isJcb(digits: String): Boolean {
-    val prefix4 = if (digits.length >= 4) digits.take(4).toIntOrNull() else null
-    return prefix4 != null && prefix4 in 3528..3589
-  }
-
-  private fun isMastercard(digits: String): Boolean {
-    val prefix2 = digits.take(2).toIntOrNull()
-    val prefix4 = if (digits.length >= 4) digits.take(4).toIntOrNull() else null
-
-    return when {
-      prefix2 != null && prefix2 in 51..55 -> true
-      prefix4 != null && prefix4 in 2221..2720 -> true
-      else -> false
-    }
-  }
-
-  private fun isDiners(digits: String): Boolean {
-    val prefix3 = if (digits.length >= 3) digits.take(3).toIntOrNull() else null
-
-    return when {
-      digits.startsWith("36") || digits.startsWith("38") || digits.startsWith("39") -> true
-      prefix3 != null && prefix3 in 300..305 -> true
-      else -> false
-    }
-  }
-
-  private fun isSpecificRuPay(digits: String): Boolean {
-    val prefix4 = if (digits.length >= 4) digits.take(4).toIntOrNull() else null
-
-    return when {
-      digits.startsWith("81") || digits.startsWith("82") || digits.startsWith("508") -> true
-      digits.startsWith("6521") || digits.startsWith("6522") -> true
-      prefix4 != null && prefix4 in 6528..6530 -> true
-      digits.startsWith("607") || digits.startsWith("608") -> true
-      prefix4 != null && prefix4 in 6061..6069 -> true
-      else -> false
-    }
-  }
-
-  private fun isDiscover(digits: String): Boolean {
-    val prefix3 = if (digits.length >= 3) digits.take(3).toIntOrNull() else null
-
-    return when {
-      digits.startsWith("6011") || digits.startsWith("65") -> true
-      prefix3 != null && prefix3 in 644..649 -> true
-      else -> false
-    }
-  }
+  private fun networkOf(start: Int) = RANGES.firstOrNull { start in it.first..it.last }?.network ?: CardNetwork.OTHER
 }
