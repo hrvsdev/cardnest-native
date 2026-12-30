@@ -21,8 +21,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
@@ -59,7 +57,6 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDataType
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -75,7 +72,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
-import app.cardnest.domain.model.CardType
 import app.cardnest.ui.motion.CardNestHaptics
 import app.cardnest.ui.motion.CardNestMotion
 import app.cardnest.ui.screens.showcase.AnimatedAtmosphere
@@ -98,21 +94,23 @@ internal val DETAILS_HEIGHT = ROW * 3 + NOTES_HEIGHT
 
 // The same in every row, whether there is something in it or not: as much air above the label as below the value, and enough between them to be two things.
 private val LABEL_TOP = 13.dp
-private val VALUE_TOP = 36.dp
+internal val VALUE_TOP = 36.dp
 private val NOTES_BOTTOM = 7.dp
 
 // The room's ink colors the text, so here there is only how strong it is.
-private val INK = Color.White
+internal val INK = Color.White
 internal const val QUIET = 0.7f
-private const val DULL = 0.5f
+
+// An example of what goes there must never look like something that is there. It is the label that has to be read.
+internal const val EXAMPLE = 0.54f
 private const val LINE_STRENGTH = 0.11f
 
 private val LABEL = TextStyle(fontFamily = CardFonts.appUi, fontWeight = FontWeight.Medium, fontSize = 11.5.sp, lineHeight = 16.sp)
 
 // What is printed on the card is set in its type, as light as it is there.
-private val PRINT = TextStyle(fontFamily = CardFonts.cardFace, fontWeight = FontWeight.Normal, fontSize = 15.sp, lineHeight = 22.sp, fontFeatureSettings = CardFonts.TABULAR_FEATURES)
-private val BLANK_PRINT = PRINT.copy(fontWeight = FontWeight.Light)
-private val CHOSEN_PRINT = PRINT.copy(fontWeight = FontWeight.SemiBold)
+internal val PRINT = TextStyle(fontFamily = CardFonts.cardFace, fontWeight = FontWeight.Normal, fontSize = 15.sp, lineHeight = 22.sp, fontFeatureSettings = CardFonts.TABULAR_FEATURES)
+internal val BLANK_PRINT = PRINT.copy(fontWeight = FontWeight.Light)
+internal val BOLD_PRINT = PRINT.copy(fontWeight = FontWeight.Medium)
 private val DOTS = TextStyle(fontFamily = CardFonts.appUi, fontWeight = FontWeight.Normal, fontSize = 15.5.sp, lineHeight = 22.sp, letterSpacing = 0.08.em)
 private const val NOTES_BLANK = "Fees, offers, lounge visits"
 
@@ -127,14 +125,14 @@ private val ROWS_FADE = 28.dp
 private const val PRESSED_SCALE = 0.955f
 private const val PRESSED_STRENGTH = 0.6f
 
-// Three columns: the codes begin where the last of the three types does.
+// The codes have a third of the row.
 private const val WIDE = 2f
 private const val NARROW = 1f
 
 /**
  * What else there is to know about a card, printed on the dock itself between thin lines: always the label above and the value below it, all beginning in
- * one of three columns. What is missing is shown quietly in its place. What has a place on the card is written there, after a tap on it here. Nothing is
- * hidden, as it is still being checked.
+ * one of two columns, but for the types to choose from. What is missing is shown quietly in its place. What has a place on the card is written there,
+ * after a tap on it here. Nothing is hidden, as it is still being checked.
  *
  * Only the notes are written right here. As [notesOnly] goes to 1 the rest rides up out of the dock, until their label is at its top. It stays there, and
  * the note scrolls below it once it is higher than [room] at rest, or [notesRoom] above the keyboard. The page itself scrolls only if the text is so large
@@ -181,15 +179,19 @@ internal fun CardDetails(
     modifier = (if (isCrowded) Modifier.softEdges(page).verticalScroll(page) else Modifier).padding(top = top, bottom = topPad - top).padding(horizontal = INSET),
     content = {
       Column(Modifier.ridingUp(notesOnly, under = top, lost) { if (isCrowded) page.value else 0 }) {
-        Row(Modifier.fillMaxWidth().height(ROW * textScale).lineBelow(atmosphere).roomInk { atmosphere.onStage.value }) {
+        val row = Modifier.fillMaxWidth().height(ROW * textScale).lineBelow(atmosphere).roomInk { atmosphere.onStage.value }
+        Row(row) {
           Cell("Card name", draft.nickname, "Like Millennia", WIDE, isWritable) { form.begin(CardField.CARD_NAME) }
           Cell(draft.network.cvvLabel, draft.cvv, "•".repeat(draft.network.cvvLength.first), NARROW, isWritable) { form.begin(CardField.CVV) }
         }
-        Row(Modifier.fillMaxWidth().height(ROW * textScale).lineBelow(atmosphere).roomInk { atmosphere.onStage.value }) {
+        Row(row) {
           Cell("Name on card", draft.name, "As printed", WIDE, isWritable) { form.begin(CardField.HOLDER) }
           Cell("PIN", draft.pin, "••••", NARROW, isWritable) { form.begin(CardField.PIN) }
         }
-        TypeRow(form, textScale, isWritable, atmosphere, haptics)
+        Box(row) {
+          Label("Type", textScale)
+          TypeChoice(form.type, form.isTypeChosen, form::choose, isWritable, textScale, haptics)
+        }
       }
       Notes(form, isReady, textScale, atmosphere, notesOnly, isCut = { wholeNotes > seenNotes() + 1 }) { wholeNotes = it }
     },
@@ -208,15 +210,14 @@ internal fun CardDetails(
 }
 
 /** The rows go out under the top of the dock as a page does at the side of the screen: all of it is gone before it gets there. That edge is [under] above their place, and
- * [lost] is what the page has gone under it by itself. */
+ * [lost] is what the page has gone under it by itself, also while the dock is still as low as the other page. */
 private fun Modifier.ridingUp(share: () -> Float, under: Dp, lost: () -> Float, scrolled: () -> Int) = graphicsLayer {
-  compositingStrategy = if (share() > 0f) CompositingStrategy.Offscreen else CompositingStrategy.Auto
+  compositingStrategy = if (share() > 0f || lost() > 0f) CompositingStrategy.Offscreen else CompositingStrategy.Auto
   // The last divider comes to rest a little below the edge, and is gone before it stops.
   alpha = 1f - ((share() - 0.75f) / 0.2f).coerceIn(0f, 1f)
 }.drawWithContent {
   if (share() >= 1f) return@drawWithContent
   drawContent()
-  if (share() <= 0f) return@drawWithContent
   val travelled = share() * size.height + lost()
   if (travelled > 0f) fadeAtEdge(Orientation.Vertical, edge = travelled - under.toPx() + scrolled(), travelled, reach = ROWS_FADE)
 }
@@ -238,7 +239,7 @@ private fun Modifier.lineBelow(atmosphere: AnimatedAtmosphere) = drawBehind {
 
 /** Gives way under a finger, from where the text begins, so it stays in its column. */
 @Composable
-private fun Modifier.pressedIn(source: MutableInteractionSource): Modifier {
+internal fun Modifier.pressedIn(source: MutableInteractionSource): Modifier {
   val isPressed by source.collectIsPressedAsState()
   val pressed = animateFloatAsState(if (isPressed) 1f else 0f, CardNestMotion.fastSpatial(), label = "pressedIn")
   return graphicsLayer {
@@ -254,7 +255,7 @@ private fun Modifier.pressedIn(source: MutableInteractionSource): Modifier {
  * value begins at the same line.
  */
 @Composable
-private fun Modifier.flushLeft(text: String, style: TextStyle): Modifier {
+internal fun Modifier.flushLeft(text: String, style: TextStyle): Modifier {
   val typeface by LocalFontFamilyResolver.current.resolve(style.fontFamily, style.fontWeight ?: FontWeight.Normal)
   val first = if (text.isEmpty()) "" else text.take(Character.charCount(text.codePointAt(0)))
   val air = remember(first, typeface, style.fontFeatureSettings) {
@@ -284,40 +285,11 @@ private fun RowScope.Cell(label: String, value: String, blank: String, share: Fl
     BasicText(
       text = shown,
       modifier = Modifier.padding(top = VALUE_TOP * textScale).flushLeft(shown, style),
-      style = style.copy(color = if (isBlank) INK.copy(alpha = QUIET) else INK),
+      style = style.copy(color = if (isBlank) INK.copy(alpha = EXAMPLE) else INK),
       maxLines = 1,
       overflow = TextOverflow.Ellipsis,
       autoSize = TextAutoSize.StepBased(minFontSize = 11.sp, maxFontSize = if (isBlank && blank[0] == '•') DOTS.fontSize else PRINT.fontSize, stepSize = 0.5.sp),
     )
-  }
-}
-
-/** Its three words begin in thirds, so the last of them lines up with the codes above it. It can be tapped again to have none. */
-@Composable
-private fun TypeRow(form: CardFormState, textScale: Float, isReady: Boolean, atmosphere: AnimatedAtmosphere, haptics: CardNestHaptics) {
-  Box(Modifier.fillMaxWidth().height(ROW * textScale).lineBelow(atmosphere).roomInk { atmosphere.onStage.value }) {
-    Label("Type", textScale)
-    Row(Modifier.fillMaxSize().selectableGroup()) {
-      for (each in CardType.entries) {
-        Choice(each.displayName, isChosen = each == form.type, isOtherChosen = form.type != null && each != form.type, isReady, textScale, Modifier.weight(1f)) {
-          haptics.segmentTick()
-          form.type = if (form.type == each) null else each
-        }
-      }
-    }
-  }
-}
-
-/** One word to choose. The chosen one is bold, and the others go dull. */
-@Composable
-private fun Choice(name: String, isChosen: Boolean, isOtherChosen: Boolean, isReady: Boolean, textScale: Float, modifier: Modifier = Modifier, onClick: () -> Unit) {
-  val chosen = animateFloatAsState(if (isChosen) 1f else 0f, tween(220), label = "choiceChosen")
-  val strength = animateFloatAsState(if (isOtherChosen) DULL else 1f, tween(220), label = "choiceStrength")
-  val source = remember { MutableInteractionSource() }
-  // Both weights lie over each other, so nothing moves.
-  Box(modifier.fillMaxHeight().selectable(isChosen, source, indication = null, enabled = isReady, role = Role.RadioButton, onClick = onClick).pressedIn(source).padding(top = VALUE_TOP * textScale)) {
-    Text(name, Modifier.flushLeft(name, PRINT).graphicsLayer { alpha = strength.value * (1f - chosen.value) }, style = PRINT, color = INK, maxLines = 1, softWrap = false)
-    Text(name, Modifier.flushLeft(name, CHOSEN_PRINT).graphicsLayer { alpha = chosen.value }.clearAndSetSemantics {}, style = CHOSEN_PRINT, color = INK, maxLines = 1, softWrap = false)
   }
 }
 
@@ -359,7 +331,7 @@ private fun Notes(form: CardFormState, isReady: Boolean, textScale: Float, atmos
       .padding(start = CARET_ROOM),
   ) {
     Label("Notes", textScale)
-    if (form.notes.text.isEmpty() && !isActive) Text(NOTES_BLANK, Modifier.offset(y = VALUE_TOP * textScale).flushLeft(NOTES_BLANK, BLANK_PRINT), style = BLANK_PRINT, color = INK.copy(alpha = QUIET), maxLines = 1)
+    if (form.notes.text.isEmpty() && !isActive) Text(NOTES_BLANK, Modifier.offset(y = VALUE_TOP * textScale).flushLeft(NOTES_BLANK, BLANK_PRINT), style = BLANK_PRINT, color = INK.copy(alpha = EXAMPLE), maxLines = 1)
     PrivateTyping {
       BasicTextField(
         state = form.notes,

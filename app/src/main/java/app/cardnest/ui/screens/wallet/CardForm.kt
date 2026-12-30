@@ -107,6 +107,16 @@ internal class CardFormState(private val suggestedName: String) {
   val pin = TextFieldState()
   val notes = TextFieldState()
   var type by mutableStateOf<CardType?>(null)
+    private set
+
+  /** None is a choice as well, and not the same as not having chosen yet. */
+  var isTypeChosen by mutableStateOf(false)
+    private set
+
+  fun choose(type: CardType?) {
+    this.type = type
+    isTypeChosen = true
+  }
 
   /** Set once saving was tried with something missing, so the fields say what they need. */
   var isMissingShown by mutableStateOf(false)

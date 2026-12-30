@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imeAnimationTarget
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -91,8 +92,11 @@ private val TOP_PAD = 16.dp
 private val TITLE_HEIGHT = 46.dp
 private val TITLE_GAP = 10.dp
 
-// Both pages are as high as the details, so neither the dock nor the card moves between them. The looks have this much more room for it.
-private val LOOK_AIR = DETAILS_HEIGHT - 222.dp
+// Room for the looks to breathe. The grid needs it for itself. Above it is just enough for the title to be as far from the top as from the side, and for the
+// button as well.
+private val AIR_ABOVE = 1.5.dp
+private val AIR_BELOW = 18.dp
+
 private val STRIP_HEIGHT = 166.dp
 private val TABS_GAP = 14.dp
 private val TABS_HEIGHT = 48.dp
@@ -151,9 +155,10 @@ internal class DockPlace(private val density: Density, reopenGrid: () -> Unit) {
   val topPad get() = px(TOP_PAD)
   val titleHeight get() = px(TITLE_HEIGHT) * fontScale
 
-  /** Between the title and the strip. The grid needs that room for itself. */
-  val lookGap get() = px(TITLE_GAP) + px(LOOK_AIR) * 0.4f * (1f - departure.pageOpenness).coerceIn(0f, 1f)
-  private fun lookHeight(progress: Float) = titleHeight + px(TITLE_GAP + STRIP_HEIGHT) + lerp(px(LOOK_AIR), gridExtra, progress)
+  private val airShare get() = (1f - departure.pageOpenness).coerceIn(0f, 1f)
+  val airAbove get() = px(AIR_ABOVE) * airShare
+  val lookGap get() = px(TITLE_GAP) + px(AIR_BELOW) * airShare
+  private fun lookHeight(progress: Float) = titleHeight + px(TITLE_GAP + STRIP_HEIGHT) + lerp(px(AIR_ABOVE + AIR_BELOW), gridExtra, progress)
   val lookHeight get() = lookHeight(departure.pageOpenness)
   val listHeight get() = (if (detailsHeight > 0) detailsEased() else px(DETAILS_HEIGHT) * fontScale).coerceAtMost(listRoom)
 
@@ -161,8 +166,9 @@ internal class DockPlace(private val density: Density, reopenGrid: () -> Unit) {
   val listRoom get() = screen - highest - px(TOP_PAD) - below
   val notesRoom get() = screen - highest - px(TOP_PAD) - maxOf(lastKeyboard + px(NOTES_GAP), below)
 
-  /** The top edge with the keyboard and the grid away. */
-  val restingTop get() = screen - below - px(TOP_PAD) - if (page == DockPage.LOOK) titleHeight + px(TITLE_GAP + STRIP_HEIGHT + LOOK_AIR) else listHeight
+  /** The top edge with the keyboard and the grid away, on either page. */
+  val lookTop get() = screen - below - px(TOP_PAD) - lookHeight(0f)
+  val detailsTop get() = screen - below - px(TOP_PAD) - listHeight
 
   /** How far it is on its way to being nothing but the notes, above the keyboard. In its own time, as all of the rows would shoot past at the keyboard's. */
   val notesOnly get() = clearing().coerceIn(0f, 1f) * turned.value
@@ -224,7 +230,7 @@ internal fun rememberDockPlace(isFormOpen: Boolean, form: CardFormState, grid: P
     place.navigationBar = navigationBar.toPx()
     place.gridExtra = gridExtra.toPx()
     place.fontScale = fontScale.coerceIn(1f, 1.5f)
-    grid.reach = (gridExtra - LOOK_AIR).toPx().coerceAtLeast(1f)
+    grid.reach = (gridExtra - AIR_ABOVE - AIR_BELOW).toPx().coerceAtLeast(1f)
   }
   LaunchedEffect(place, target) {
     snapshotFlow { target.getBottom(density) }.collect { height ->
@@ -240,7 +246,6 @@ internal fun rememberDockPlace(isFormOpen: Boolean, form: CardFormState, grid: P
     } else {
       if (place.isHidden) place.gone.snapTo(1f) else place.gone.animateTo(1f, tween(220, easing = FastOutLinearInEasing))
       place.page = DockPage.LOOK
-      place.turned.snapTo(0f)
     }
   }
   LaunchedEffect(place, place.page) {
@@ -318,12 +323,14 @@ internal fun AddCardDock(
       ) { page, isActive ->
         when (page) {
           DockPage.LOOK -> Column(Modifier.standing { place.lookHeight + place.topPad }.padding(top = TOP_PAD)) {
+            Air { place.airAbove }
             Row(Modifier.fillMaxWidth().height(with(LocalDensity.current) { place.titleHeight.toDp() }).padding(start = 24.dp, end = 18.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-              StudioTitle({ LookName(look.name, "", look.shader.label(), "  ·  ${look.finish.label()}") }, atmosphere, Modifier.weight(1f))
+              // Its letters lie a little low in their lines. This puts them level with the button.
+              StudioTitle({ LookName(look.name, "", look.shader.label(), "  ·  ${look.finish.label()}") }, atmosphere, Modifier.weight(1f).offset(y = (-1).dp))
               Spacer(Modifier.width(12.dp))
               CustomizeButton(spec, atmosphere, onClick = haptics::segmentTick)
             }
-            Spacer(Modifier.layout { measurable, constraints -> measurable.measure(Constraints.fixed(constraints.maxWidth, place.lookGap.roundToInt())).let { layout(it.width, it.height) {} } })
+            Air { place.lookGap }
             Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
               PresetStudioStage(
                 demoCard = print,
@@ -374,6 +381,10 @@ internal fun AddCardDock(
     }
   }
 }
+
+/** Empty, and as high as [height] says. */
+@Composable
+private fun Air(height: () -> Float) = Spacer(Modifier.layout { measurable, constraints -> measurable.measure(Constraints.fixed(constraints.maxWidth, height().roundToInt())).let { layout(it.width, it.height) {} } })
 
 /**
  * As high as [height] says, with its feet on the ground: while the dock grows or shrinks only its upper edge moves. As [isFilling] goes to 1 it takes the

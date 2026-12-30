@@ -361,22 +361,24 @@ internal fun AddCardScreen(look: String, onLook: (String?) -> Unit, onRoomLight:
     val isGridOpening by remember { derivedStateOf { grid.progress > 0f } }
     val isInGrid by remember { derivedStateOf { grid.progress > 0.965f } }
     var snapToken by remember { mutableIntStateOf(0) }
-    // Lies in the middle between the header and the dock. To be written on it is at the top, clear of the keyboard. Notes are not written on it, so it
-    // stays where it is, also as they get longer.
+    // Lies in the middle between the header and the dock, and moves with the dock as that gets higher or lower from page to page. To be written on it is at
+    // the top, clear of the keyboard. Notes are not written on it, so it stays where it is, also as they get longer.
     val isNoting = form.active == CardField.NOTES
     val isResting = pull.isFormOpen && (form.active == null || isNoting) && dock.gone.targetValue == 0f
-    val restingMiddle = remember { floatArrayOf(0f) }
-    if (!isNoting || restingMiddle[0] == 0f) restingMiddle[0] = with(density) { (statusBar + HEADER_HEIGHT).toPx() + dock.restingTop } / 2f
-    val middle = restingMiddle[0]
-    val drop = animateFloatAsState(if (isResting) (middle - with(density) { (formTop + cardHeight / 2).toPx() }).coerceAtLeast(0f) else 0f, if (hasToTurn) tween(TURN_MS, easing = TURNING) else spring(dampingRatio = 1f, stiffness = 190f), label = "drop")
-    val lift = { pull.rise - drop.value.coerceAtMost((dock.cardLimit - dock.cardBottom).coerceAtLeast(0f)) }
+    val restBelowTop = { dockTop: Float -> with(density) { ((statusBar + HEADER_HEIGHT).toPx() + dockTop) / 2f - (formTop + cardHeight / 2).toPx() }.coerceAtLeast(0f) }
+    val detailsDrop = remember { floatArrayOf(-1f) }
+    if (!isNoting || detailsDrop[0] < 0f) detailsDrop[0] = restBelowTop(dock.detailsTop)
+    val easedDetailsDrop = animateFloatAsState(detailsDrop[0], spring(dampingRatio = 1f, stiffness = 190f), label = "detailsDrop")
+    val lowered = animateFloatAsState(if (isResting) 1f else 0f, if (hasToTurn) tween(TURN_MS, easing = TURNING) else spring(dampingRatio = 1f, stiffness = 190f, visibilityThreshold = 0.0005f), label = "lowered")
+    val drop = { lowered.value * lerp(restBelowTop(dock.lookTop), easedDetailsDrop.value, dock.turned.value) }
+    val lift = { pull.rise - drop().coerceAtMost((dock.cardLimit - dock.cardBottom).coerceAtLeast(0f)) }
     val slotIndex = lookIndex - spans[family].startIdx
     val geometry = remember(maxWidth, gridExtra) { ExpandedGridGeometry.compute(maxWidth.value.coerceAtLeast(320f), (STRIP + gridExtra).value - StackedDeckMath.STAGE_RAIL_AND_CHROME_DP) }
-    SideEffect { grid.bounds.heroRest = with(density) { HandoverPose(maxWidth.toPx() / 2f, (formTop + cardHeight / 2).toPx() + drop.value, cardWidth.toPx()) } }
+    SideEffect { grid.bounds.heroRest = with(density) { HandoverPose(maxWidth.toPx() / 2f, (formTop + cardHeight / 2).toPx() + drop(), cardWidth.toPx()) } }
     // Where the card is on its way into the grid, or null while it stays where it is.
     val heroPose = {
       val p = grid.progress.coerceIn(0f, 1f)
-      val rest = with(density) { HandoverPose(maxWidth.toPx() / 2f, (formTop + cardHeight / 2).toPx() + drop.value, cardWidth.toPx()) }
+      val rest = with(density) { HandoverPose(maxWidth.toPx() / 2f, (formTop + cardHeight / 2).toPx() + drop(), cardWidth.toPx()) }
       if (p <= 0.0005f || grid.motion == OpenMotion.COVER || !grid.bounds.hasBounds) null
       else {
         grid.bounds.heroRest = rest
@@ -763,7 +765,7 @@ internal fun AddCardScreen(look: String, onLook: (String?) -> Unit, onRoomLight:
     ) {
       CardFormHeader(atmosphere, isTyping = form.active != null || form.isFresh, onClose = askToClose, onDone = putKeyboardAway, onSave = save, Modifier.padding(top = statusBar, start = 10.dp, end = SIDE_MARGIN))
       // Stays right under the card, never over it, as it would take the touches meant for that.
-      val line = Modifier.offset { IntOffset(0, (formTop + cardHeight * lerp(1f, NEAR_SCALE, pull.near.value) + 26.dp).roundToPx() + drop.value.roundToInt()) }
+      val line = Modifier.offset { IntOffset(0, (formTop + cardHeight * lerp(1f, NEAR_SCALE, pull.near.value) + 26.dp).roundToPx() + drop().roundToInt()) }
       CardEntry(form, putKeyboardAway, line.fillMaxWidth().height(56.dp))
       CardEntryProblem(form, isRoomLight, line)
     }

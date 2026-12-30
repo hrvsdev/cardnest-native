@@ -26,6 +26,7 @@ class AddCardRoomTest {
       check(7f, room.onTonalContainer, room.tonalContainer, "button text")
       check(7f, room.onStage, room.dockSurface, "values")
       check(4.5f, room.onStage.copy(alpha = QUIET).over(room.dockSurface), room.dockSurface, "labels")
+      check(3.3f, room.onStage.copy(alpha = EXAMPLE).over(room.dockSurface), room.dockSurface, "examples")
       check(4.5f, room.onStage, room.tonalContainer, "chosen type's name")
       check(4.5f, room.onStageMuted, room.dockSurface, "muted text")
     }
